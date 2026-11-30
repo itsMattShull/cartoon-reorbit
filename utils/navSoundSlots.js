@@ -23,6 +23,7 @@ export const NAV_SOUND_SLOTS = [
   { key: 'toononomics', label: 'Toononomics (in the Encyclopedia dropdown)' },
   { key: 'lore', label: 'Lore (in the Encyclopedia dropdown)' },
   { key: 'tutorial', label: 'Tutorial (in the Encyclopedia dropdown)' },
+  { key: 'reorbit-round-up', label: 'ReOrbit Round-Up (in the Encyclopedia dropdown)' },
   { key: 'redeem', label: 'Redeem' },
   { key: 'settings', label: 'Settings' },
   { key: 'logout', label: 'Logout' },
