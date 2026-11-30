@@ -7,6 +7,7 @@ function mapRewardBundle(reward) {
     points: reward?.points || 0,
     ctoons: (reward?.ctoons || []).map(rc => ({ ctoonId: rc.ctoonId, quantity: rc.quantity, name: rc.ctoon?.name || '' })),
     backgrounds: (reward?.backgrounds || []).map(rb => ({ backgroundId: rb.backgroundId, label: rb.background?.label || '', imagePath: rb.background?.imagePath || null })),
+    packs: (reward?.packs || []).map(rp => ({ packId: rp.packId, quantity: rp.quantity, name: rp.pack?.name || '' })),
   }
 }
 
@@ -18,7 +19,8 @@ export default defineEventHandler(async (event) => {
 
   const rewardInclude = {
     ctoons: { include: { ctoon: { select: { id: true, name: true } } } },
-    backgrounds: { include: { background: { select: { id: true, label: true, imagePath: true } } } }
+    backgrounds: { include: { background: { select: { id: true, label: true, imagePath: true } } } },
+    packs: { include: { pack: { select: { id: true, name: true } } } }
   }
 
   const items = await db.achievement.findMany({

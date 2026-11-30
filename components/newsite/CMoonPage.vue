@@ -207,18 +207,22 @@
                 >
                   <div class="cmp-claim-option-body">
                     <div class="cmp-claim-option-label">{{ opt.label }}</div>
-                    <div v-if="opt.ctoons?.length || opt.backgrounds?.length" class="cmp-claim-option-thumbs">
+                    <div v-if="opt.ctoons?.length || opt.backgrounds?.length || opt.packs?.length" class="cmp-claim-option-thumbs">
                       <CtoonImage
                         v-for="(c, i) in opt.ctoons.filter(c => c.imagePath)" :key="'c' + i"
                         :ctoon="c" :src="c.imagePath" class="cmp-claim-option-thumb" :alt="c.name" :title="`${c.name} × ${c.quantity}`" />
                       <CtoonImage
                         v-for="(b, i) in opt.backgrounds.filter(b => b.imagePath)" :key="'b' + i"
                         :ctoon="b" :src="b.imagePath" class="cmp-claim-option-thumb" :alt="b.label" :title="b.label" />
+                      <img
+                        v-for="(p, i) in (opt.packs || []).filter(p => p.imagePath)" :key="'p' + i"
+                        :src="p.imagePath" class="cmp-claim-option-thumb" :alt="p.name" :title="`${p.name} × ${p.quantity}`" />
                     </div>
                     <div class="cmp-claim-option-detail">
                       <span v-if="opt.ctoons?.length">{{ opt.ctoons.map(c => `${c.name} × ${c.quantity}`).join(', ') }}</span>
-                      <span v-if="opt.backgrounds?.length">{{ opt.ctoons?.length ? ' + ' : '' }}{{ opt.backgrounds.length }} background{{ opt.backgrounds.length !== 1 ? 's' : '' }}</span>
-                      <span v-if="opt.points">{{ (opt.ctoons?.length || opt.backgrounds?.length) ? ' + ' : '' }}{{ opt.points.toLocaleString() }} pts</span>
+                      <span v-if="opt.packs?.length">{{ opt.ctoons?.length ? ' + ' : '' }}{{ opt.packs.map(p => `${p.name} pack × ${p.quantity}`).join(', ') }}</span>
+                      <span v-if="opt.backgrounds?.length">{{ (opt.ctoons?.length || opt.packs?.length) ? ' + ' : '' }}{{ opt.backgrounds.length }} background{{ opt.backgrounds.length !== 1 ? 's' : '' }}</span>
+                      <span v-if="opt.points">{{ (opt.ctoons?.length || opt.backgrounds?.length || opt.packs?.length) ? ' + ' : '' }}{{ opt.points.toLocaleString() }} pts</span>
                     </div>
                   </div>
                   <span class="cmp-claim-option-check" aria-hidden="true">{{ rankClaimChoices[a.achievementId] === opt.id ? '●' : '○' }}</span>
@@ -685,6 +689,7 @@ async function claimRankReward(a) {
       const items = [
         ...(result.ctoons || []).map((c) => ({ id: c.name, imagePath: c.imagePath, label: c.name, qty: c.quantity, variant: 'ctoon' })),
         ...(result.backgrounds || []).map((b) => ({ id: b.label, imagePath: b.imagePath, label: b.label || 'Background', variant: 'background' })),
+        ...(result.packs || []).map((p) => ({ id: `pack-${p.packId}`, imagePath: p.imagePath, label: p.name, qty: p.quantity, variant: 'pack' })),
       ]
       openRewardModal({
         kind: 'rank',

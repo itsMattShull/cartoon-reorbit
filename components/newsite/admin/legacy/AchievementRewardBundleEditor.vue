@@ -32,6 +32,26 @@
     </div>
 
     <div class="flex flex-col gap-1 mt-2">
+      <label class="arb-label">Add Pack</label>
+      <div class="flex flex-col sm:flex-row gap-2">
+        <select v-model="packChoice" class="arb-field flex-1 min-w-0" aria-label="Pack">
+          <option value="">Select a pack…</option>
+          <option v-for="p in packs" :key="p.id" :value="p.id">{{ p.name }}</option>
+        </select>
+        <div class="flex gap-2">
+          <input v-model.number="packQty" type="number" min="1" inputmode="numeric" class="arb-field w-20 flex-shrink-0" aria-label="Pack quantity" />
+          <button type="button" class="arb-tap px-4 border rounded-md bg-white" @click="addPack">Add</button>
+        </div>
+      </div>
+      <div v-if="bundle.packs.length" class="flex flex-wrap gap-2 mt-1">
+        <span v-for="(p, i) in bundle.packs" :key="p.packId" class="arb-chip">
+          {{ nameForPack(p.packId) }} × {{ p.quantity }}
+          <button type="button" class="arb-chip-remove" @click="bundle.packs.splice(i, 1)">×</button>
+        </span>
+      </div>
+    </div>
+
+    <div class="flex flex-col gap-1 mt-2">
       <label class="arb-label">Backgrounds</label>
       <div class="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-40 overflow-auto border rounded-md p-2">
         <button
@@ -54,19 +74,25 @@
 </template>
 
 <script setup>
-// Shared reward-bundle editor: points + multiple cToons (each with a quantity) +
-// backgrounds. Used both for an achievement's own auto-grant reward and for each of its up
+// Shared reward-bundle editor: points + multiple cToons (each with a quantity) + sealed
+// packs (each with a quantity) + backgrounds. Used both for an achievement's own auto-grant reward and for each of its up
 // to 4 claim options — same editable shape either way (see server/utils/achievementRewardBundle.js).
 const props = defineProps({
-  modelValue: { type: Object, required: true }, // { points, ctoons: [{ctoonId, quantity}], backgrounds: [{backgroundId}] }
+  modelValue: { type: Object, required: true }, // { points, ctoons: [{ctoonId, quantity}], packs: [{packId, quantity}], backgrounds: [{backgroundId}] }
   ctoons: { type: Array, default: () => [] },
   backgrounds: { type: Array, default: () => [] },
+  packs: { type: Array, default: () => [] },
 })
 
 const bundle = props.modelValue
+// Tolerate a bundle object created before packs existed (e.g. a stale draft) — the template and
+// helpers below index bundle.packs directly.
+if (!Array.isArray(bundle.packs)) bundle.packs = []
 const uid = Math.random().toString(36).slice(2, 8)
 const ctoonSearch = ref('')
 const ctoonQty = ref(1)
+const packChoice = ref('')
+const packQty = ref(1)
 
 function filteredCtoons(input) {
   const v = String(input || '').trim().toLowerCase()
@@ -91,6 +117,23 @@ function addCtoon() {
   else bundle.ctoons.push({ ctoonId: match.id, quantity: qty })
   ctoonSearch.value = ''
   ctoonQty.value = 1
+}
+
+function nameForPack(id) {
+  return props.packs.find(p => p.id === id)?.name || id
+}
+
+function addPack() {
+  if (!packChoice.value) {
+    alert('Please select a pack to add.')
+    return
+  }
+  const qty = Math.max(1, Math.floor(Number(packQty.value || 1)) || 1)
+  const existing = bundle.packs.find(p => p.packId === packChoice.value)
+  if (existing) existing.quantity = qty
+  else bundle.packs.push({ packId: packChoice.value, quantity: qty })
+  packChoice.value = ''
+  packQty.value = 1
 }
 
 function toggleBg(id) {

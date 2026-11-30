@@ -3,6 +3,16 @@ import { defineEventHandler } from 'h3'
 import { prisma as db } from '@/server/prisma'
 import { OG_GTOON_DISPLAY_SELECT, ogGtoonDisplay } from '~/server/utils/ogGtoonDisplay'
 
+// Shared display shape for a reward's sealed packs (name + art + copies per grant).
+function mapRewardPacks(packs) {
+  return (packs || []).map(rp => ({
+    packId: rp.packId,
+    name: rp.pack?.name || 'Pack',
+    quantity: rp.quantity,
+    imagePath: rp.pack?.imagePath || null,
+  }))
+}
+
 export default defineEventHandler(async (event) => {
   const userId = event.context.userId || null
 
@@ -14,7 +24,8 @@ export default defineEventHandler(async (event) => {
       rewards: {
         include: {
           ctoons: { include: { ctoon: { select: { id: true, name: true, assetPath: true, ...OG_GTOON_DISPLAY_SELECT } } } },
-          backgrounds: { include: { background: { select: { id: true, label: true, imagePath: true } } } }
+          backgrounds: { include: { background: { select: { id: true, label: true, imagePath: true } } } },
+          packs: { include: { pack: { select: { id: true, name: true, imagePath: true } } } }
         }
       },
       claimOptions: {
@@ -23,7 +34,8 @@ export default defineEventHandler(async (event) => {
           reward: {
             include: {
               ctoons: { include: { ctoon: { select: { id: true, name: true, assetPath: true, ...OG_GTOON_DISPLAY_SELECT } } } },
-              backgrounds: { include: { background: { select: { id: true, label: true, imagePath: true } } } }
+              backgrounds: { include: { background: { select: { id: true, label: true, imagePath: true } } } },
+              packs: { include: { pack: { select: { id: true, name: true, imagePath: true } } } }
             }
           }
         }
@@ -93,6 +105,7 @@ export default defineEventHandler(async (event) => {
             label: rb.background?.label || '',
             imagePath: rb.background?.imagePath || null,
           })),
+          packs: mapRewardPacks(o.reward?.packs),
         }))
       : [],
     // Claimable achievements auto-grant nothing — their reward rows belong to individual
@@ -109,8 +122,9 @@ export default defineEventHandler(async (event) => {
           backgrounds: (a.rewards[0].backgrounds || []).map(rb => ({
             label: rb.background?.label || '',
             imagePath: rb.background?.imagePath || null
-          }))
+          })),
+          packs: mapRewardPacks(a.rewards[0].packs),
         }
-      : { points: 0, ctoons: [], backgrounds: [] },
+      : { points: 0, ctoons: [], backgrounds: [], packs: [] },
   }))
 })
