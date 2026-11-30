@@ -312,7 +312,46 @@
           <section class="cmp-panel cmp-poll-buttons-panel">
             <template v-if="cmoon.poll">
               <h2 class="cmp-section-title">{{ cmoon.poll.question }}</h2>
-              <div v-if="cmoon.poll.myVote" class="cmp-poll-results">
+              <p v-if="pollPhaseBanner" class="cmp-poll-phase-banner">{{ pollPhaseBanner }}</p>
+
+              <!-- Nominations (NOMINATION mode, before voting has opened): shown to every viewer,
+                   member or not — only submitting a nomination is membership/phase-gated below. -->
+              <div v-if="showNominationList" class="cmp-poll-nominations">
+                <p v-if="!cmoon.poll.options.length" class="cmp-empty">No nominations yet.</p>
+                <ul v-else class="cmp-poll-nomination-list">
+                  <li v-for="opt in cmoon.poll.options" :key="opt.id" class="cmp-poll-nomination-row">
+                    <span class="cmp-poll-nomination-label">{{ opt.label }}</span>
+                    <span class="cmp-poll-nomination-count">{{ opt.nominationCount }} {{ opt.nominationCount === 1 ? 'nom' : 'noms' }}</span>
+                  </li>
+                </ul>
+              </div>
+
+              <template v-if="cmoon.poll.mode === 'NOMINATION' && cmoon.poll.phase === 'nominating'">
+                <p v-if="cmoon.poll.myNominationOptionId" class="cmp-poll-my-nomination">
+                  You nominated: <strong>{{ myNominationLabel }}</strong>
+                </p>
+                <template v-else-if="cmoon.poll.isMember">
+                  <input
+                    v-model="nominationText"
+                    type="text"
+                    maxlength="120"
+                    placeholder="Nominate a cartoon character…"
+                    class="cmp-poll-nominate-input"
+                  />
+                  <button
+                    type="button"
+                    class="cmp-poll-vote-btn"
+                    :disabled="!nominationText.trim() || nominationSubmitting"
+                    @click="submitNomination"
+                  >{{ nominationSubmitting ? 'Submitting…' : 'Submit nomination' }}</button>
+                  <p v-if="nominationError" class="cmp-offer-error">{{ nominationError }}</p>
+                </template>
+                <p v-else class="cmp-poll-member-note">Only members of this cMoon can submit a nomination.</p>
+              </template>
+
+              <!-- Results: always shown for a STANDARD poll; for NOMINATION, only once voting has
+                   opened (showNominationList covers the window before that instead). -->
+              <div v-if="showPollResults" class="cmp-poll-results">
                 <div v-for="opt in cmoon.poll.options" :key="opt.id" class="cmp-poll-result-row">
                   <span class="cmp-poll-result-label">
                     {{ opt.label }}
@@ -324,7 +363,8 @@
                   <span class="cmp-poll-result-pct">{{ pollResultPercent(opt.id) }}%</span>
                 </div>
               </div>
-              <template v-else>
+
+              <template v-if="canVote">
                 <div class="cmp-poll-options" role="radiogroup">
                   <button
                     v-for="opt in cmoon.poll.options" :key="opt.id"
@@ -344,6 +384,7 @@
                 >{{ pollSubmitting ? 'Voting…' : 'Vote' }}</button>
                 <p v-if="pollError" class="cmp-offer-error">{{ pollError }}</p>
               </template>
+              <p v-else-if="showVotingMemberNote" class="cmp-poll-member-note">Only members of this cMoon can vote.</p>
             </template>
             <p v-else class="cmp-empty">No poll right now.</p>
 
@@ -467,6 +508,9 @@ const leaderboardRows = computed(() => {
 const pollChoice = ref(null)
 const pollSubmitting = ref(false)
 const pollError = ref('')
+const nominationText = ref('')
+const nominationSubmitting = ref(false)
+const nominationError = ref('')
 
 function pollResultPercent(optionId) {
   const results = cmoon.value?.poll?.results
@@ -476,6 +520,70 @@ function pollResultPercent(optionId) {
   const row = results.find(r => r.optionId === optionId)
   return Math.round(((row?.count || 0) / total) * 100)
 }
+
+// The NOMINATION-mode list of nominated-so-far options — shown read-only to everyone while
+// nominations are open or while voting hasn't opened yet (nothing to vote-bar yet). Once voting
+// opens, the same options reappear as cmp-poll-results below instead, so this and that are
+// mutually exclusive by phase, never shown together.
+const showNominationList = computed(() => {
+  const poll = cmoon.value?.poll
+  if (!poll || poll.mode !== 'NOMINATION') return false
+  return poll.phase === 'nominating' || poll.phase === 'voting_pending'
+})
+
+// Results are always shown for a STANDARD poll, and for a NOMINATION poll only once voting has
+// actually opened (showing 0%-everywhere bars before anyone could possibly have voted isn't
+// useful — showNominationList covers that earlier window instead).
+const showPollResults = computed(() => {
+  const poll = cmoon.value?.poll
+  if (!poll) return false
+  return poll.mode === 'STANDARD' || poll.phase === 'voting' || poll.phase === 'ended'
+})
+
+// Voting itself (not just seeing results) stays membership- and phase-gated — see
+// poll-vote.post.js for the matching server-side check this mirrors.
+const canVote = computed(() => {
+  const poll = cmoon.value?.poll
+  if (!poll || !poll.isMember || poll.myVote) return false
+  return poll.mode === 'STANDARD' || poll.phase === 'voting'
+})
+
+const showVotingMemberNote = computed(() => {
+  const poll = cmoon.value?.poll
+  if (!poll || poll.isMember || poll.myVote) return false
+  return poll.mode === 'STANDARD' || poll.phase === 'voting'
+})
+
+const myNominationLabel = computed(() => {
+  const poll = cmoon.value?.poll
+  if (!poll?.myNominationOptionId) return ''
+  return poll.options.find(o => o.id === poll.myNominationOptionId)?.label || ''
+})
+
+function fmtPollDate(v) {
+  if (!v) return ''
+  return new Date(v).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+}
+
+const pollPhaseBanner = computed(() => {
+  const poll = cmoon.value?.poll
+  if (!poll || poll.mode !== 'NOMINATION') return ''
+  switch (poll.phase) {
+    case 'not_configured':
+    case 'not_started':
+      return poll.submissionOpensAt ? `Nominations open ${fmtPollDate(poll.submissionOpensAt)}` : 'Nominations haven’t opened yet.'
+    case 'nominating':
+      return `Nominations open until ${fmtPollDate(poll.submissionClosesAt)}`
+    case 'voting_pending':
+      return `Nominations closed — voting opens ${fmtPollDate(poll.votingOpensAt)}`
+    case 'voting':
+      return `Voting open until ${fmtPollDate(poll.votingClosesAt)}`
+    case 'ended':
+      return 'Voting has ended — final results'
+    default:
+      return ''
+  }
+})
 
 async function voteOnPoll() {
   if (!pollChoice.value || pollSubmitting.value || !cmoon.value) return
@@ -493,6 +601,24 @@ async function voteOnPoll() {
     pollError.value = err?.data?.statusMessage || 'Failed to submit your vote'
   } finally {
     pollSubmitting.value = false
+  }
+}
+
+async function submitNomination() {
+  if (!nominationText.value.trim() || nominationSubmitting.value || !cmoon.value) return
+  nominationSubmitting.value = true
+  nominationError.value = ''
+  try {
+    await $fetch(`/api/cmoon/${encodeURIComponent(cmoon.value.id)}/poll-nominate`, {
+      method: 'POST',
+      body: { text: nominationText.value },
+    })
+    nominationText.value = ''
+    await load(cmoon.value.id)
+  } catch (err) {
+    nominationError.value = err?.data?.statusMessage || 'Failed to submit your nomination'
+  } finally {
+    nominationSubmitting.value = false
   }
 }
 
@@ -738,6 +864,8 @@ async function load(id) {
   error.value = ''
   pollChoice.value = null
   pollError.value = ''
+  nominationText.value = ''
+  nominationError.value = ''
   contributeOpen.value = false
   try {
     cmoon.value = await $fetch(`/api/cmoon/${encodeURIComponent(id)}`)
@@ -1629,6 +1757,8 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 8px;
   margin-bottom: 10px;
+  max-height: 280px;
+  overflow-y: auto;
 }
 
 .cmp-poll-option {
@@ -1668,6 +1798,8 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 8px;
   margin-bottom: 16px;
+  max-height: 280px;
+  overflow-y: auto;
 }
 
 .cmp-poll-result-row {
@@ -1698,6 +1830,71 @@ onBeforeUnmount(() => {
   font-size: 0.75rem;
   text-align: right;
   opacity: 0.85;
+}
+
+.cmp-poll-phase-banner {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--cm-text-muted, rgba(255, 255, 255, 0.75));
+  margin: -4px 0 10px;
+}
+
+.cmp-poll-nominations {
+  margin-bottom: 10px;
+}
+
+.cmp-poll-nomination-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cmp-poll-nomination-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.85rem;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--cm-tile-bg, rgba(255, 255, 255, 0.1));
+}
+.cmp-poll-nomination-row:last-child { border-bottom: none; }
+
+.cmp-poll-nomination-label {
+  overflow-wrap: anywhere;
+}
+
+.cmp-poll-nomination-count {
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  opacity: 0.75;
+}
+
+.cmp-poll-nominate-input {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 10px;
+  margin-bottom: 8px;
+  border: 2px solid var(--cm-tile-bg, rgba(255, 255, 255, 0.15));
+  border-radius: 6px;
+  background: var(--cm-tile-bg, rgba(255, 255, 255, 0.08));
+  color: var(--cm-text, #ffffff);
+  font-size: 16px;
+}
+.cmp-poll-nominate-input::placeholder {
+  color: var(--cm-text-muted, rgba(255, 255, 255, 0.6));
+}
+
+.cmp-poll-my-nomination,
+.cmp-poll-member-note {
+  font-size: 0.8rem;
+  color: var(--cm-text-muted, rgba(255, 255, 255, 0.75));
+  margin: 0 0 10px;
 }
 
 .cmp-button-pills {
