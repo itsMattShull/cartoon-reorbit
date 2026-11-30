@@ -3,12 +3,16 @@
 // server/utils/encyclopedia.js's shape/convention: pure functions, no DB access. Existence checks
 // (slug uniqueness, issue/page ownership) are the calling endpoint's job, since that needs Prisma
 // and this module deliberately doesn't.
-import { slugify, isValidSlug, SLUG_MAX_LENGTH } from '../../utils/roundUpSlug.js'
+// Named (and re-exported) with a ROUND_UP_/RoundUp prefix, not the plain slugify/isValidSlug/
+// isValidTitle/*_MAX_LENGTH server/utils/encyclopedia.js uses — see utils/roundUpSlug.js's own
+// header comment for why a shared generic name here would collide with that module in Nitro's
+// server-side auto-import registry.
+import { slugifyRoundUp, isValidRoundUpSlug, ROUND_UP_SLUG_MAX_LENGTH } from '../../utils/roundUpSlug.js'
 import { SORT_ORDER_MIN, SORT_ORDER_MAX, isValidSortOrder } from './sortOrder.js'
 
-export { slugify, isValidSlug, SLUG_MAX_LENGTH }
+export { slugifyRoundUp, isValidRoundUpSlug, ROUND_UP_SLUG_MAX_LENGTH }
 
-export const TITLE_MAX_LENGTH = 120
+export const ROUND_UP_TITLE_MAX_LENGTH = 120
 export const CAPTION_MAX_LENGTH = 300
 export const TEXT_BOX_MAX_LENGTH = 500
 export const FONT_SIZE_MIN = 8
@@ -20,8 +24,8 @@ const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/
 // comment): a dynamic [slug] route never wins against a static sibling route at the same depth.
 const RESERVED_SLUGS = new Set(['issues'])
 
-export function isValidTitle(value) {
-  return typeof value === 'string' && value.trim().length > 0 && value.trim().length <= TITLE_MAX_LENGTH
+export function isValidRoundUpTitle(value) {
+  return typeof value === 'string' && value.trim().length > 0 && value.trim().length <= ROUND_UP_TITLE_MAX_LENGTH
 }
 
 export function isValidIssueDate(value) {
@@ -62,7 +66,7 @@ export function parseIssueBody(input, existing) {
   } else if (existing) {
     slug = existing.slug
   } else {
-    slug = slugify(title)
+    slug = slugifyRoundUp(title)
   }
 
   const issueDate = input?.issueDate === undefined
@@ -71,10 +75,10 @@ export function parseIssueBody(input, existing) {
 
   const active = toBoolean(input?.active, existing ? existing.active : true)
 
-  if (!isValidTitle(title)) {
-    return { ok: false, message: `Title is required (max ${TITLE_MAX_LENGTH} characters)` }
+  if (!isValidRoundUpTitle(title)) {
+    return { ok: false, message: `Title is required (max ${ROUND_UP_TITLE_MAX_LENGTH} characters)` }
   }
-  if (!isValidSlug(slug)) {
+  if (!isValidRoundUpSlug(slug)) {
     return { ok: false, message: 'Slug must be lowercase letters, numbers, and hyphens only (no spaces)' }
   }
   if (RESERVED_SLUGS.has(slug)) {

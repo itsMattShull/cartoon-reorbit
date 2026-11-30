@@ -210,7 +210,7 @@
 
 <script setup>
 import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
-import { slugify } from '@/utils/roundUpSlug'
+import { slugifyRoundUp } from '@/utils/roundUpSlug'
 
 const view = ref('list')
 const issues = ref([])
@@ -314,7 +314,7 @@ function backToList() {
 }
 
 function onTitleInput() {
-  if (!slugTouched.value) issueForm.slug = slugify(issueForm.title)
+  if (!slugTouched.value) issueForm.slug = slugifyRoundUp(issueForm.title)
 }
 
 async function saveIssueMeta() {

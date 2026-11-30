@@ -2,30 +2,30 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
-  slugify, isValidSlug, isValidTitle, isValidIssueDate,
+  slugifyRoundUp, isValidRoundUpSlug, isValidRoundUpTitle, isValidIssueDate,
   parseIssueBody, parsePageBody, parseTextBoxBody,
-  TITLE_MAX_LENGTH, CAPTION_MAX_LENGTH, TEXT_BOX_MAX_LENGTH, FONT_SIZE_MIN, FONT_SIZE_MAX,
+  ROUND_UP_TITLE_MAX_LENGTH, CAPTION_MAX_LENGTH, TEXT_BOX_MAX_LENGTH, FONT_SIZE_MIN, FONT_SIZE_MAX,
 } from '../server/utils/roundUp.js'
 
-test('slugify kebab-cases a title', () => {
-  assert.equal(slugify('November 2026 Round-Up!'), 'november-2026-round-up')
-  assert.equal(slugify('  leading/trailing spaces  '), 'leading-trailing-spaces')
-  assert.equal(slugify(''), '')
+test('slugifyRoundUp kebab-cases a title', () => {
+  assert.equal(slugifyRoundUp('November 2026 Round-Up!'), 'november-2026-round-up')
+  assert.equal(slugifyRoundUp('  leading/trailing spaces  '), 'leading-trailing-spaces')
+  assert.equal(slugifyRoundUp(''), '')
 })
 
-test('isValidSlug only accepts lowercase letters, digits, and hyphens', () => {
-  assert.equal(isValidSlug('valid-slug-123'), true)
-  assert.equal(isValidSlug('Invalid Slug'), false)
-  assert.equal(isValidSlug('has_underscore'), false)
-  assert.equal(isValidSlug(''), false)
+test('isValidRoundUpSlug only accepts lowercase letters, digits, and hyphens', () => {
+  assert.equal(isValidRoundUpSlug('valid-slug-123'), true)
+  assert.equal(isValidRoundUpSlug('Invalid Slug'), false)
+  assert.equal(isValidRoundUpSlug('has_underscore'), false)
+  assert.equal(isValidRoundUpSlug(''), false)
 })
 
-test('isValidTitle enforces non-empty and the max length', () => {
-  assert.equal(isValidTitle('A title'), true)
-  assert.equal(isValidTitle(''), false)
-  assert.equal(isValidTitle('   '), false)
-  assert.equal(isValidTitle('a'.repeat(TITLE_MAX_LENGTH)), true)
-  assert.equal(isValidTitle('a'.repeat(TITLE_MAX_LENGTH + 1)), false)
+test('isValidRoundUpTitle enforces non-empty and the max length', () => {
+  assert.equal(isValidRoundUpTitle('A title'), true)
+  assert.equal(isValidRoundUpTitle(''), false)
+  assert.equal(isValidRoundUpTitle('   '), false)
+  assert.equal(isValidRoundUpTitle('a'.repeat(ROUND_UP_TITLE_MAX_LENGTH)), true)
+  assert.equal(isValidRoundUpTitle('a'.repeat(ROUND_UP_TITLE_MAX_LENGTH + 1)), false)
 })
 
 test('isValidIssueDate accepts real dates and rejects garbage', () => {
