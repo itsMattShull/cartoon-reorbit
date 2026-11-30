@@ -6872,6 +6872,76 @@ model EncyclopediaEntry {
   @@index([active, sortOrder])
 }
 
+// ── ReOrbit Round-Up feature ─────────────────────────────────────────────
+// Admin-authored monthly newsletter, reachable from the top nav (Encyclopedia dropdown) and
+// styled distinctly from the Lore pages it otherwise mirrors structurally (index list → individual
+// issue page). An issue is a sequence of full-bleed image "pages" (scrolled top to bottom on the
+// issue's own page, unlike Lore's single hero+prose shape) — each page can carry a toggleable plain
+// caption line below the image, plus any number of free-positioned text box overlays on top of it.
+model RoundUpIssue {
+  id        String   @id @default(uuid())
+  title     String
+  // Same independently-editable-after-creation convention as EncyclopediaEntry.slug above — see
+  // that model's own comment for why (an edited title never silently breaks an inbound link).
+  slug      String   @unique
+  // What the issue list sorts on and what's shown to visitors (e.g. "November 2026") — distinct
+  // from createdAt/updatedAt, which only reflect when the admin happened to author/edit it.
+  issueDate DateTime
+  // Same "deactivate rather than force a delete-or-orphan-links choice" stance as
+  // EncyclopediaEntry.active above.
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  pages RoundUpPage[]
+
+  @@index([active, issueDate])
+}
+
+model RoundUpPage {
+  id        String   @id @default(uuid())
+  issueId   String
+  imagePath String
+  // Order within the issue, top to bottom — same plain-admin-editable-number convention as
+  // EncyclopediaEntry.sortOrder (see server/utils/sortOrder.js), not a separate drag-reorder UI.
+  sortOrder Int      @default(0)
+  // Deliberately plain text, never HTML — unlike EncyclopediaEntry.body there is no rich editor
+  // here, so there is nothing to sanitize.
+  captionText    String  @default("")
+  // Lets an admin keep a caption drafted but hidden, instead of deleting/retyping it — same
+  // "toggle without losing the content" reasoning CMoonEnemyMember-style admin flags use elsewhere.
+  captionEnabled Boolean @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  issue     RoundUpIssue     @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  textBoxes RoundUpTextBox[]
+
+  @@index([issueId, sortOrder])
+}
+
+model RoundUpTextBox {
+  id     String @id @default(uuid())
+  pageId String
+  text   String
+  // Percentage offsets/size within the page's own rendered image box (0-100), same convention as
+  // User.secondEditionOverlayX/Y above — position stays correct regardless of how large the image
+  // actually renders on a given viewport, rather than being tied to a fixed pixel size.
+  xPercent      Float @default(10)
+  yPercent      Float @default(10)
+  widthPercent  Float @default(30)
+  heightPercent Float @default(10)
+  fontSizePx    Int    @default(18)
+  color         String @default("#ffffff")
+  sortOrder     Int    @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  page RoundUpPage @relation(fields: [pageId], references: [id], onDelete: Cascade)
+
+  @@index([pageId, sortOrder])
+}
+
 // ── cMoon Enemy Battles feature ─────────────────────────────────────────
 // Site-wide PvE mini-game: admin-authored NPC "enemy" factions appear as a random popup while
 // browsing (see GlobalGameConfig.cMoonBattlePopupChancePercent/CooldownMinutes and

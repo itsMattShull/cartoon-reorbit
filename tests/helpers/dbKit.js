@@ -90,6 +90,10 @@ export async function startApi(routes) {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const base = `http://127.0.0.1:${server.address().port}`
   return {
+    // Exposed so a test needing a multipart upload (not handled by `call`, which always sends
+    // JSON) can build its own `fetch(base + path, { method: 'POST', body: formData, headers: ... })`
+    // call directly — e.g. an image-upload endpoint test.
+    base,
     /** Resolves { status, body } and never throws on a non-2xx. `userId` becomes the logged-in user. */
     async call(method, path, { userId, body } = {}) {
       const res = await fetch(base + path, {

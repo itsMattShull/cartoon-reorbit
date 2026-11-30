@@ -79,6 +79,7 @@ export const ADMIN_SECTIONS = [
   S('tutorial', 'Manage Tutorial', 'content', nu('AdminManageTutorial')),
   S('certificate', 'Manage Certificate', 'content', nu('AdminManageCertificate')),
   S('encyclopedia', 'Manage Encyclopedia', 'content', nu('AdminManageEncyclopedia')),
+  S('reorbitRoundUp', 'Manage ReOrbit Round-Up', 'content', nu('AdminReorbitRoundUp')),
   S('siteTheme', 'Manage Site Theme', 'content', nu('AdminSiteTheme')),
   S('myOrbitTiles', 'MyOrbit Tiles', 'content', nu('AdminMyOrbitTiles'), { desc: 'Reusable floor/wall art for the room builder' }),
   S('myOrbitFurniture', 'MyOrbit Furniture', 'content', nu('AdminMyOrbitFurniture'), { desc: 'Reusable furniture/decoration art for the room builder' }),
