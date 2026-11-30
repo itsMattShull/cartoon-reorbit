@@ -423,6 +423,12 @@ export async function announceAchievement(prisma, userId, achievementTitle, rewa
             : `${rewardSummary.backgrounds} backgrounds unlocked for your cZones`
         )
       }
+      if (Array.isArray(rewardSummary.packs)) {
+        for (const pack of rewardSummary.packs) {
+          if (!pack?.name || !pack?.quantity) continue
+          parts.push(pack.quantity > 1 ? `${pack.name} pack ×${pack.quantity}` : `${pack.name} pack`)
+        }
+      }
       if (parts.length) {
         msg += ` You received ${formatList(parts)}.`
       }

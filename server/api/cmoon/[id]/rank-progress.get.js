@@ -86,6 +86,7 @@ export default defineEventHandler(async (event) => {
                   points: true,
                   ctoons: { select: { quantity: true, ctoon: { select: { name: true, assetPath: true, ...OG_GTOON_DISPLAY_SELECT } } } },
                   backgrounds: { select: { background: { select: { label: true, imagePath: true } } } },
+                  packs: { select: { quantity: true, pack: { select: { name: true, imagePath: true } } } },
                 },
               },
             },
@@ -160,6 +161,11 @@ export default defineEventHandler(async (event) => {
         backgrounds: (o.reward?.backgrounds || []).map(rb => ({
           label: rb.background?.label || '',
           imagePath: rb.background?.imagePath || null,
+        })),
+        packs: (o.reward?.packs || []).map(rp => ({
+          name: rp.pack?.name || 'Pack',
+          quantity: rp.quantity,
+          imagePath: rp.pack?.imagePath || null,
         })),
       })),
     })),

@@ -363,14 +363,14 @@ export async function grantRewardInTx(tx, userId, reward, method, packSource = '
   const packRewards = reward.packs || []
   if (packRewards.length) {
     const packIds = [...new Set(packRewards.map(p => p.packId))]
-    const packRows = await tx.pack.findMany({ where: { id: { in: packIds } }, select: { id: true, name: true } })
-    const packNameById = new Map(packRows.map(p => [p.id, p.name]))
+    const packRows = await tx.pack.findMany({ where: { id: { in: packIds } }, select: { id: true, name: true, imagePath: true } })
+    const packById = new Map(packRows.map(p => [p.id, p]))
     const rows = []
     for (const rp of packRewards) {
       const qty = Math.max(1, Number(rp.quantity || 1))
       for (let i = 0; i < qty; i++) rows.push({ userId, packId: rp.packId, opened: false, pricePaid: null, source: packSource })
       summary.packs += qty
-      summary.packGrants.push({ packId: rp.packId, name: packNameById.get(rp.packId) || rp.packId, quantity: qty })
+      summary.packGrants.push({ packId: rp.packId, name: packById.get(rp.packId)?.name || rp.packId, imagePath: packById.get(rp.packId)?.imagePath || null, quantity: qty })
     }
     // One round trip for every pack copy across every hit reward row, not one `create` per
     // copy — sourceRef/sourceOrdinal are left null on every row here (see comment above), and
@@ -442,7 +442,7 @@ export async function awardAchievementToUser(client, userId, achievement) {
     // Claimable achievements don't auto-grant a reward — the user picks one of
     // up to 4 options via POST /api/achievements/:id/claim instead.
     if (achievement.isClaimable) {
-      return { points: 0, backgrounds: 0, ctoonJobs: [], cMoonRank }
+      return { points: 0, backgrounds: 0, ctoonJobs: [], packs: 0, packGrants: [], cMoonRank }
     }
 
     // Excludes reward rows owned by a claim option (belt-and-suspenders: isClaimable=false
@@ -452,15 +452,16 @@ export async function awardAchievementToUser(client, userId, achievement) {
       include: {
         ctoons:      { select: { ctoonId: true, quantity: true, ctoon: { select: { quantity: true, name: true } } } },
         backgrounds: { select: { backgroundId: true } },
+        packs:       { select: { packId: true, quantity: true } },
       }
     })
 
-    const granted = await grantRewardInTx(tx, userId, reward, `achievement:${achievement.slug}`)
+    const granted = await grantRewardInTx(tx, userId, reward, `achievement:${achievement.slug}`, 'ACHIEVEMENT')
     return { ...granted, cMoonRank }
   })
 
   const ctoons = await enqueueCtoonJobs(userId, txResult.ctoonJobs, 'ACHIEVEMENT')
-  const awardSummary = { points: txResult.points, ctoons, backgrounds: txResult.backgrounds, cMoonRank: txResult.cMoonRank }
+  const awardSummary = { points: txResult.points, ctoons, backgrounds: txResult.backgrounds, packs: txResult.packGrants, cMoonRank: txResult.cMoonRank }
 
   // Non-transactional side-effects. cMoon-rank Discord roles are deliberately NOT granted
   // here — they go through the nightly syncCMoonDiscordRoles reconciliation cron instead,
@@ -596,6 +597,7 @@ export async function claimAchievementReward(userId, achievementId, optionId) {
         include: {
           ctoons:      { select: { ctoonId: true, quantity: true, ctoon: { select: { quantity: true, name: true } } } },
           backgrounds: { select: { backgroundId: true } },
+          packs:       { select: { packId: true, quantity: true } },
         }
       }
     },
@@ -632,7 +634,7 @@ export async function claimAchievementReward(userId, achievementId, optionId) {
       }
 
       await tx.achievementClaim.create({ data: { achievementId, userId, optionId } })
-      return grantRewardInTx(tx, userId, option.reward, `achievementClaim:${achievementId}`)
+      return grantRewardInTx(tx, userId, option.reward, `achievementClaim:${achievementId}`, 'ACHIEVEMENT')
     })
   } catch (err) {
     if (err instanceof AchievementClaimError) throw err
@@ -661,5 +663,5 @@ export async function claimAchievementReward(userId, achievementId, optionId) {
   const cMoonEffectType = claimant?.cMoon?.effectType || null
   const cMoonCustomJoinEffect = claimant?.cMoon?.customJoinEffect || null
 
-  return { label: option.label, points: option.reward.points, ctoons, backgrounds: txResult.backgrounds, cMoonEffectType, cMoonCustomJoinEffect }
+  return { label: option.label, points: option.reward.points, ctoons, backgrounds: txResult.backgrounds, packs: txResult.packGrants, cMoonEffectType, cMoonCustomJoinEffect }
 }

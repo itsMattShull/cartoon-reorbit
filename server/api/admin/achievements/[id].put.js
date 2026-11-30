@@ -178,6 +178,7 @@ export default defineEventHandler(async (event) => {
             points: opt.points,
             ctoons: { create: opt.ctoons },
             backgrounds: { create: opt.backgrounds },
+            packs: { create: opt.packs },
           }
         })
         await tx.achievementClaimOption.create({ data: { achievementId: id, label: opt.label, sortOrder: opt.sortOrder, rewardId: reward.id } })
@@ -193,11 +194,15 @@ export default defineEventHandler(async (event) => {
 
       await tx.achievementRewardCtoon.deleteMany({ where: { rewardId: reward.id } })
       await tx.achievementRewardBackground.deleteMany({ where: { rewardId: reward.id } })
+      await tx.achievementRewardPack.deleteMany({ where: { rewardId: reward.id } })
       if (rewardBundle.ctoons.length) {
         await tx.achievementRewardCtoon.createMany({ data: rewardBundle.ctoons.map(c => ({ rewardId: reward.id, ...c })), skipDuplicates: true })
       }
       if (rewardBundle.backgrounds.length) {
         await tx.achievementRewardBackground.createMany({ data: rewardBundle.backgrounds.map(b => ({ rewardId: reward.id, ...b })), skipDuplicates: true })
+      }
+      if (rewardBundle.packs.length) {
+        await tx.achievementRewardPack.createMany({ data: rewardBundle.packs.map(p => ({ rewardId: reward.id, ...p })), skipDuplicates: true })
       }
     }
   })

@@ -88,6 +88,9 @@ enum PackSource {
   // dailyStreak.js) on reaching a configured streak-day milestone — see Admin > Manage Daily
   // Streak.
   DAILY_STREAK
+  // A PACK reward on an Achievement (its own auto-grant reward or a claim option) — see the
+  // `reward.packs` block in grantRewardInTx (server/utils/achievements.js) and AchievementRewardPack.
+  ACHIEVEMENT
 }
 
 /// What an Auction row is selling. Exactly one of Auction.userCtoonId / Auction.userPackId is set,
@@ -1448,6 +1451,7 @@ model Pack {
   userPacks              UserPack[]
   limitResets            UserPackLimitReset[]
   rewardPacks            RewardPack[]
+  achievementRewardPacks AchievementRewardPack[]
   cMoonEnemyRewards      CMoonEnemyReward[]
   cMoonEnemyCaptureRewards CMoonEnemyCaptureReward[]
   cMoonPvpRewards        CMoonPvpReward[]
@@ -4839,6 +4843,7 @@ model AchievementReward {
   achievement Achievement                   @relation(fields: [achievementId], references: [id], onDelete: Cascade)
   ctoons      AchievementRewardCtoon[]
   backgrounds AchievementRewardBackground[]
+  packs       AchievementRewardPack[]
   // Set only when this reward is owned by one AchievementClaimOption instead of being the
   // achievement's own auto-grant reward (never both — see AchievementClaimOption.rewardId).
   claimOption AchievementClaimOption?
@@ -4855,6 +4860,21 @@ model AchievementRewardCtoon {
 
   @@unique([rewardId, ctoonId])
   @@index([ctoonId])
+}
+
+// Sealed packs granted by an achievement reward bundle — `quantity` copies of `packId` per grant,
+// handed out as unopened UserPack rows (source = ACHIEVEMENT) by grantRewardInTx.
+model AchievementRewardPack {
+  id       String @id @default(uuid())
+  rewardId String
+  packId   String
+  quantity Int    @default(1)
+
+  reward AchievementReward @relation(fields: [rewardId], references: [id], onDelete: Cascade)
+  pack   Pack              @relation(fields: [packId], references: [id], onDelete: Restrict)
+
+  @@unique([rewardId, packId])
+  @@index([packId])
 }
 
 model AchievementRewardBackground {

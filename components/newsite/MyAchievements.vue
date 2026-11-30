@@ -103,6 +103,17 @@
                 </div>
               </div>
 
+              <div v-if="selected.rewards.packs?.length" class="ma-reward-section">
+                <div class="ma-reward-section-label">Packs</div>
+                <div class="ma-reward-ctoons">
+                  <div v-for="(rp, i) in selected.rewards.packs" :key="'p' + i" class="ma-reward-ctoon">
+                    <img v-if="rp.imagePath" :src="rp.imagePath" class="ma-reward-ctoon-img" :alt="rp.name" />
+                    <div class="ma-reward-ctoon-name">{{ rp.name }}</div>
+                    <div class="ma-reward-ctoon-qty">× {{ rp.quantity }}</div>
+                  </div>
+                </div>
+              </div>
+
               <div v-if="selected.rewards.backgrounds?.length" class="ma-reward-section">
                 <div class="ma-reward-section-label">Backgrounds</div>
                 <div class="ma-reward-bgs">
@@ -140,7 +151,7 @@
                 >
                   <div class="ma-claim-option-body">
                     <div class="ma-claim-option-label">{{ opt.label }}</div>
-                    <div v-if="opt.ctoons?.length || opt.backgrounds?.length" class="ma-claim-option-thumbs">
+                    <div v-if="opt.ctoons?.length || opt.backgrounds?.length || opt.packs?.length" class="ma-claim-option-thumbs">
                       <CtoonImage
                         v-for="(c, i) in opt.ctoons" v-if="c.imagePath" :key="'c' + i"
                         :ctoon="c" :src="c.imagePath" class="ma-claim-option-thumb" :alt="c.name" :title="`${c.name} × ${c.quantity}`"
@@ -149,11 +160,16 @@
                         v-for="(b, i) in opt.backgrounds" v-if="b.imagePath" :key="'b' + i"
                         :src="b.imagePath" class="ma-claim-option-thumb" :alt="b.label" :title="b.label"
                       />
+                      <img
+                        v-for="(p, i) in opt.packs.filter(p => p.imagePath)" :key="'p' + i"
+                        :src="p.imagePath" class="ma-claim-option-thumb" :alt="p.name" :title="`${p.name} × ${p.quantity}`"
+                      />
                     </div>
                     <div class="ma-claim-option-detail">
                       <span v-if="opt.ctoons?.length">{{ opt.ctoons.map(c => `${c.name} × ${c.quantity}`).join(', ') }}</span>
-                      <span v-if="opt.backgrounds?.length">{{ opt.ctoons?.length ? ' + ' : '' }}{{ opt.backgrounds.length }} background{{ opt.backgrounds.length !== 1 ? 's' : '' }}</span>
-                      <span v-if="opt.points">{{ (opt.ctoons?.length || opt.backgrounds?.length) ? ' + ' : '' }}{{ opt.points.toLocaleString() }} pts</span>
+                      <span v-if="opt.packs?.length">{{ opt.ctoons?.length ? ' + ' : '' }}{{ opt.packs.map(p => `${p.name} pack × ${p.quantity}`).join(', ') }}</span>
+                      <span v-if="opt.backgrounds?.length">{{ (opt.ctoons?.length || opt.packs?.length) ? ' + ' : '' }}{{ opt.backgrounds.length }} background{{ opt.backgrounds.length !== 1 ? 's' : '' }}</span>
+                      <span v-if="opt.points">{{ (opt.ctoons?.length || opt.backgrounds?.length || opt.packs?.length) ? ' + ' : '' }}{{ opt.points.toLocaleString() }} pts</span>
                     </div>
                   </div>
                   <span class="ma-claim-option-check" aria-hidden="true">{{ claimChoice === opt.id ? '●' : '○' }}</span>
@@ -268,7 +284,7 @@ async function loadAchievements() {
 }
 
 function hasRewards(a) {
-  return a.rewards?.points || a.rewards?.ctoons?.length || a.rewards?.backgrounds?.length
+  return a.rewards?.points || a.rewards?.ctoons?.length || a.rewards?.backgrounds?.length || a.rewards?.packs?.length
 }
 
 function claimedOptionLabel(a) {
@@ -300,6 +316,7 @@ async function confirmClaim(a) {
         const items = [
           ...(result.ctoons || []).map(c => ({ id: c.name, imagePath: c.imagePath, label: c.name, qty: c.quantity, variant: 'ctoon' })),
           ...(result.backgrounds || []).map(b => ({ id: b.label, imagePath: b.imagePath, label: b.label || 'Background', variant: 'background' })),
+          ...(result.packs || []).map(p => ({ id: `pack-${p.packId}`, imagePath: p.imagePath, label: p.name, qty: p.quantity, variant: 'pack' })),
         ]
         openRewardModal({
           kind: 'rank',

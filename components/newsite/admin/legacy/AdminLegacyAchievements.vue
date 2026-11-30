@@ -236,7 +236,7 @@
 
             <template v-if="!form.isClaimable">
               <h3 class="text-xs font-semibold mt-4">Rewards</h3>
-              <AchievementRewardBundleEditor :model-value="form.rewards" :ctoons="ctoons" :backgrounds="backgrounds" />
+              <AchievementRewardBundleEditor :model-value="form.rewards" :ctoons="ctoons" :backgrounds="backgrounds" :packs="packs" />
             </template>
 
             <h3 class="text-xs font-semibold mt-4">Claimable Reward (optional)</h3>
@@ -253,7 +253,7 @@
                 <div class="px-2 pb-2">
                   <label class="text-[10px] font-medium">Label</label>
                   <input v-model="opt.label" class="border rounded-md px-2 py-1.5 text-sm w-full mb-2" style="font-size:16px; min-height:44px" placeholder="Option name" />
-                  <AchievementRewardBundleEditor :model-value="opt" :ctoons="ctoons" :backgrounds="backgrounds" />
+                  <AchievementRewardBundleEditor :model-value="opt" :ctoons="ctoons" :backgrounds="backgrounds" :packs="packs" />
                 </div>
               </details>
               <button v-if="form.claimOptions.length < 4" type="button" class="px-3 py-2 text-xs border rounded-md hover:bg-gray-50 claim-opt-add" @click="addClaimOption">
@@ -324,6 +324,11 @@ const { data: backgroundsData } = await useFetch('/api/admin/backgrounds')
 const { data: setsData } = await useFetch('/api/admin/sets')
 
 const ctoons = computed(() => ctoonsData.value || [])
+
+// Pack catalog for the reward-bundle editor's "Add Pack" picker (same endpoint/limit the other
+// admin pack pickers use — see AdminCMoon.vue's prestigeRankPacksCatalog).
+const { data: packsData } = await useFetch('/api/admin/packs', { query: { limit: 200 } })
+const packs = computed(() => packsData.value?.items || [])
 const backgrounds = computed(() => backgroundsData.value || [])
 const setsOptions = computed(() => setsData.value || [])
 
@@ -342,7 +347,7 @@ const setInput = ref('')
 const ctoonsRequiredInput = ref('')
 const showCtoonsRequiredDropdown = ref(false)
 
-const emptyRewardBundle = () => ({ points: 0, ctoons: [], backgrounds: [] })
+const emptyRewardBundle = () => ({ points: 0, ctoons: [], packs: [], backgrounds: [] })
 
 const emptyForm = () => ({
   title: '', slug: '', description: '', isActive: true, notifyDiscord: false, discordRoleName: '',
@@ -513,6 +518,7 @@ function startEdit(a) {
     rewards: {
       points: a.rewards?.points || 0,
       ctoons: (a.rewards?.ctoons || []).map(r => ({ ctoonId: r.ctoonId, quantity: r.quantity })),
+      packs: (a.rewards?.packs || []).map(r => ({ packId: r.packId, quantity: r.quantity })),
       backgrounds: (a.rewards?.backgrounds || []).map(r => ({ backgroundId: r.backgroundId }))
     },
     isClaimable: !!a.isClaimable,
@@ -520,6 +526,7 @@ function startEdit(a) {
       label: o.label,
       points: o.points || 0,
       ctoons: (o.ctoons || []).map(r => ({ ctoonId: r.ctoonId, quantity: r.quantity })),
+      packs: (o.packs || []).map(r => ({ packId: r.packId, quantity: r.quantity })),
       backgrounds: (o.backgrounds || []).map(r => ({ backgroundId: r.backgroundId })),
     }))
   })

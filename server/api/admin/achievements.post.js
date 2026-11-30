@@ -157,6 +157,7 @@ export default defineEventHandler(async (event) => {
           points: rewardBundle.points,
           ctoons: { create: rewardBundle.ctoons },
           backgrounds: { create: rewardBundle.backgrounds },
+          packs: { create: rewardBundle.packs },
         }
       })
     } else {
@@ -167,6 +168,7 @@ export default defineEventHandler(async (event) => {
             points: opt.points,
             ctoons: { create: opt.ctoons },
             backgrounds: { create: opt.backgrounds },
+            packs: { create: opt.packs },
           }
         })
         await tx.achievementClaimOption.create({
