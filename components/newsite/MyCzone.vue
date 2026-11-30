@@ -3,24 +3,24 @@
 
     <!-- ── Frame: wraps topbar+canvas+bottombar as one unit so the cMoon-affinity border/glow
          colors the whole cZone container (topbar, canvas, and bottombar together), matching
-         the reference cWorld skin, not just the canvas's own edge. Both cosmetics are purely
-         additive INSET box-shadows (see cz-frame's CSS) — painted entirely inside this element's
-         existing box, so a cZone with a cosmetic equipped is pixel-for-pixel the same size as
-         one without: recalcScale() needs no reserve for either, and neither can ever be clipped
-         by an ancestor's overflow:hidden. Border and glow are meant to be mutually exclusive (the
-         equip endpoints each clear the other's field), so normally at most one of these two
-         modifier classes is applied — each reads its OWN full set of custom properties
-         (--cz-border-* / --cz-glow-*, see czFrameCosmeticStyle) rather than sharing one
-         namespace, so at least neither can smuggle a stale value into the other's rendering if
-         one is toggled off without the other's vars being cleared. Both classes paint the SAME
-         ::after pseudo-element, though, so this isn't full isolation: if the two ever did end up
+         the reference cWorld skin, not just the canvas's own edge. The two cosmetics render
+         very differently now: GLOW is still a purely additive INSET box-shadow ring on an
+         ::after pseudo-element — painted entirely inside this element's existing box, so a
+         glowing cZone is pixel-for-pixel the same size as one without, recalcScale() needs no
+         reserve for it, and it can never be clipped by an ancestor's overflow:hidden. BORDER is
+         a real inset matte instead: padding + a flat background directly on cz-frame itself (see
+         its CSS), pushing topbar/canvas/bottombar inward on all four sides — recalcScale() DOES
+         reserve space for it (see the `scale`/recalcScale comments in the script). Border and
+         glow are meant to be mutually exclusive (the equip endpoints each clear the other's
+         field), so normally at most one of these two modifier classes is applied — each reads
+         its OWN full set of custom properties (--cz-border-* / --cz-glow-*, see
+         czFrameCosmeticStyle) rather than sharing one namespace. If the two ever did end up
          active together (equipped from different cMoons, or a future state that allows stacking
-         them), CSS source order decides, and .cz-frame--glowing (declared after --bordered below)
-         would simply win outright for box-shadow/opacity/animation — not a blend of both, and not
-         a crash or invisible render either way. Every customizable value (color, thickness, glow
-         radius, opacity, pulse speed) comes from the admin-authored CZoneEffect the owner's
-         affinity level granted them — see prisma/schema.prisma's CZoneEffect model and
-         server/utils/czoneEffect.js. ── -->
+         them), both would actually render at once now — the border's padding/background and the
+         glow's ::after ring don't compete for the same box the way they used to. Every
+         customizable value (color, thickness, glow radius, opacity, pulse speed) comes from the
+         admin-authored CZoneEffect the owner's affinity level granted them — see
+         prisma/schema.prisma's CZoneEffect model and server/utils/czoneEffect.js. ── -->
     <div
       class="cz-frame"
       :class="{ 'cz-frame--bordered': displayedBorder, 'cz-frame--glowing': displayedGlow }"
@@ -594,11 +594,13 @@ const TOPBAR_H         = 34    // top bar's CSS min-height (bare-minimum, short-
 const BOTTOMBAR_H      = 35    // bottom bar height in px
 const CANVAS_W         = 800   // design-space canvas width
 const CANVAS_H         = 600   // design-space canvas height
-// cMoon border/glow cosmetics (see .cz-frame below) are rendered as INSET box-shadows — painted
-// entirely inside cz-frame's own existing box, never adding to its width or height. Earlier
-// versions used a real `border`/outset box-shadow instead, which needed recalcScale() to reserve
-// extra space for it; inset shadows need no such reserve, so every cZone (cMoon-affiliated or
-// not) uses the exact same scale formula below and renders at the exact same size.
+// cMoon border/glow cosmetics (see .cz-frame below): GLOW is still an INSET box-shadow ring,
+// painted entirely inside cz-frame's own existing box, never adding to its width or height, so a
+// glowing cZone uses the exact same scale formula below and renders at the exact same size as an
+// unaffiliated one. BORDER is a real inset matte instead — padding + a flat background on
+// cz-frame itself, pushing the topbar/canvas/bottombar stack inward on all four sides — so
+// recalcScale() DOES reserve space for it (borderPx below), same reasoning the old "earlier
+// versions used a real border" comment this replaces used to describe, just for BORDER only now.
 //
 // Desktop only (see recalcScale below): this component renders inside newsite-template.vue's
 // fixed retro chrome there — .main-content is a hardcoded 800×682 box (--main-content-width /
@@ -710,24 +712,25 @@ const displayedGlow = computed(() => {
 // properties — separate --cz-border-*/--cz-glow-* namespaces (not one shared set) so an
 // unexpectedly-still-set border value can't bleed into the glow's rendering, or vice versa, if
 // the two were ever both active (not possible through the current equip flow, which keeps them
-// mutually exclusive server-side — both classes paint the same ::after, so if they somehow were
-// both applied at once, the later-declared .cz-frame--glowing rule would simply win outright for
-// box-shadow/opacity/animation, not blend with the border's). `-light` is a brightened tint of the
-// same base color (see utils/cmoonColor.js#lightenHex) used for the rim-highlight/shimmer layers,
-// computed here rather than per-render in CSS since CSS alone can't derive a new color from an
-// admin-picked hex. px()/numOrUndef() guard against a non-finite value (e.g. session data cached
-// from before this field existed) turning into the literal string "undefinedpx" — CSS var()
-// fallbacks only kick in when a property is entirely UNSET, not when it holds a garbage string
-// like that, so an unguarded bad value would make the whole box-shadow/animation silently vanish
-// rather than falling back to anything visible.
+// mutually exclusive server-side). `-light` is a brightened tint of the same base color (see
+// utils/cmoonColor.js#lightenHex) used for GLOW's rim-highlight/shimmer layers only now — BORDER
+// is a flat matte fill with no bevel, so it has no `-light` variant. --cz-border-color bakes the
+// admin-set opacity into the color itself as an alpha channel (hexToRgba, also in
+// utils/cmoonColor.js) rather than a separate --cz-border-opacity var: unlike GLOW's ring (an
+// overlay on its own ::after pseudo-element, where CSS `opacity` only ever fades that pseudo-
+// element), BORDER's color now lives directly on cz-frame itself, and cz-frame has real children
+// (topbar/canvas/bottombar) — CSS `opacity` there would fade them too, not just the matte.
+// px()/numOrUndef() guard against a non-finite value (e.g. session data cached from before this
+// field existed) turning into the literal string "undefinedpx" — CSS var() fallbacks only kick in
+// when a property is entirely UNSET, not when it holds a garbage string like that, so an
+// unguarded bad value would make the whole box-shadow/animation silently vanish rather than
+// falling back to anything visible.
 function px(n) { return Number.isFinite(n) ? `${n}px` : undefined }
 function numOrUndef(n) { return Number.isFinite(n) ? n : undefined }
 const czFrameCosmeticStyle = computed(() => ({
   ...(displayedBorder.value ? {
-    '--cz-border-color': displayedBorder.value.color,
-    '--cz-border-color-light': lightenHex(displayedBorder.value.color, 0.55),
+    '--cz-border-color': hexToRgba(displayedBorder.value.color, numOrUndef(displayedBorder.value.opacity) ?? 1),
     '--cz-border-thickness': px(displayedBorder.value.thickness),
-    '--cz-border-opacity': numOrUndef(displayedBorder.value.opacity),
   } : {}),
   ...(displayedGlow.value ? {
     '--cz-glow-color': displayedGlow.value.color,
@@ -903,9 +906,12 @@ function shrinkOwnerLabelToFit(generation, pass, previousOverflow) {
 }
 
 // ── Scale logic (mirrors pages/czone/[username].vue) ──────────
-// Identical for every cZone regardless of cMoon affiliation — see the FRAME_BORDER_PX-removal
-// comment above CANVAS_W/CANVAS_H for why this no longer reserves any WIDTH for the border/glow
-// cosmetic. Height is a separate story: see DESKTOP_CHROME_H's comment above and topbarEl below.
+// A glowing cZone (or one with neither cosmetic) uses the exact same formula/size as any other —
+// see the comment above CANVAS_W/CANVAS_H. A BORDERED one reserves borderPx on every side (both
+// width and height) for the matte padding, computed fresh on each call rather than cached in its
+// own ref: recalcScale() already re-runs on every resize/content change that could affect it, and
+// this is the one spot that needs the value, so a second reactive source to keep in sync would be
+// pure overhead.
 const scale = ref(1)
 // Real DOM ref on .cz-topbar (see template), measured by recalcScale() below instead of assumed
 // — the topbar's rendered height is content-dependent (owner-info's rank/cMoon-pill line, the
@@ -929,15 +935,19 @@ const topbarRightEl = ref(null)
 function recalcScale() {
   if (typeof window === 'undefined') return
   const gutter = 32 // account for page padding / scrollbar
+  // Only BORDER reserves space (see the comment above `scale`) — GLOW stays a zero-layout-impact
+  // overlay. Two sides (left+right for width, top+bottom for height) each lose borderPx to the
+  // matte padding.
+  const borderPx = displayedBorder.value?.thickness || 0
   const w = window.innerWidth || document.documentElement?.clientWidth || CANVAS_W
-  let s = Math.min(1, Math.max(0.1, (w - gutter) / CANVAS_W))
+  let s = Math.min(1, Math.max(0.1, (w - gutter - borderPx * 2) / CANVAS_W))
 
   // Also cap by HEIGHT so topbar + canvas + bottombar never exceed newsite-template.vue's fixed
   // overflow: hidden chrome, regardless of how the width-based scale above came out. Skipped on
   // mobile, where .main-content switches to a fluid height: auto with no such fixed budget.
   if (w > MOBILE_BREAKPOINT) {
     const topbarH = topbarEl.value?.offsetHeight || TOPBAR_H
-    const availableContentH = DESKTOP_CHROME_H - MAIN_CONTENT_BORDER_PX * 2
+    const availableContentH = DESKTOP_CHROME_H - MAIN_CONTENT_BORDER_PX * 2 - borderPx * 2
     const availableCanvasH = availableContentH - topbarH - BOTTOMBAR_H
     const heightCeiling = Math.max(0.1, availableCanvasH / CANVAS_H)
     s = Math.min(s, heightCeiling)
@@ -945,6 +955,12 @@ function recalcScale() {
   scale.value = s
   recalcOwnerRankScale()
 }
+
+// Equipping/unequipping a border, or an admin changing its thickness live, changes borderPx
+// above — neither triggers a window resize or any of the ResizeObservers below on its own, so
+// this needs its own explicit trigger (the same reasoning as the username/rank watch further
+// down, for the same recalcScale/recalcOwnerRankScale pair).
+watch(() => displayedBorder.value?.thickness, () => recalcScale())
 
 // Set the correct scale immediately on the client to avoid a post-hydration
 // layout flash where the canvas briefly renders at full 800px width.
@@ -2275,23 +2291,22 @@ defineExpose({ save, clearZone })
   background: var(--OrbitLightBlue);
 }
 
-/* Purely a positioning/clipping context — no border or padding of its own, so it takes up
-   exactly the same space a cZone with no cMoon affiliation at all would; recalcScale() needs no
-   reserve for either cosmetic, and every cZone uses the same plain scale formula. overflow:
-   hidden clips the topbar/canvas/bottombar children's own square corners to this frame's rounded
-   ones. The cosmetics themselves are NOT painted directly on cz-frame — an inset box-shadow
-   there would be entirely invisible, painted behind the topbar/canvas/bottombar's own opaque
-   backgrounds, which fill this box edge-to-edge with no gap for it to show through (unlike a
-   real `border`, which lives in space children can never occupy). Instead they're painted on
-   the ::after pseudo-element below: absolutely positioned over the whole frame, so it paints on
-   top of those children regardless, while contributing zero size to the frame itself (position:
-   absolute removes it from flow entirely) — additive in the fullest sense, both zero layout
-   impact AND actually visible. */
+/* Purely a positioning/clipping context when no border is equipped — same box a cZone with no
+   cMoon affiliation at all would have. overflow: hidden clips the topbar/canvas/bottombar
+   children's own square corners to this frame's rounded ones.
+   GLOW stays zero-layout-impact exactly as before: its ring is painted on the ::after
+   pseudo-element below, absolutely positioned over the whole frame so it paints on top of the
+   topbar/canvas/bottombar's own opaque backgrounds regardless, while contributing zero size to
+   the frame itself (position: absolute removes it from flow entirely).
+   BORDER is different: see .cz-frame--bordered below — it's real padding + a flat background,
+   not an overlay, so recalcScale() reserves space for it (border thickness only, never glow;
+   see the borderPx note above recalcScale()). */
 .cz-frame {
   position: relative;
   display: flex;
   flex-direction: column;
   width: 100%;
+  box-sizing: border-box;
   /* Matches the topbar/bottombar's own background — mostly redundant with them since they
      already fill this box edge-to-edge, but keeps the fallback sane if a future child ever
      doesn't. The actual corner fix lives on .myczone below: border-radius clips even an
@@ -2301,29 +2316,28 @@ defineExpose({ save, clearZone })
   border-radius: 10px;
   overflow: hidden;
 }
-.cz-frame--bordered::after,
+
+/* The border matte: real padding on cz-frame itself (not an overlay), so the matte color fills
+   actual space between the frame's outer edge and the topbar/canvas/bottombar stack, pushing
+   that whole stack inward on all four sides at once — the "picture frame" look, as opposed to a
+   ring painted over the stack's own edge. Flat color, no bevel/rim-light layering (unlike GLOW
+   below): --cz-border-color already has the admin-set opacity baked in as an alpha channel (see
+   czFrameCosmeticStyle's hexToRgba call) rather than using the CSS `opacity` property, which
+   would fade the topbar/canvas/bottombar children sitting inside this padding too, not just the
+   matte itself. box-sizing: border-box above keeps cz-frame's own OUTER size (width/max-width,
+   and its height via recalcScale()'s reserve) unchanged by this padding — only the content
+   box the children render into shrinks. */
+.cz-frame--bordered {
+  padding: var(--cz-border-thickness, 10px);
+  background: var(--cz-border-color, var(--OrbitLightBlue));
+}
+
 .cz-frame--glowing::after {
   content: '';
   position: absolute;
   inset: 0;
   border-radius: inherit;
   pointer-events: none;
-}
-
-/* A single flat-color ring reads as plain, so this layers three inset shadows instead: the solid
-   color ring itself (--cz-border-thickness wide, admin-set), a thin bright rim just inside its
-   edge (a lightened tint of the same color, computed once in czFrameCosmeticStyle since CSS alone
-   can't derive a new color from an arbitrary hex) for a beveled "catching the light" look, and a
-   soft dark inner shadow further in for depth — together reading as a crafted ring sitting proud
-   of the frame rather than a flat color painted onto it. --cz-border-opacity fades the whole
-   pseudo-element as one unit (every layer at once) rather than needing a separate alpha baked
-   into each shadow color. */
-.cz-frame--bordered::after {
-  box-shadow:
-    inset 0 0 0 var(--cz-border-thickness, 10px) var(--cz-border-color, transparent),
-    inset 0 0 0 calc(var(--cz-border-thickness, 10px) + 3px) var(--cz-border-color-light, transparent),
-    inset 0 0 14px 2px rgba(0, 0, 0, 0.35);
-  opacity: var(--cz-border-opacity, 1);
 }
 
 /* The alternative cosmetic to the solid border above — a pulsing colored glow around the same
