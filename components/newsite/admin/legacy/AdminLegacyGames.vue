@@ -873,6 +873,24 @@
             </label>
           </div>
 
+          <div class="mb-4 max-w-xs">
+            <label for="ogGtoonsQueueDiscordChannelId" class="block text-xs font-medium text-gray-700">Queue Join Announcement Channel ID</label>
+            <input
+              id="ogGtoonsQueueDiscordChannelId"
+              v-model.trim="ogGtoonsQueueDiscordChannelId"
+              type="text"
+              inputmode="numeric"
+              pattern="[0-9]*"
+              class="border rounded-md px-2 py-1.5 text-sm w-full"
+              placeholder="123456789012345678"
+            />
+            <p class="text-[11px] text-gray-500 mt-1">
+              Posts a Discord message whenever a player joins the Matchmaking queue, so other
+              members know someone's waiting. Leave blank to use the
+              DISCORD_ANNOUNCEMENTS_CHANNEL environment variable.
+            </p>
+          </div>
+
           <hr class="my-4 border-gray-200" />
 
           <p class="text-[11px] text-gray-500 mb-2">
@@ -2245,6 +2263,7 @@ const ogWinPack                   = ref({ packId: null, limit: null })
 const ogPackRewardEl              = ref(null)
 const ogGtoonsGamesPageVisible    = ref(true)
 const ogGtoonsPointsPerWin        = ref(0)
+const ogGtoonsQueueDiscordChannelId = ref('')
 const loadingOgGtoons             = ref(false)
 // Card-reveal pacing (ms). null/blank = use the built-in default; see utils/ogGtoonReveal.js.
 const ogRevealFields = [
@@ -2689,6 +2708,7 @@ async function loadSettings() {
     ogGtoonsGamesPageVisible.value    = og.ogGtoonsGamesPageVisible    !== false
     ogGtoonsPointsPerWin.value        = Number.isInteger(og.pointsPerWin) ? og.pointsPerWin : 0
     ogWinPack.value = { packId: og.ogGtoonsWinPackId ?? null, limit: og.ogGtoonsWinPackPerUserLimit ?? null }
+    ogGtoonsQueueDiscordChannelId.value = og.ogGtoonsQueueDiscordChannelId ?? ''
     for (const k of Object.keys(ogRevealMs)) ogRevealMs[k] = Number.isInteger(og[k]) ? og[k] : null
     ogGtoonsConfigError.value = ''
   } catch (e) {
@@ -3208,6 +3228,7 @@ async function saveOgGtoonsConfig() {
         pointsPerWin:                Number.isInteger(ogGtoonsPointsPerWin.value) ? ogGtoonsPointsPerWin.value : 0,
         ogGtoonsWinPackId:           ogWinPack.value.packId,
         ogGtoonsWinPackPerUserLimit: ogWinPack.value.limit,
+        ogGtoonsQueueDiscordChannelId: ogGtoonsQueueDiscordChannelId.value,
         // null/blank resets a field to its built-in default on the server
         ...Object.fromEntries(Object.keys(ogRevealMs).map(k => [k, ogRevealMs[k] === '' ? null : ogRevealMs[k]]))
       }

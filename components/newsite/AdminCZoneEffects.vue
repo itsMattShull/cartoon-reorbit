@@ -3,11 +3,12 @@
     <div class="px-2 py-2 space-y-4">
       <h1 class="text-base font-semibold">Manage cZone Effects</h1>
       <p class="text-gray-600">
-        Build customizable cZone border/glow visuals. A Border is a flat-color frame around the
-        whole cZone (topbar, scene, and bottombar together) — it takes up real space, shrinking the
-        scene inward to make room, the thicker it's set. A Glow is a decorative pulsing ring
-        painted on top of the existing frame instead, with no effect on layout. Assign one to a
-        cMoon affinity level's border/glow slot from the
+        Build customizable cZone border/glow visuals. A Border recolors the cZone's own top and
+        bottom bars to a flat color and insets the scene inward on the left/right to match — the
+        top/bottom bars never change size, only color; the thicker it's set, the more of the
+        scene's sides it covers. A Glow is a decorative pulsing ring painted on top of the
+        existing frame instead, with no effect on layout. Assign one to a cMoon affinity level's
+        border/glow slot from the
         <NuxtLink to="/admin/cMoon" class="text-indigo-600 hover:underline">cMoons</NuxtLink> page.
       </p>
 
@@ -17,7 +18,11 @@
       <div class="space-y-2">
         <div v-for="e in effects" :key="e.id" class="bg-white rounded border p-3 flex items-center gap-3 flex-wrap">
           <div class="w-20 h-14 rounded flex-shrink-0 czfx-preview-wrap">
-            <div class="czfx-frame" :class="e.kind === 'BORDER' ? 'czfx-frame--bordered' : 'czfx-frame--glowing'" :style="previewStyle(e)"></div>
+            <div class="czfx-frame" :class="e.kind === 'BORDER' ? 'czfx-frame--bordered' : 'czfx-frame--glowing'" :style="previewStyle(e)">
+              <div class="czfx-topbar"></div>
+              <div class="czfx-canvas"></div>
+              <div class="czfx-bottombar"></div>
+            </div>
           </div>
           <div class="min-w-0 flex-1">
             <div class="font-semibold break-words">{{ e.name }}</div>
@@ -71,11 +76,12 @@
 
         <div>
           <label class="block text-xs font-medium mb-1">
-            {{ form.kind === 'GLOW' ? 'Thickness' : 'Matte thickness' }} ({{ form.thickness }}px)
+            {{ form.kind === 'GLOW' ? 'Thickness' : 'Side inset' }} ({{ form.thickness }}px)
           </label>
           <input v-model.number="form.thickness" type="range" :min="THICKNESS_MIN" :max="thicknessMax" step="1" class="w-full" />
           <p v-if="form.kind === 'BORDER'" class="text-[11px] text-gray-500 mt-1">
-            How much space the flat-color frame takes up around the whole cZone, on every side at once.
+            How far the color insets the scene on the left/right. The top and bottom bars always
+            recolor to match, at their normal size.
           </p>
         </div>
 
@@ -122,8 +128,8 @@ import { isSafeCMoonColor, lightenHex, hexToRgba } from '~/utils/cmoonColor'
 
 // Keep these bounds in sync with server/utils/czoneEffect.js — see that file's comment for why
 // BORDER_THICKNESS_MAX/GLOW_THICKNESS_MAX/GLOW_RADIUS_MAX are capped where they are (a flat-fill
-// inset matte for BORDER vs. a decorative ring kept well below the topbar/bottombar's own fixed
-// heights for GLOW).
+// horizontal inset for BORDER vs. a decorative ring kept well below the topbar/bottombar's own
+// fixed heights for GLOW).
 const THICKNESS_MIN = 1
 const BORDER_THICKNESS_MAX = 60
 const GLOW_THICKNESS_MAX = 14
@@ -163,11 +169,11 @@ watch(() => form.kind, () => {
 })
 
 // The real cZone frame (components/newsite/MyCzone.vue) is ~CANVAS_W px wide at full scale — a
-// BORDER's thickness is real padding on that box, so showing the admin-set px value 1:1 on a much
-// smaller preview box wildly overstates it (60px of padding entirely swallows an 80px-wide list
-// swatch, or most of a 320px live-preview box, leaving no visible topbar/canvas/bottombar to
-// judge the effect by). Scaling it down by the preview box's own width relative to that reference
-// keeps the preview proportionate to what the effect will actually look like on a real cZone.
+// BORDER's thickness is a real horizontal inset on that box, so showing the admin-set px value
+// 1:1 on a much smaller preview box wildly overstates it (60px of inset entirely swallows an
+// 80px-wide list swatch, or most of a 320px live-preview box, leaving no visible canvas to judge
+// the effect by). Scaling it down by the preview box's own width relative to that reference keeps
+// the preview proportionate to what the effect will actually look like on a real cZone.
 const REAL_FRAME_REFERENCE_WIDTH_PX = 800
 function previewBorderThickness(thickness, boxWidthPx) {
   return Math.max(1, Math.round(thickness * (boxWidthPx / REAL_FRAME_REFERENCE_WIDTH_PX)))
@@ -176,9 +182,10 @@ function previewBorderThickness(thickness, boxWidthPx) {
 // Mirrors czFrameCosmeticStyle in components/newsite/MyCzone.vue — keep the two in sync if either
 // changes. Kept separate (not a shared import) since Vue's <style scoped> can't be shared across
 // components; see this file's CSS block below for the matching duplicated rules. BORDER bakes
-// opacity into the color itself (hexToRgba) for the same reason MyCzone.vue's version does: the
-// matte is real padding + background now, with real children (the preview's topbar/canvas/
-// bottombar) sitting inside it, so a plain CSS `opacity` would fade those too.
+// opacity into the color itself (hexToRgba) for the same reason MyCzone.vue's version does: this
+// color is read directly by the preview's own topbar/bottombar backgrounds and by czfx-canvas's
+// side borders (real children/borders, not an overlay), so a plain CSS `opacity` would fade them
+// too.
 function effectFrameStyle(e, boxWidthPx) {
   if (e.kind === 'BORDER') {
     return {
@@ -326,15 +333,21 @@ onMounted(load)
   border-radius: inherit;
   overflow: hidden;
 }
-.czfx-topbar { height: 28%; background: #3399CC; border-bottom: 2px solid #336699; flex-shrink: 0; display: flex; align-items: center; padding: 0 8px; color: #fff; font-size: 10px; font-weight: 600; }
-.czfx-canvas { flex: 1; background: repeating-linear-gradient(45deg, #001a33, #001a33 8px, #00223f 8px, #00223f 16px); }
-.czfx-bottombar { height: 12%; background: #336699; flex-shrink: 0; }
+/* background reads --czfx-border-color (set only for BORDER, see effectFrameStyle) so a Border
+   effect recolors these bars directly, same as .cz-topbar/.cz-bottombar in MyCzone.vue — the
+   fallback is this bar's own normal color, so an unbordered/GLOW preview looks unchanged. */
+.czfx-topbar { height: 28%; background: var(--czfx-border-color, #3399CC); border-bottom: 2px solid #336699; flex-shrink: 0; display: flex; align-items: center; padding: 0 8px; color: #fff; font-size: 10px; font-weight: 600; }
+.czfx-canvas { flex: 1; box-sizing: border-box; background: repeating-linear-gradient(45deg, #001a33, #001a33 8px, #00223f 8px, #00223f 16px); }
+.czfx-bottombar { height: 12%; background: var(--czfx-border-color, #336699); flex-shrink: 0; }
 
-/* Real padding + a flat background, matching .cz-frame--bordered in MyCzone.vue — no ::after
-   overlay/bevel for BORDER any more; see that file's CSS comment for the full rationale. */
-.czfx-frame--bordered {
-  padding: var(--czfx-border-thickness, 10px);
-  background: var(--czfx-border-color, transparent);
+/* No padding/background on the frame itself any more — matching MyCzone.vue's .cz-frame--bordered,
+   a Border no longer frames the whole widget. Its only remaining job here is the horizontal inset
+   on czfx-canvas: solid-color left/right borders stand in for MyCzone.vue's "margin: 0 auto reveals
+   the frame's own recolored background" trick, which needs real centered layout this flat preview
+   box doesn't have — visually equivalent (matching color filling the same space) without it. */
+.czfx-frame--bordered .czfx-canvas {
+  border-left: var(--czfx-border-thickness, 10px) solid var(--czfx-border-color, transparent);
+  border-right: var(--czfx-border-thickness, 10px) solid var(--czfx-border-color, transparent);
 }
 .czfx-frame--glowing::after {
   content: '';

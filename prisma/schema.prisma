@@ -2071,6 +2071,14 @@ model GameConfig {
   // Same explicit-true rule as the four switches above: a missing row leaves it off.
   ogGtoonsTournamentsEnabled Boolean? @default(false)
 
+  // Posts a Discord notification whenever a player joins the random-match queue (see
+  // server/utils/ogGtoonsSocket.js's queueJoin handler and server/utils/discord.js's
+  // announceOgGtoonsQueueJoin) — lets the community know someone's waiting so another member can
+  // jump in. Blank/null falls back to the DISCORD_ANNOUNCEMENTS_CHANNEL env var, the same
+  // convention every other per-feature Discord channel override in this codebase follows (see
+  // GlobalGameConfig's own *DiscordChannelId fields).
+  ogGtoonsQueueDiscordChannelId String?
+
   // PvP pack reward (server/utils/ogGtoonsPackReward.js). The winner of a played-out random-queue or
   // direct-challenge match gets one sealed `ogGtoonsWinPackId` pack, up to `ogGtoonsWinPackPerUserLimit`
   // per user per 8pm–7:59pm Central window (see server/utils/packDailyWindow.js). Either being null/0

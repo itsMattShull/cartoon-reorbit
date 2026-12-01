@@ -2,27 +2,26 @@
   <div class="myczone">
 
     <!-- ── Frame: wraps topbar+canvas+bottombar as one unit so the cMoon-affinity border/glow
-         colors the whole cZone container (topbar, canvas, and bottombar together), matching
-         the reference cWorld skin, not just the canvas's own edge. The two cosmetics render
-         very differently now: GLOW is still a purely additive INSET box-shadow ring on an
+         can style the whole cZone container, not just the canvas's own edge. The two cosmetics
+         render very differently: GLOW is still a purely additive INSET box-shadow ring on an
          ::after pseudo-element — painted entirely inside this element's existing box, so a
          glowing cZone is pixel-for-pixel the same size as one without, recalcScale() needs no
-         reserve for it, and it can never be clipped by an ancestor's overflow:hidden. BORDER is
-         a real inset matte instead: padding + a flat background directly on cz-frame itself (see
-         its CSS), pushing topbar/canvas/bottombar inward on all four sides — recalcScale() DOES
-         reserve space for it (see the `scale`/recalcScale comments in the script). Border and
-         glow are meant to be mutually exclusive (the equip endpoints each clear the other's
-         field), so normally at most one of these two modifier classes is applied — each reads
-         its OWN full set of custom properties (--cz-border-* / --cz-glow-*, see
-         czFrameCosmeticStyle) rather than sharing one namespace. If the two ever did end up
-         active together (equipped from different cMoons, or a future state that allows stacking
-         them), both would actually render at once now — the border's padding/background and the
-         glow's ::after ring don't compete for the same box the way they used to. Every
-         customizable value (color, thickness, glow radius, opacity, pulse speed) comes from the
-         admin-authored CZoneEffect the owner's affinity level granted them — see
-         prisma/schema.prisma's CZoneEffect model and server/utils/czoneEffect.js. ── -->
+         reserve for it, and it can never be clipped by an ancestor's overflow:hidden. BORDER
+         instead RECOLORS cz-topbar's and cz-bottombar's own existing backgrounds directly (no
+         extra height added above the topbar or below the bottombar — they keep their normal
+         size) and insets cz-canvas-outer horizontally only, letterboxed on the left/right by
+         cz-frame's own background showing through in the gap — recalcScale() DOES reserve WIDTH
+         for that inset (see the `scale`/recalcScale comments in the script), but not height.
+         Border and glow are meant to be mutually exclusive (the equip endpoints each clear the
+         other's field), so normally at most one of these two modifier classes is applied — each
+         reads its OWN full set of custom properties (--cz-border-* / --cz-glow-*, see
+         czFrameCosmeticStyle) rather than sharing one namespace. Every customizable value
+         (color, thickness, glow radius, opacity, pulse speed) comes from the admin-authored
+         CZoneEffect the owner's affinity level granted them — see prisma/schema.prisma's
+         CZoneEffect model and server/utils/czoneEffect.js. ── -->
     <div
       class="cz-frame"
+      ref="frameEl"
       :class="{ 'cz-frame--bordered': displayedBorder, 'cz-frame--glowing': displayedGlow }"
       :style="czFrameCosmeticStyle"
     >
@@ -597,10 +596,9 @@ const CANVAS_H         = 600   // design-space canvas height
 // cMoon border/glow cosmetics (see .cz-frame below): GLOW is still an INSET box-shadow ring,
 // painted entirely inside cz-frame's own existing box, never adding to its width or height, so a
 // glowing cZone uses the exact same scale formula below and renders at the exact same size as an
-// unaffiliated one. BORDER is a real inset matte instead — padding + a flat background on
-// cz-frame itself, pushing the topbar/canvas/bottombar stack inward on all four sides — so
-// recalcScale() DOES reserve space for it (borderPx below), same reasoning the old "earlier
-// versions used a real border" comment this replaces used to describe, just for BORDER only now.
+// unaffiliated one. BORDER recolors cz-topbar's/cz-bottombar's own backgrounds in place (no size
+// change there) and insets cz-canvas-outer horizontally only — so recalcScale() DOES reserve
+// WIDTH for it (borderPx below), but never height, for BORDER same as GLOW.
 //
 // Desktop only (see recalcScale below): this component renders inside newsite-template.vue's
 // fixed retro chrome there — .main-content is a hardcoded 800×682 box (--main-content-width /
@@ -718,8 +716,9 @@ const displayedGlow = computed(() => {
 // admin-set opacity into the color itself as an alpha channel (hexToRgba, also in
 // utils/cmoonColor.js) rather than a separate --cz-border-opacity var: unlike GLOW's ring (an
 // overlay on its own ::after pseudo-element, where CSS `opacity` only ever fades that pseudo-
-// element), BORDER's color now lives directly on cz-frame itself, and cz-frame has real children
-// (topbar/canvas/bottombar) — CSS `opacity` there would fade them too, not just the matte.
+// element), BORDER's color is read directly by cz-topbar's/cz-bottombar's own backgrounds and by
+// cz-frame's own base fill (which shows through the canvas's side inset) — CSS `opacity` on any
+// of those would fade their real children too, not just the color itself.
 // px()/numOrUndef() guard against a non-finite value (e.g. session data cached from before this
 // field existed) turning into the literal string "undefinedpx" — CSS var() fallbacks only kick in
 // when a property is entirely UNSET, not when it holds a garbage string like that, so an
@@ -907,11 +906,12 @@ function shrinkOwnerLabelToFit(generation, pass, previousOverflow) {
 
 // ── Scale logic (mirrors pages/czone/[username].vue) ──────────
 // A glowing cZone (or one with neither cosmetic) uses the exact same formula/size as any other —
-// see the comment above CANVAS_W/CANVAS_H. A BORDERED one reserves borderPx on every side (both
-// width and height) for the matte padding, computed fresh on each call rather than cached in its
-// own ref: recalcScale() already re-runs on every resize/content change that could affect it, and
-// this is the one spot that needs the value, so a second reactive source to keep in sync would be
-// pure overhead.
+// see the comment above CANVAS_W/CANVAS_H. A BORDERED one reserves borderPx on its WIDTH only
+// (left+right inset around cz-canvas-outer) — never height, since BORDER no longer adds any
+// vertical space: cz-topbar/cz-bottombar just recolor their own existing backgrounds in place.
+// Computed fresh on each call rather than cached in its own ref: recalcScale() already re-runs on
+// every resize/content change that could affect it, and this is the one spot that needs the
+// value, so a second reactive source to keep in sync would be pure overhead.
 const scale = ref(1)
 // Real DOM ref on .cz-topbar (see template), measured by recalcScale() below instead of assumed
 // — the topbar's rendered height is content-dependent (owner-info's rank/cMoon-pill line, the
@@ -932,22 +932,44 @@ const topbarEl = ref(null)
 // content and this observer won't fire for these same changes — the buildMode watch below
 // covers the build-mode-toggle case on mobile too.
 const topbarRightEl = ref(null)
+// Real DOM ref on .cz-frame (see template), used only to measure how much width is actually
+// available for BORDER's left/right inset. A window.innerWidth-based guess (like the `w` formula
+// below) only holds on MOBILE, where .main-content goes fluid with the viewport — on DESKTOP,
+// newsite-template.vue's .main-content is a FIXED CANVAS_W-wide box regardless of how wide the
+// browser window is (see --main-content-width there), and on top of that the whole chrome can
+// itself be transform-scaled down by a separate site-wide fit (utils/siteScale.js) that has
+// nothing to do with window.innerWidth either. Measuring cz-frame's own rendered width sidesteps
+// needing to know about either of those — same reasoning topbarEl above exists for height.
+const frameEl = ref(null)
 function recalcScale() {
   if (typeof window === 'undefined') return
   const gutter = 32 // account for page padding / scrollbar
   // Only BORDER reserves space (see the comment above `scale`) — GLOW stays a zero-layout-impact
-  // overlay. Two sides (left+right for width, top+bottom for height) each lose borderPx to the
-  // matte padding.
+  // overlay. Left+right only: the matte insets cz-canvas-outer horizontally, never vertically.
   const borderPx = displayedBorder.value?.thickness || 0
   const w = window.innerWidth || document.documentElement?.clientWidth || CANVAS_W
   let s = Math.min(1, Math.max(0.1, (w - gutter - borderPx * 2) / CANVAS_W))
 
+  // Belt-and-suspenders with the frameEl-based clamp right below: on a genuinely fluid-width
+  // mobile viewport the formula above already gets this right, so the clamp below is normally a
+  // no-op there (frameEl's measured width agrees). It only end up doing real work on desktop,
+  // where `w` (window.innerWidth) hugely overstates the actually-available width — without it,
+  // (w - gutter - borderPx*2)/CANVAS_W is practically always >= 1 and the border's inset would
+  // silently have zero effect on desktop no matter how large its thickness was set.
+  if (borderPx > 0 && frameEl.value) {
+    const frameW = frameEl.value.getBoundingClientRect().width
+    if (frameW > 0) {
+      s = Math.min(s, Math.max(0.1, (frameW - borderPx * 2) / CANVAS_W))
+    }
+  }
+
   // Also cap by HEIGHT so topbar + canvas + bottombar never exceed newsite-template.vue's fixed
   // overflow: hidden chrome, regardless of how the width-based scale above came out. Skipped on
-  // mobile, where .main-content switches to a fluid height: auto with no such fixed budget.
+  // mobile, where .main-content switches to a fluid height: auto with no such fixed budget. No
+  // borderPx term here — BORDER never consumes vertical space (see the comment above `scale`).
   if (w > MOBILE_BREAKPOINT) {
     const topbarH = topbarEl.value?.offsetHeight || TOPBAR_H
-    const availableContentH = DESKTOP_CHROME_H - MAIN_CONTENT_BORDER_PX * 2 - borderPx * 2
+    const availableContentH = DESKTOP_CHROME_H - MAIN_CONTENT_BORDER_PX * 2
     const availableCanvasH = availableContentH - topbarH - BOTTOMBAR_H
     const heightCeiling = Math.max(0.1, availableCanvasH / CANVAS_H)
     s = Math.min(s, heightCeiling)
@@ -1656,6 +1678,10 @@ onMounted(() => {
     // star appearing/disappearing, the cMoon pill's text changing) doesn't necessarily change
     // topbarEl's HEIGHT, which is the only thing the observer above actually reacts to.
     if (topbarRightEl.value) topbarResizeObserver.observe(topbarRightEl.value)
+    // And cz-frame itself (see frameEl's own comment) — its rendered WIDTH can change for
+    // reasons that have nothing to do with a window resize at all: the sidebar collapsing/
+    // expanding, or the separate site-wide scale fit (utils/siteScale.js) recomputing.
+    if (frameEl.value) topbarResizeObserver.observe(frameEl.value)
   }
 })
 
@@ -2298,17 +2324,19 @@ defineExpose({ save, clearZone })
    pseudo-element below, absolutely positioned over the whole frame so it paints on top of the
    topbar/canvas/bottombar's own opaque backgrounds regardless, while contributing zero size to
    the frame itself (position: absolute removes it from flow entirely).
-   BORDER is different: see .cz-frame--bordered below — it's real padding + a flat background,
-   not an overlay, so recalcScale() reserves space for it (border thickness only, never glow;
-   see the borderPx note above recalcScale()). */
+   BORDER is different: cz-topbar and cz-bottombar recolor their OWN backgrounds directly (see
+   those rules below) — no padding, no extra height. cz-frame's own background only matters as
+   the fallback fill that shows through cz-canvas-outer's horizontal inset (see
+   .cz-frame--bordered below and cz-canvas-outer's own margin: 0 auto centering) — recalcScale()
+   reserves WIDTH for that inset only, never height (see the borderPx note above recalcScale()). */
 .cz-frame {
   position: relative;
   display: flex;
   flex-direction: column;
   width: 100%;
   box-sizing: border-box;
-  /* Matches the topbar/bottombar's own background — mostly redundant with them since they
-     already fill this box edge-to-edge, but keeps the fallback sane if a future child ever
+  /* Matches the topbar/bottombar's own default background — mostly redundant with them since
+     they already fill this box edge-to-edge, but keeps the fallback sane if a future child ever
      doesn't. The actual corner fix lives on .myczone below: border-radius clips even an
      element's OWN background to its rounded shape, so this can never paint the tiny wedge
      outside its own curve — only whatever's directly behind it can. */
@@ -2317,18 +2345,16 @@ defineExpose({ save, clearZone })
   overflow: hidden;
 }
 
-/* The border matte: real padding on cz-frame itself (not an overlay), so the matte color fills
-   actual space between the frame's outer edge and the topbar/canvas/bottombar stack, pushing
-   that whole stack inward on all four sides at once — the "picture frame" look, as opposed to a
-   ring painted over the stack's own edge. Flat color, no bevel/rim-light layering (unlike GLOW
-   below): --cz-border-color already has the admin-set opacity baked in as an alpha channel (see
-   czFrameCosmeticStyle's hexToRgba call) rather than using the CSS `opacity` property, which
-   would fade the topbar/canvas/bottombar children sitting inside this padding too, not just the
-   matte itself. box-sizing: border-box above keeps cz-frame's own OUTER size (width/max-width,
-   and its height via recalcScale()'s reserve) unchanged by this padding — only the content
-   box the children render into shrinks. */
+/* No padding here any more — BORDER no longer frames the whole widget as one picture-frame
+   padding/background (that grew the topbar/bottombar's own box and consumed vertical space the
+   admin never asked for). This rule now only swaps cz-frame's OWN background to the border
+   color, which has exactly one visible effect: cz-canvas-outer is centered (margin: 0 auto) in a
+   row narrower than cz-frame's full width whenever a border's thickness is equipped (see
+   recalcScale()'s borderPx term), so the leftover space on its left/right reveals THIS
+   background instead of the plain OrbitLightBlue default — i.e. matching color on the sides of
+   the canvas. cz-topbar/cz-bottombar read the same --cz-border-color directly (see their own
+   rules) rather than relying on this fallback, since they always stay full width. */
 .cz-frame--bordered {
-  padding: var(--cz-border-thickness, 10px);
   background: var(--cz-border-color, var(--OrbitLightBlue));
 }
 
@@ -2396,7 +2422,10 @@ defineExpose({ save, clearZone })
   box-sizing: border-box;
   padding: 4px 6px;
   gap: 6px;
-  background: var(--OrbitLightBlue);
+  /* Recolored directly to the equipped BORDER effect's color when one is active (see
+     czFrameCosmeticStyle) — same var() the frame's own fallback fill reads, so an unbordered
+     cZone (fallback to OrbitLightBlue) looks identical to before this cosmetic existed. */
+  background: var(--cz-border-color, var(--OrbitLightBlue));
   border-bottom: 2px solid var(--OrbitDarkBlue);
 }
 
@@ -2803,7 +2832,8 @@ defineExpose({ save, clearZone })
   align-items: center;
   flex-shrink: 0;
   padding: 3px 8px;
-  background: var(--OrbitLightBlue);
+  /* Same recolor as cz-topbar above — see its comment. */
+  background: var(--cz-border-color, var(--OrbitLightBlue));
   border-top: 2px solid var(--OrbitDarkBlue);
   height: v-bind(BOTTOMBAR_H + 'px');
   box-sizing: border-box;
