@@ -664,3 +664,33 @@ export async function sendPrNotification(channelId, { number, title, body, url, 
 
   return sendGuildChannelMessageById(channelId, '', botToken, [], [embed])
 }
+
+// Pure message builder, kept separate from announceOgGtoonsQueueJoin below so it can be unit
+// tested without mocking fetch (see tests/cmoonDiscordEvents.test.js for the same split applied
+// to that file's own message builders). No mention/ping: the point is to tell OTHER members
+// someone's waiting, not to notify the joiner about their own action.
+export function buildOgGtoonsQueueJoinMessage(username) {
+  const name = (typeof username === 'string' && username.trim()) || 'A player'
+  return `🎮 **${name}** just joined the OG gToons matchmaking queue! Jump in to get matched up.`
+}
+
+// Announces a player joining the OG gToons random-match queue (server/utils/ogGtoonsSocket.js's
+// queueJoin handler) to the admin-configured channel (GameConfig.ogGtoonsQueueDiscordChannelId —
+// see server/api/admin/game-config.post.js), falling back to DISCORD_ANNOUNCEMENTS_CHANNEL like
+// every other per-feature override in this file. Never throws and never awaited by its caller:
+// a slow/failing Discord call must not delay matchmaking itself (see that handler's own call
+// site comment).
+export async function announceOgGtoonsQueueJoin(prisma, { username }) {
+  try {
+    const config = await prisma.gameConfig.findUnique({
+      where: { gameName: 'OgGtoons' },
+      select: { ogGtoonsQueueDiscordChannelId: true }
+    })
+    const channelId = (config?.ogGtoonsQueueDiscordChannelId || '').trim() || process.env.DISCORD_ANNOUNCEMENTS_CHANNEL
+    const botToken = getAnnouncementsBotToken()
+    if (!channelId || !botToken) return
+    await sendGuildChannelMessageById(channelId, buildOgGtoonsQueueJoinMessage(username), botToken)
+  } catch (e) {
+    console.error('announceOgGtoonsQueueJoin failed:', e?.message || e)
+  }
+}

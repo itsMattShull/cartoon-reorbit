@@ -1664,12 +1664,11 @@ async function syncBalanceMoveDiscordRolesInBackground(moves, settledByUserId) {
 
 // ── Poll vote tallies ───────────────────────────────────────────────────────────
 //
-// Results are only ever shown to a user once they've voted (product decision), which in
-// practice means most returning visitors to a cMoon page with an active poll — so this is a
-// real hot path, not a rare one. Cached per pollId with a short in-process TTL (same pattern as
-// server/api/cmoons.get.js's 30s list cache), invalidated on every vote and on any admin
-// replace/delete of the poll — never left to just expire, since a poll's own voters are exactly
-// the audience who'd notice stale counts.
+// Shown to every viewer of a cMoon's page, voter or not (product decision) — in practice every
+// visit to a cMoon page with an active poll, so this is a real hot path, not a rare one. Cached
+// per pollId with a short in-process TTL (same pattern as server/api/cmoons.get.js's 30s list
+// cache), invalidated on every vote and on any admin replace/delete of the poll — never left to
+// just expire, since a poll's own voters are exactly the audience who'd notice stale counts.
 const pollResultsCache = new Map() // pollId -> { at, results: [{ optionId, count }] }
 const POLL_RESULTS_TTL_MS = 30_000
 

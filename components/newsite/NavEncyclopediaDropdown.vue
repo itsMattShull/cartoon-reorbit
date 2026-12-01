@@ -36,6 +36,9 @@
         <NuxtLink to="/tutorial" class="nav-encyclopedia-dropdown-item" data-nav-sound="tutorial" role="menuitem" @click="close">
           Tutorial
         </NuxtLink>
+        <NuxtLink to="/reorbit-round-up" class="nav-encyclopedia-dropdown-item" data-nav-sound="reorbit-round-up" role="menuitem" @click="close">
+          ReOrbit Round-Up
+        </NuxtLink>
       </div>
     </Teleport>
   </div>
@@ -59,7 +62,9 @@ function positionPanel() {
   const trigger = triggerWrap.value
   if (!trigger) return
   const rect = trigger.getBoundingClientRect()
-  const PANEL_WIDTH = 160
+  // 190, not 160 — wide enough for "ReOrbit Round-Up" without wrapping at the item's own
+  // font-size/weight (the longest label in this panel).
+  const PANEL_WIDTH = 190
   const GAP = 4
   const VIEWPORT_MARGIN = 8
   // Right-align to the trigger's right edge if left-aligning would run the panel past the

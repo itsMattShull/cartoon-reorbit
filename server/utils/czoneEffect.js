@@ -2,20 +2,35 @@
 // Validation for admin-authored CZoneEffect rows — customizable cZone border/glow visuals
 // assignable to a CMoonAffinityLevel (see prisma/schema.prisma). Mirrors
 // server/utils/cmoonJoinEffect.js's shape/convention.
-import { isValidHexColor } from '@/server/utils/cmoon'
+// isSafeCMoonColor (utils/cmoonColor.js) rather than server/utils/cmoon.js's own, functionally
+// identical isValidHexColor: that file pulls in BullMQ queue construction and other heavy
+// server-only side effects at import time (env vars this validator has no business needing), and
+// a relative path here — not the usual `@/server/utils/...` alias, same reasoning as
+// utils/roundUpSlug.js's own header comment — keeps this file importable from a plain `node
+// --test` run with no Nuxt/Nitro alias resolution (see tests/czoneEffect.test.js).
+import { isSafeCMoonColor } from '../../utils/cmoonColor.js'
 
 export const CZONE_EFFECT_NAME_MAX_LENGTH = 60
 
 export const KINDS = ['BORDER', 'GLOW']
 
-// Capped well below the topbar/bottombar's own fixed heights (34px/35px — see TOPBAR_H/
-// BOTTOMBAR_H in components/newsite/MyCzone.vue) rather than at some larger "looks cool in
-// isolation" number: the border/glow is an inset effect eating into the frame from all four
-// edges at once, so an unbounded thickness/radius can visually bury the topbar's buttons and the
-// bottombar's nav controls under solid color long before it looks like a design choice — verified
-// against the real bar heights via an isolated Playwright render at these exact maximums.
+// BORDER recolors cz-topbar's/cz-bottombar's own backgrounds and insets the scene canvas
+// HORIZONTALLY only (see components/newsite/MyCzone.vue's .cz-frame--bordered and
+// cz-topbar/cz-bottombar) — the top/bottom bars never change size, so this ceiling is purely a
+// width budget: 60px leaves plenty of canvas width even at the frame's narrowest supported size,
+// rather than staying near-invisible-thin. It no longer has anything to do with the topbar/
+// bottombar's fixed heights or the chrome's 682px vertical budget — BORDER consumes zero
+// vertical space now, same as GLOW.
+//
+// GLOW stays a decorative inset ring painted OVER the existing content (zero layout impact, see
+// .cz-frame--glowing below), capped well below the topbar/bottombar's own fixed heights (34px/
+// 35px — see TOPBAR_H/BOTTOMBAR_H in components/newsite/MyCzone.vue): an unbounded ring can
+// visually bury the topbar's buttons and the bottombar's nav controls under solid color long
+// before it looks like a design choice — verified against the real bar heights via an isolated
+// Playwright render at this exact maximum.
 export const THICKNESS_MIN = 1
-export const THICKNESS_MAX = 14
+export const BORDER_THICKNESS_MAX = 60
+export const GLOW_THICKNESS_MAX = 14
 
 export const GLOW_RADIUS_MIN = 0
 export const GLOW_RADIUS_MAX = 30
@@ -38,8 +53,9 @@ export function isValidCZoneEffectKind(value) {
   return KINDS.includes(value)
 }
 
-export function isValidCZoneEffectThickness(value) {
-  return Number.isInteger(value) && value >= THICKNESS_MIN && value <= THICKNESS_MAX
+export function isValidCZoneEffectThickness(value, kind) {
+  const max = kind === 'GLOW' ? GLOW_THICKNESS_MAX : BORDER_THICKNESS_MAX
+  return Number.isInteger(value) && value >= THICKNESS_MIN && value <= max
 }
 
 export function isValidCZoneEffectGlowRadius(value) {
@@ -67,9 +83,10 @@ export function isValidCZoneEffectSpeed(value) {
 // (10px border; 6px/16px/2.4s glow) so even that edge case keeps the same color, thickness and
 // pulse timing it had before — NOT a pixel-identical render of the old flat single-shadow CSS,
 // since .cz-frame's rendering was redesigned alongside this feature (see its own CSS comment in
-// components/newsite/MyCzone.vue) to layer in a rim highlight/depth shadow for every border and
-// glow, seeded legacy ones included. Deletion of an in-use effect is blocked, so null can never
-// mean "the effect it pointed at was deleted" either.
+// components/newsite/MyCzone.vue): BORDER recolors the topbar/bottombar and insets the canvas
+// horizontally, and GLOW layers in a rim-highlight/depth-shadow pulse, for every effect including
+// these seeded legacy ones. Deletion of an in-use effect is blocked, so null can never mean "the
+// effect it pointed at was deleted" either.
 export const LEGACY_BORDER_THICKNESS = 10
 export const LEGACY_GLOW_THICKNESS = 6
 export const LEGACY_GLOW_RADIUS = 16
@@ -144,11 +161,12 @@ export function parseCZoneEffectBody(body, existing) {
     // those assignments — force creating a new effect instead.
     return { ok: false, message: 'Kind cannot be changed after creation — create a new effect instead' }
   }
-  if (!isValidHexColor(color)) {
+  if (!isSafeCMoonColor(color)) {
     return { ok: false, message: 'Color must be a hex value like #3366ff' }
   }
-  if (!isValidCZoneEffectThickness(thickness)) {
-    return { ok: false, message: `Thickness must be a whole number between ${THICKNESS_MIN} and ${THICKNESS_MAX}` }
+  if (!isValidCZoneEffectThickness(thickness, kind)) {
+    const max = kind === 'GLOW' ? GLOW_THICKNESS_MAX : BORDER_THICKNESS_MAX
+    return { ok: false, message: `Thickness must be a whole number between ${THICKNESS_MIN} and ${max}` }
   }
   if (!isValidCZoneEffectGlowRadius(glowRadius)) {
     return { ok: false, message: `Glow radius must be a whole number between ${GLOW_RADIUS_MIN} and ${GLOW_RADIUS_MAX}` }

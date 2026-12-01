@@ -15,7 +15,20 @@ export default defineEventHandler(async (event) => {
         captains: { include: { user: { select: { id: true, username: true } } } },
         prizeCtoons: { include: { ctoon: { select: { id: true, name: true, assetPath: true } } } },
         ranks: { orderBy: { sortOrder: 'asc' } },
-        poll: { select: { question: true, options: { select: { label: true }, orderBy: { sortOrder: 'asc' } } } },
+        poll: {
+          select: {
+            question: true,
+            mode: true,
+            submissionOpensAt: true,
+            submissionClosesAt: true,
+            votingOpensAt: true,
+            votingClosesAt: true,
+            options: {
+              select: { id: true, label: true, _count: { select: { nominations: true } } },
+              orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+            },
+          },
+        },
         affinityLevels: {
           orderBy: { sortOrder: 'asc' },
           include: {
@@ -119,7 +132,19 @@ export default defineEventHandler(async (event) => {
       showButtonOnPages: c.showButtonOnPages,
       pageBannerImagePath: c.pageBannerImagePath,
       displayedCtoonCount: c._count?.displayedCtoons ?? 0,
-      poll: c.poll ? { question: c.poll.question, options: c.poll.options.map(o => o.label) } : null,
+      poll: c.poll ? {
+        question: c.poll.question,
+        mode: c.poll.mode,
+        submissionOpensAt: c.poll.submissionOpensAt,
+        submissionClosesAt: c.poll.submissionClosesAt,
+        votingOpensAt: c.poll.votingOpensAt,
+        votingClosesAt: c.poll.votingClosesAt,
+        // Plain labels for a STANDARD poll's editable option inputs; the full
+        // {id, label, nominationCount} shape for a NOMINATION poll's read-only nomination list.
+        options: c.poll.mode === 'NOMINATION'
+          ? c.poll.options.map(o => ({ id: o.id, label: o.label, nominationCount: o._count.nominations }))
+          : c.poll.options.map(o => o.label),
+      } : null,
       captains: c.captains.map(cap => ({ userId: cap.userId, username: cap.user?.username || '' })),
       prizeCtoons: c.prizeCtoons.map(pc => ({ ctoonId: pc.ctoonId, quantity: pc.quantity, name: pc.ctoon?.name || '', assetPath: pc.ctoon?.assetPath || null })),
       ranks: c.ranks.map(r => ({ id: r.id, name: r.name, sortOrder: r.sortOrder, discordRoleId: r.discordRoleId, tierId: r.tierId })),

@@ -209,6 +209,7 @@
                       <option value="news">News</option>
                       <option value="earn-points">Earn Points</option>
                       <option value="tutorial">Tutorial</option>
+                      <option value="reorbit-round-up">ReOrbit Round-Up</option>
                       <option value="custom">Custom URL…</option>
                     </select>
                     <input v-if="homeImages[n].linkPreset === 'custom'"
@@ -268,6 +269,7 @@
               <option value="lottery">Lottery</option>
               <option value="auctions">Auctions</option>
               <option value="gtoons-clash">gToons Clash</option>
+              <option value="reorbit-round-up">ReOrbit Round-Up</option>
               <option value="custom">Custom URL…</option>
             </select>
             <input v-if="bottomSpotlightLinkPreset === 'custom'"
@@ -318,6 +320,7 @@
                       <option value="news">News</option>
                       <option value="earn-points">Earn Points</option>
                       <option value="tutorial">Tutorial</option>
+                      <option value="reorbit-round-up">ReOrbit Round-Up</option>
                       <option value="custom">Custom URL…</option>
                     </select>
                     <input v-if="middleSidebarImages[n].linkPreset === 'custom'"
@@ -600,7 +603,8 @@ const PAGE_LINKS = {
   'gtoons-clash':'/gtoons-clash',
   'news':        '/news',
   'earn-points': '/earnpoints',
-  'tutorial':    '/tutorial'
+  'tutorial':    '/tutorial',
+  'reorbit-round-up': '/reorbit-round-up'
 }
 
 const activeTab = ref('Homepage')

@@ -18,7 +18,7 @@ export const ADMIN_PERMISSION_KEYS = [
   'suspiciousActivity', 'deviceFingerprints', 'vpn-queue', 'initiateTrade', 'tradeReversal', 'tradeAuctionBans', 'myOrbitModeration',
   'ctoons', 'ctoonsBulkUpload', 'submittedCtoons', 'ctoonSuggestions', 'starterSets', 'packs',
   'backgrounds', 'czoneSearch', 'czoneContest', 'homepage', 'announcements', 'ads', 'tutorial',
-  'certificate', 'encyclopedia', 'siteTheme', 'myOrbitTiles', 'myOrbitFurniture', 'myOrbitRooms',
+  'certificate', 'encyclopedia', 'reorbitRoundUp', 'siteTheme', 'myOrbitTiles', 'myOrbitFurniture', 'myOrbitRooms',
   'manageSales', 'codes', 'auctions', 'dissolveQueue',
   'games', 'cMoon', 'cMoonJoinEffects', 'czoneEffects', 'cmoonChangeRequests', 'manageNavigation',
   'cMoonEnemies', 'cMoonEnemyMaps', 'cMoonPvp', 'cMoonBattleUpgrades', 'cMoonRiddles', 'cMoonHunts', 'lotto', 'dailyStreak', 'clashTournaments', 'ogGtoonTournaments',
@@ -209,6 +209,9 @@ export const ADMIN_API_SEGMENT_PERMS = {
   'remove-cheating': ['checkCheating'],
   'reorbitmemory-cardback-image': ['games'],
   retention: ['analytics', 'retention'],
+  'round-up-issues': ['reorbitRoundUp'],
+  'round-up-pages': ['reorbitRoundUp'],
+  'round-up-text-boxes': ['reorbitRoundUp'],
   sales: ['manageSales'],
   scavenger: ['scavenger', 'scavengerLogs'],
   'search-ctoons': ['ctoons', 'starterSets', 'czoneSearch', 'lotto', 'ctoonOwnerLogs'],
@@ -387,7 +390,7 @@ export const ADMIN_PERMISSION_PRESETS = [
     label: 'Content manager',
     perms: ['analytics', 'ctoons', 'ctoonsBulkUpload', 'submittedCtoons', 'ctoonSuggestions', 'starterSets',
       'packs', 'backgrounds', 'czoneSearch', 'czoneContest', 'homepage', 'announcements', 'ads', 'tutorial',
-      'certificate', 'encyclopedia', 'siteTheme', 'myOrbitTiles', 'myOrbitFurniture', 'myOrbitRooms']
+      'certificate', 'encyclopedia', 'reorbitRoundUp', 'siteTheme', 'myOrbitTiles', 'myOrbitFurniture', 'myOrbitRooms']
   },
   {
     id: 'events',
