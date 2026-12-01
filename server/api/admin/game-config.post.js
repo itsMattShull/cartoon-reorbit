@@ -12,6 +12,7 @@ import { invalidateAssets } from '@/server/utils/pokemonBattleAssets'
 import { invalidateOgGtoonsConfigCache } from '@/server/utils/ogGtoonsConfig'
 import { invalidateClashConfigCache } from '@/server/utils/clashConfig'
 import { REVEAL_TIMING_LIMITS } from '~/utils/ogGtoonReveal'
+import { isValidDiscordSnowflake } from '@/server/utils/cmoon'
 
 // ── Operation A.S.T.E.R.O.I.D. field tables ──────────────────────────────────────────────
 // Kept as data rather than 26 hand-written if-blocks so the validation, the Prisma write and
@@ -926,6 +927,16 @@ export default defineEventHandler(async (event) => {
         if (winPack.changed) {
           ogGtoonsData.ogGtoonsWinPackId = winPack.packId
           ogGtoonsData.ogGtoonsWinPackPerUserLimit = winPack.limit
+        }
+        // Queue-join Discord channel (server/utils/discord.js#announceOgGtoonsQueueJoin). Blank
+        // clears it back to null (falls back to DISCORD_ANNOUNCEMENTS_CHANNEL); same
+        // trim-then-validate shape as every other admin-set channel/snowflake id in this codebase.
+        if ('ogGtoonsQueueDiscordChannelId' in body) {
+          const raw = typeof body.ogGtoonsQueueDiscordChannelId === 'string' ? body.ogGtoonsQueueDiscordChannelId.trim() : ''
+          if (raw && !isValidDiscordSnowflake(raw)) {
+            throw createError({ statusCode: 400, statusMessage: 'Queue Join Announcement Channel ID must be a numeric channel/snowflake ID' })
+          }
+          ogGtoonsData.ogGtoonsQueueDiscordChannelId = raw || null
         }
         createData = { ...createData, ...ogGtoonsData }
         updateData = { ...updateData, ...ogGtoonsData }
