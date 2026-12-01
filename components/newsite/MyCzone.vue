@@ -43,6 +43,9 @@
             Trade List ({{ tradeListCountDisplay }})
           </OrangeButton>
         </template>
+        <OrangeButton v-if="viewedOwner?.isReOrbitToilet" class="cz-wl-btn" :disabled="plungePending" @click="plungeToilet">
+          {{ plungePending ? 'Plunging…' : 'Plunge' }}
+        </OrangeButton>
         <template v-for="(zone, i) in cz.zones" :key="i">
           <button
             v-if="!zoneLoading && (cz.buildMode || zone.toons.length > 0)"
@@ -1754,7 +1757,7 @@ async function loadZone(username, { keepActiveZone = false } = {}) {
     cz.value.activeZone    = sameZone && cz.value.zones?.[previousZone]
       ? previousZone
       : cz.value.mainZoneIndex
-    viewedOwner.value     = { username: data.ownerName, avatar: data.avatar, lastActivity: data.lastActivity ?? null, cMoon: data.cMoon ?? null, cMoonRankName: data.cMoonRankName ?? null, border: data.border ?? null, glow: data.glow ?? null }
+    viewedOwner.value     = { username: data.ownerName, avatar: data.avatar, lastActivity: data.lastActivity ?? null, cMoon: data.cMoon ?? null, cMoonRankName: data.cMoonRankName ?? null, border: data.border ?? null, glow: data.glow ?? null, isReOrbitToilet: !!data.isReOrbitToilet }
     applyHighlightFromQuery()
     isFavorited.value      = !!data.isFavorited
     loadCzoneSearchItems()
@@ -2135,6 +2138,22 @@ function eagerLoadMissingDimensions() {
       img.onerror = () => { outstanding-- }
       img.src = toon.assetPath
     }
+  }
+}
+
+// ── ReOrbit Toilet: Plunge ──────────────────────────────────────
+const plungePending = ref(false)
+async function plungeToilet() {
+  if (plungePending.value) return
+  plungePending.value = true
+  try {
+    await $fetch('/api/czone/toilet/plunge', { method: 'POST' })
+    showSearchToast('Plunged! 🚽')
+    await loadZone(viewedUsername.value, { keepActiveZone: true })
+  } catch (err) {
+    showSearchToast(err?.data?.statusMessage || err?.statusMessage || 'Could not plunge.', 'error')
+  } finally {
+    plungePending.value = false
   }
 }
 

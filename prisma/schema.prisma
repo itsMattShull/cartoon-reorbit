@@ -91,6 +91,9 @@ enum PackSource {
   // A PACK reward on an Achievement (its own auto-grant reward or a claim option) — see the
   // `reward.packs` block in grantRewardInTx (server/utils/achievements.js) and AchievementRewardPack.
   ACHIEVEMENT
+  // A PACK-type ReOrbitToiletDonationReward row, granted on reaching a configured lifetime
+  // donation-count threshold — see server/api/czone/toilet/flush.post.js.
+  TOILET_DONATION_MILESTONE
 }
 
 /// What an Auction row is selling. Exactly one of Auction.userCtoonId / Auction.userPackId is set,
@@ -237,6 +240,104 @@ model CZone {
   updatedAt  DateTime @updatedAt
 }
 
+// ── ReOrbit Toilet ──────────────────────────────────────────────────────────────────────────
+// Players can "flush" an owned copy of an over-minted cToon to the ReOrbit Toilet system account
+// (see server/utils/toiletFlush.js for the username lookup — mirrors the existing
+// CartoonReOrbitOfficial account convention). Flushing REASSIGNS the UserCtoon row's ownership —
+// it is never deleted, so the copy stays fully traceable and every OTHER mint keeps its original
+// mint number forever. See Ctoon.toiletFlushedCount's own comment for why "in circulation" is a
+// derived display number rather than ever touching Ctoon.totalMinted itself.
+
+// Permanent one-row-per-flush audit log. Also what server/utils/toiletFlush.js counts to get a
+// user's lifetime donation total, for both the achievement criterion (Achievement.toiletDonationsGte)
+// and the milestone reward thresholds below — there is deliberately no separate counter column to
+// keep in sync, since this table IS the count's source of truth.
+model ToiletFlush {
+  id          String   @id @default(uuid())
+  userId      String // who flushed it
+  ctoonId     String
+  userCtoonId String   @unique // the specific owned copy, now owned by the Toilet account
+  mintNumber  Int // preserved for display — this specific copy's mint number never changes
+  flushedAt   DateTime @default(now())
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ctoon Ctoon @relation(fields: [ctoonId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([ctoonId])
+}
+
+enum ToiletPerDonationRewardType {
+  NONE
+  POINTS
+  CMOON_POINTS
+}
+
+// Singleton settings row (id always "singleton", same convention as GlobalGameConfig) — the
+// flat, non-escalating reward every single flush grants (as opposed to the milestone tiers in
+// ReOrbitToiletDonationReward below), plus the Plunge cooldown and the admin-uploadable flush
+// sound effect.
+model ReOrbitToiletConfig {
+  id                       String                       @id @default("singleton")
+  perDonationRewardType    ToiletPerDonationRewardType  @default(NONE)
+  perDonationRewardAmount  Int?
+  // How many seconds a visitor must wait between their own Plunge clicks — a courtesy throttle,
+  // not a security boundary (Plunge only clears a cosmetic display; nothing is destroyed).
+  plungeCooldownSeconds    Int                          @default(60)
+  // Uploaded via the same admin-upload convention as MyOrbitRoom.ambientSoundPath — played
+  // client-side the moment a flush succeeds, for whichever player just flushed.
+  flushSoundPath           String?
+  updatedAt                DateTime                     @updatedAt
+}
+
+enum ToiletDonationRewardType {
+  CTOON
+  PACK
+  POINTS
+  CMOON_POINTS
+  BACKGROUND
+  AVATAR
+}
+
+// Admin-configured milestone rewards, keyed by a donation-count THRESHOLD that refires every
+// multiple of itself (donation #25, #50, #75, ... for a threshold of 25) — see
+// resolveDonationMilestones in server/utils/toiletFlush.js. Multiple reward rows may share the
+// same threshold (a pack AND points at 25, say), mirroring CMoonEnemyReward/DailyStreakReward's
+// own one-row-per-trigger shape elsewhere in this codebase.
+model ReOrbitToiletDonationReward {
+  id         String                    @id @default(uuid())
+  threshold  Int
+  rewardType ToiletDonationRewardType
+  ctoonId      String?
+  packId       String?
+  amount       Int? // points / cMoon points amount, OR ctoon/pack quantity
+  backgroundId String?
+  avatarId     String?
+  createdAt  DateTime                  @default(now())
+  updatedAt  DateTime                  @updatedAt
+
+  ctoon      Ctoon?      @relation(fields: [ctoonId], references: [id], onDelete: Restrict)
+  pack       Pack?       @relation(fields: [packId], references: [id], onDelete: Restrict)
+  background Background? @relation(fields: [backgroundId], references: [id], onDelete: Restrict)
+  avatar     Avatar?     @relation(fields: [avatarId], references: [id], onDelete: Restrict)
+
+  @@index([threshold])
+}
+
+// Idempotency/audit guard so a given (user, threshold, donationCount) can only ever grant once —
+// same backstop shape as DailyStreakClaim.
+model ReOrbitToiletDonationClaim {
+  id            String   @id @default(uuid())
+  userId        String
+  threshold     Int
+  donationCount Int // the lifetime donation count this fired at (a multiple of threshold)
+  createdAt     DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, threshold, donationCount])
+}
+
 model CZoneSearch {
   id                    String                    @id @default(uuid())
   name                  String                    @default("")
@@ -358,6 +459,17 @@ model Ctoon {
   set             String?
   characters      String[]
   totalMinted     Int       @default(0)
+
+  // How many copies of this cToon have been flushed to the ReOrbit Toilet account (see
+  // server/utils/toiletFlush.js and the ToiletFlush model below). Deliberately NOT subtracted
+  // from totalMinted itself: totalMinted is the authoritative high-water mark that gates cMart
+  // sold-out state and assigns the next mint number, and reducing it would silently reopen sales
+  // for a sold-out cToon and risk a future mint colliding with a still-existing (just
+  // toilet-owned) mint number. The "in circulation" count shown to players is computed as
+  // totalMinted - toiletFlushedCount wherever that matters (see getCirculatingCount) — the
+  // flushed UserCtoon rows themselves are never deleted or renumbered, only reassigned to the
+  // Toilet account, so every other mint keeps its original number forever.
+  toiletFlushedCount Int @default(0)
 
   // Number of distinct CZones with this cToon placed anywhere in their layout.
   // Precomputed daily by server/cron/czone-display-count.js — read directly,
@@ -490,6 +602,9 @@ model Ctoon {
   // prisma/backfillLastAuctionSold.js after this migration runs.
   lastAuctionSoldPrice Int?
   lastAuctionSoldAt    DateTime?
+
+  toiletFlushes          ToiletFlush[]
+  toiletDonationRewards  ReOrbitToiletDonationReward[]
 
   @@index([isSecondEdition])
   @@index([name])
@@ -1028,6 +1143,10 @@ model User {
   cMoonPvpParticipations    CMoonPvpParticipant[]
   cMoonPvpTournamentEntries CMoonPvpTournamentEntryMember[]
 
+  // ReOrbit Toilet
+  toiletFlushes         ToiletFlush[]
+  toiletDonationClaims  ReOrbitToiletDonationClaim[]
+
   @@unique([discordId, active]) // at most one active user per Discord ID
   @@index([cMoonId])
   @@index([cMoonId, cMoonRoleGrantedAt])
@@ -1463,6 +1582,7 @@ model Pack {
   cMoonDispersalClaims   CMoonDispersalClaim[]
   ogGtoonsWinConfigs     GameConfig[]            @relation("OgGtoonsWinPack")
   ogGtoonPackAwards      OgGtoonPackAward[]
+  toiletDonationRewards  ReOrbitToiletDonationReward[]
 }
 
 model PackRarityConfig {
@@ -4033,6 +4153,7 @@ model Background {
   cMoonEnemyCaptureRewards     CMoonEnemyCaptureReward[]
   cMoonPvpRewards              CMoonPvpReward[]
   cMoonPrestigeRankTiers       CMoonPrestigeRankTier[]
+  toiletDonationRewards        ReOrbitToiletDonationReward[]
 
   @@index([createdAt])
 }
@@ -4703,6 +4824,10 @@ model Achievement {
   // challenges and tournament games all count; practice games against the bot, ties and INCOMPLETE
   // (stale-swept / admin-voided) games do not.
   ogGtoonsWinsGte             Int?
+  // Lifetime ReOrbit Toilet donations (ToiletFlush rows) this user has made — see
+  // server/utils/toiletFlush.js and evaluateUserAgainstAchievement's own count check, same
+  // `db.<table>.count({ where: { userId } })` shape as tkoWinsGte/ogGtoonsWinsGte above.
+  toiletDonationsGte          Int?
   setsRequired                String[] // complete ALL sets in this array
   userCreatedBefore           DateTime? // user must have signed up before this date (strictly earlier)
   discordRoleName             String?
@@ -5679,6 +5804,7 @@ model Avatar {
   cMoonEnemyCaptureRewards CMoonEnemyCaptureReward[]
   cMoonPvpRewards        CMoonPvpReward[]
   cMoonPrestigeRankTiers CMoonPrestigeRankTier[]
+  toiletDonationRewards  ReOrbitToiletDonationReward[]
 
   @@index([createdAt])
 }

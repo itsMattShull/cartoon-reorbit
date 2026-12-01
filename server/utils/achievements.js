@@ -180,6 +180,12 @@ export async function evaluateUserAgainstAchievement(client, userId, ach) {
     if (wins < ach.ogGtoonsWinsGte) return false
   }
 
+  // ReOrbit Toilet: lifetime count of cToons flushed/donated to the Toilet account.
+  if (ach.toiletDonationsGte != null) {
+    const donations = await db.toiletFlush.count({ where: { userId } })
+    if (donations < ach.toiletDonationsGte) return false
+  }
+
   // Points contributed to the user's CURRENT cMoon. Only meaningful paired with
   // cMoonRankId (below) — evaluated on its own it would just be "any cMoon member with
   // enough contribution," which isn't a real use case in the admin UI.

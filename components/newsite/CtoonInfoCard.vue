@@ -125,6 +125,11 @@
                 <div class="ctic-value">{{ formatValue(ctoon.highestMint) }}</div>
                 <div class="ctic-sub">Total: {{ totalQuantityLabel }}</div>
               </div>
+              <div v-if="ctoon.toiletFlushedCount" class="ctic-tile">
+                <div class="ctic-label">In Circulation</div>
+                <div class="ctic-value">{{ formatValue(ctoon.circulatingCount) }}</div>
+                <div class="ctic-sub">{{ formatValue(ctoon.toiletFlushedCount) }} flushed to the ReOrbit Toilet</div>
+              </div>
               <div v-if="ctoon.isHolidayItem" class="ctic-tile">
                 <div class="ctic-label">Opened</div>
                 <div class="ctic-value">{{ formatValue(ctoon.openedCount) }}</div>
@@ -259,6 +264,31 @@
                   </span>
                 </button>
                 <p v-if="lockError" class="ctic-lock-error" role="alert">{{ lockError }}</p>
+
+                <div v-if="userCtoon.isOwner && userCtoon.userCtoonId && userCtoon.canFlush" class="ctic-flush-row">
+                  <button
+                    v-if="!flushConfirming"
+                    type="button" class="ctic-lock-row" :disabled="flushPending"
+                    @click="flushConfirming = true"
+                  >
+                    <span class="ctic-lock-text">Flush to ReOrbit Toilet</span>
+                  </button>
+                  <template v-else>
+                    <p class="ctic-flush-confirm-text">
+                      Flush this copy? It leaves your collection permanently and goes to the
+                      ReOrbit Toilet account.
+                    </p>
+                    <div class="ctic-flush-confirm-actions">
+                      <button type="button" class="ctic-flush-confirm-btn" :disabled="flushPending" @click="flushCopy">
+                        {{ flushPending ? 'Flushing…' : 'Yes, flush it' }}
+                      </button>
+                      <button type="button" class="ctic-flush-cancel-btn" :disabled="flushPending" @click="flushConfirming = false">Cancel</button>
+                    </div>
+                  </template>
+                  <p v-if="flushError" class="ctic-lock-error" role="alert">{{ flushError }}</p>
+                  <p v-if="flushSuccess" class="ctic-flush-success-text" role="status">Flushed! 🚽</p>
+                </div>
+
                 <div class="ctic-grid">
                   <div class="ctic-tile">
                     <div class="ctic-label">Times Traded</div>
@@ -740,6 +770,38 @@ async function toggleLock() {
     lockError.value = err?.data?.statusMessage || err?.statusMessage || 'Could not update this lock.'
   } finally {
     lockPending.value = false
+  }
+}
+
+// ── Flush to ReOrbit Toilet ─────────────────────────────────────
+// userCtoon.canFlush is a best-effort hint only — /api/czone/toilet/flush is the sole authority
+// (see that endpoint's own comment on why: active auctions/pending trades/tournament freezes
+// aren't re-queried for every card open).
+const flushConfirming = ref(false)
+const flushPending = ref(false)
+const flushError = ref('')
+const flushSuccess = ref(false)
+
+async function flushCopy() {
+  const uc = userCtoon.value
+  if (!uc?.userCtoonId || flushPending.value) return
+  flushPending.value = true
+  flushError.value = ''
+  try {
+    const res = await $fetch('/api/czone/toilet/flush', {
+      method: 'POST',
+      body: { userCtoonId: uc.userCtoonId }
+    })
+    flushConfirming.value = false
+    flushSuccess.value = true
+    if (res?.soundPath) {
+      try { new Audio(res.soundPath).play().catch(() => {}) } catch {}
+    }
+    setTimeout(() => { close() }, 1200)
+  } catch (err) {
+    flushError.value = err?.data?.statusMessage || err?.statusMessage || 'Could not flush this cToon.'
+  } finally {
+    flushPending.value = false
   }
 }
 
@@ -1596,6 +1658,30 @@ function formatDate(value) {
 .ctic-lock-row:disabled { opacity: 0.6; cursor: progress; }
 .ctic-lock-text { flex: 1; }
 .ctic-lock-error { font-size: 0.72rem; color: #fca5a5; margin: 0 0 8px; }
+
+.ctic-flush-row { margin: 0 0 8px; }
+.ctic-flush-confirm-text { font-size: 0.72rem; color: rgba(255,255,255,0.75); margin: 6px 0; }
+.ctic-flush-confirm-actions { display: flex; gap: 8px; margin-bottom: 8px; }
+.ctic-flush-confirm-btn, .ctic-flush-cancel-btn {
+  flex: 1;
+  min-height: 36px;
+  border-radius: 6px;
+  font-size: 0.76rem;
+  font-family: inherit;
+  cursor: pointer;
+}
+.ctic-flush-confirm-btn {
+  background: rgba(220,38,38,0.2);
+  border: 1px solid #dc2626;
+  color: #fca5a5;
+}
+.ctic-flush-confirm-btn:disabled, .ctic-flush-cancel-btn:disabled { opacity: 0.6; cursor: progress; }
+.ctic-flush-cancel-btn {
+  background: rgba(255,255,255,0.06);
+  border: 1px solid rgba(255,255,255,0.18);
+  color: rgba(255,255,255,0.75);
+}
+.ctic-flush-success-text { font-size: 0.78rem; color: #86efac; margin: 0 0 8px; }
 
 .ctic-name-lock { color: #eab308; margin-right: 6px; font-size: 1rem; display: inline-flex; vertical-align: -2px; }
 .ctic-mint-title {
