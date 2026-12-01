@@ -744,6 +744,8 @@ model User {
   // nightly reconciliation cron (syncCMoonDiscordRoles) rather than synchronously on unlock.
   cMoonRankRoleGrantedAt DateTime?
   cMoonPollVotes         CMoonPollVote[]
+  cMoonPollOptionsSubmitted CMoonPollOption[]     @relation("CMoonPollOptionSubmitter")
+  cMoonPollNominations      CMoonPollNomination[]
 
   // Permanent ADDITIVE adjustment to this player's cMoon enemy/raid battle max HP, set by an
   // admin via the "Manage User HP" tool (server/api/admin/users/hp*). Deliberately additive, not
@@ -5370,19 +5372,39 @@ model CMoonFeaturedCtoon {
   @@index([cMoonId, sortOrder])
 }
 
+// STANDARD: the original admin-authored-options poll. NOMINATION: members of the owning cMoon
+// submit the options themselves (as free text) during a nomination window, then vote on the
+// submitted set during a separate voting window — see submissionOpensAt/submissionClosesAt and
+// votingOpensAt/votingClosesAt below, both null/unused for STANDARD polls.
+enum CMoonPollMode {
+  STANDARD
+  NOMINATION
+}
+
 // At most one poll per cMoon at a time (cMoonId is @unique) — "replacing" a poll from the admin
-// editor deletes this row (cascading options/votes) and creates a new one, rather than editing
-// options in place, so results never silently mix across unrelated questions.
+// editor deletes this row (cascading options/votes/nominations) and creates a new one, rather
+// than editing options in place, so results never silently mix across unrelated questions.
 model CMoonPoll {
-  id        String   @id @default(uuid())
-  cMoonId   String   @unique
-  cMoon     CMoon    @relation(fields: [cMoonId], references: [id], onDelete: Cascade)
+  id        String        @id @default(uuid())
+  cMoonId   String        @unique
+  cMoon     CMoon         @relation(fields: [cMoonId], references: [id], onDelete: Cascade)
   question  String
+  mode      CMoonPollMode @default(STANDARD)
+
+  // NOMINATION-only windows, admin-set, both nullable until configured. Phase is derived live from
+  // these four timestamps compared to now() (see server/utils/cmoonPoll.js's resolvePollPhase) —
+  // there's deliberately no stored "phase" column, so nothing needs a cron to advance it.
+  submissionOpensAt  DateTime?
+  submissionClosesAt DateTime?
+  votingOpensAt      DateTime?
+  votingClosesAt     DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  options CMoonPollOption[]
-  votes   CMoonPollVote[]
+  options     CMoonPollOption[]
+  votes       CMoonPollVote[]
+  nominations CMoonPollNomination[]
 }
 
 model CMoonPollOption {
@@ -5391,10 +5413,52 @@ model CMoonPollOption {
   poll      CMoonPoll @relation(fields: [pollId], references: [id], onDelete: Cascade)
   label     String
   sortOrder Int       @default(0)
+  // Used (alongside sortOrder) to order a NOMINATION poll's member-submitted options by
+  // submission order — sortOrder alone can tie under concurrent submissions (see
+  // poll-nominate.post.js), and ties never occur for a STANDARD poll's admin-authored options
+  // (created in one request with already-unique incrementing sortOrder values), so adding this
+  // as a secondary sort key is a no-op there.
+  createdAt DateTime  @default(now())
 
-  votes CMoonPollVote[]
+  // Null for an admin-authored STANDARD option. For a NOMINATION option this is the first member
+  // who submitted this exact (normalized) text — later members submitting the same text merge
+  // into this option via a new CMoonPollNomination row rather than creating a duplicate option
+  // (see server/utils/cmoonPoll.js's normalizeNominationText).
+  submittedByUserId String?
+  submittedBy        User?   @relation("CMoonPollOptionSubmitter", fields: [submittedByUserId], references: [id], onDelete: SetNull)
 
+  // Lowercased/whitespace-collapsed form of `label`, set only for a NOMINATION option — the
+  // @@unique below is what actually prevents two concurrent "SpongeBob" nominations from ever
+  // creating two separate options (the create-then-catch-P2002 merge in poll-nominate.post.js
+  // relies on this constraint, not just a pre-read check). Left null for a STANDARD option, and
+  // Postgres never treats two NULLs as equal in a unique index, so any number of STANDARD options
+  // can coexist under the same poll without tripping this constraint.
+  normalizedLabel String?
+
+  votes       CMoonPollVote[]
+  nominations CMoonPollNomination[]
+
+  @@unique([pollId, normalizedLabel])
   @@index([pollId, sortOrder])
+}
+
+// One row per member who submitted a nomination — separate from CMoonPollOption so that multiple
+// members nominating the same cartoon character (merged into one option) still each get their own
+// audit row and the one-nomination-per-user limit can be enforced with a DB unique constraint,
+// exactly like CMoonPollVote enforces one-vote-per-user.
+model CMoonPollNomination {
+  id        String          @id @default(uuid())
+  pollId    String
+  poll      CMoonPoll       @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  optionId  String
+  option    CMoonPollOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  text      String
+  createdAt DateTime        @default(now())
+
+  @@unique([pollId, userId])
+  @@index([pollId, optionId])
 }
 
 // One vote per user per poll — the @@unique constraint below (not a pre-read check) is the

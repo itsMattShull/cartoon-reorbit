@@ -27,6 +27,20 @@ export function lightenHex(hex, amount = 0.5) {
   return `#${mix(hex.slice(1, 3))}${mix(hex.slice(3, 5))}${mix(hex.slice(5, 7))}`
 }
 
+// Bakes an alpha value into a hex color as an rgba() string — used for the cZone border matte's
+// own background fill (see components/newsite/MyCzone.vue's .cz-frame--bordered), so its
+// admin-set opacity fades the matte color itself rather than the CSS `opacity` property, which
+// would also fade every child (topbar/canvas/bottombar) sitting inside it. Falls back to the same
+// plain fallback background as cMoonPillStyle below on an invalid hex, for the same reason
+// lightenHex falls back rather than throwing.
+export function hexToRgba(hex, alpha = 1) {
+  const safe = isSafeCMoonColor(hex) ? hex : FALLBACK_BG
+  const r = parseInt(safe.slice(1, 3), 16)
+  const g = parseInt(safe.slice(3, 5), 16)
+  const b = parseInt(safe.slice(5, 7), 16)
+  return `rgba(${r}, ${g}, ${b}, ${Number.isFinite(alpha) ? alpha : 1})`
+}
+
 // Exported so other palette math (utils/cmoonPalette.js) shares one WCAG
 // implementation instead of re-deriving it.
 export function relativeLuminance(hex) {

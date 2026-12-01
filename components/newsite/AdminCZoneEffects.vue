@@ -3,8 +3,11 @@
     <div class="px-2 py-2 space-y-4">
       <h1 class="text-base font-semibold">Manage cZone Effects</h1>
       <p class="text-gray-600">
-        Build customizable cZone border/glow visuals — color, thickness, glow radius, transparency,
-        and pulse speed. Assign one to a cMoon affinity level's border/glow slot from the
+        Build customizable cZone border/glow visuals. A Border is a flat-color frame around the
+        whole cZone (topbar, scene, and bottombar together) — it takes up real space, shrinking the
+        scene inward to make room, the thicker it's set. A Glow is a decorative pulsing ring
+        painted on top of the existing frame instead, with no effect on layout. Assign one to a
+        cMoon affinity level's border/glow slot from the
         <NuxtLink to="/admin/cMoon" class="text-indigo-600 hover:underline">cMoons</NuxtLink> page.
       </p>
 
@@ -67,8 +70,13 @@
         </div>
 
         <div>
-          <label class="block text-xs font-medium mb-1">Thickness ({{ form.thickness }}px)</label>
-          <input v-model.number="form.thickness" type="range" :min="THICKNESS_MIN" :max="THICKNESS_MAX" step="1" class="w-full" />
+          <label class="block text-xs font-medium mb-1">
+            {{ form.kind === 'GLOW' ? 'Thickness' : 'Matte thickness' }} ({{ form.thickness }}px)
+          </label>
+          <input v-model.number="form.thickness" type="range" :min="THICKNESS_MIN" :max="thicknessMax" step="1" class="w-full" />
+          <p v-if="form.kind === 'BORDER'" class="text-[11px] text-gray-500 mt-1">
+            How much space the flat-color frame takes up around the whole cZone, on every side at once.
+          </p>
         </div>
 
         <div v-if="form.kind === 'GLOW'">
@@ -110,13 +118,15 @@
 </template>
 
 <script setup>
-import { isSafeCMoonColor, lightenHex } from '~/utils/cmoonColor'
+import { isSafeCMoonColor, lightenHex, hexToRgba } from '~/utils/cmoonColor'
 
 // Keep these bounds in sync with server/utils/czoneEffect.js — see that file's comment for why
-// THICKNESS_MAX/GLOW_RADIUS_MAX are capped well below what "looks epic in isolation" might
-// suggest (the topbar/bottombar's own fixed heights).
+// BORDER_THICKNESS_MAX/GLOW_THICKNESS_MAX/GLOW_RADIUS_MAX are capped where they are (a flat-fill
+// inset matte for BORDER vs. a decorative ring kept well below the topbar/bottombar's own fixed
+// heights for GLOW).
 const THICKNESS_MIN = 1
-const THICKNESS_MAX = 14
+const BORDER_THICKNESS_MAX = 60
+const GLOW_THICKNESS_MAX = 14
 const GLOW_RADIUS_MIN = 0
 const GLOW_RADIUS_MAX = 30
 const OPACITY_MIN = 0.1
@@ -144,19 +154,42 @@ const colorPicker = computed({
   set: (v) => { form.color = v },
 })
 
+const thicknessMax = computed(() => (form.kind === 'GLOW' ? GLOW_THICKNESS_MAX : BORDER_THICKNESS_MAX))
+// Switching kind can leave form.thickness above the OTHER kind's lower ceiling (BORDER's max is
+// well above GLOW's) — clamp immediately rather than letting the slider silently cap the display
+// while the underlying value stays out of range until the admin happens to drag it.
+watch(() => form.kind, () => {
+  if (form.thickness > thicknessMax.value) form.thickness = thicknessMax.value
+})
+
+// The real cZone frame (components/newsite/MyCzone.vue) is ~CANVAS_W px wide at full scale — a
+// BORDER's thickness is real padding on that box, so showing the admin-set px value 1:1 on a much
+// smaller preview box wildly overstates it (60px of padding entirely swallows an 80px-wide list
+// swatch, or most of a 320px live-preview box, leaving no visible topbar/canvas/bottombar to
+// judge the effect by). Scaling it down by the preview box's own width relative to that reference
+// keeps the preview proportionate to what the effect will actually look like on a real cZone.
+const REAL_FRAME_REFERENCE_WIDTH_PX = 800
+function previewBorderThickness(thickness, boxWidthPx) {
+  return Math.max(1, Math.round(thickness * (boxWidthPx / REAL_FRAME_REFERENCE_WIDTH_PX)))
+}
+
 // Mirrors czFrameCosmeticStyle in components/newsite/MyCzone.vue — keep the two in sync if either
 // changes. Kept separate (not a shared import) since Vue's <style scoped> can't be shared across
-// components; see this file's CSS block below for the matching duplicated rules.
-function effectFrameStyle(e) {
-  const lightColor = isSafeCMoonColor(e.color) ? lightenHex(e.color, 0.55) : '#ffffff'
+// components; see this file's CSS block below for the matching duplicated rules. BORDER bakes
+// opacity into the color itself (hexToRgba) for the same reason MyCzone.vue's version does: the
+// matte is real padding + background now, with real children (the preview's topbar/canvas/
+// bottombar) sitting inside it, so a plain CSS `opacity` would fade those too.
+function effectFrameStyle(e, boxWidthPx) {
   if (e.kind === 'BORDER') {
     return {
-      '--czfx-border-color': e.color,
-      '--czfx-border-color-light': lightColor,
-      '--czfx-border-thickness': `${e.thickness}px`,
-      '--czfx-border-opacity': e.opacity,
+      '--czfx-border-color': hexToRgba(e.color, e.opacity),
+      '--czfx-border-thickness': `${previewBorderThickness(e.thickness, boxWidthPx)}px`,
     }
   }
+  // Only GLOW needs a lightened rim-highlight tint — BORDER is a flat fill with no bevel, so
+  // computing this unconditionally for every row would be pure wasted work on a value that
+  // branch never reads.
+  const lightColor = isSafeCMoonColor(e.color) ? lightenHex(e.color, 0.55) : '#ffffff'
   return {
     '--czfx-glow-color': e.color,
     '--czfx-glow-color-light': lightColor,
@@ -167,8 +200,12 @@ function effectFrameStyle(e) {
   }
 }
 
-function previewStyle(e) { return effectFrameStyle(e) }
-const formPreviewStyle = computed(() => effectFrameStyle(form))
+// Reference widths match the preview boxes' own CSS below: .czfx-preview-wrap is w-20 (80px),
+// .czfx-preview-wrap--large maxes out at 320px.
+const LIST_PREVIEW_WIDTH_PX = 80
+const FORM_PREVIEW_WIDTH_PX = 320
+function previewStyle(e) { return effectFrameStyle(e, LIST_PREVIEW_WIDTH_PX) }
+const formPreviewStyle = computed(() => effectFrameStyle(form, FORM_PREVIEW_WIDTH_PX))
 
 async function load() {
   loading.value = true
@@ -283,6 +320,7 @@ onMounted(load)
   position: relative;
   width: 100%;
   height: 100%;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   border-radius: inherit;
@@ -292,20 +330,18 @@ onMounted(load)
 .czfx-canvas { flex: 1; background: repeating-linear-gradient(45deg, #001a33, #001a33 8px, #00223f 8px, #00223f 16px); }
 .czfx-bottombar { height: 12%; background: #336699; flex-shrink: 0; }
 
-.czfx-frame--bordered::after,
+/* Real padding + a flat background, matching .cz-frame--bordered in MyCzone.vue — no ::after
+   overlay/bevel for BORDER any more; see that file's CSS comment for the full rationale. */
+.czfx-frame--bordered {
+  padding: var(--czfx-border-thickness, 10px);
+  background: var(--czfx-border-color, transparent);
+}
 .czfx-frame--glowing::after {
   content: '';
   position: absolute;
   inset: 0;
   border-radius: inherit;
   pointer-events: none;
-}
-.czfx-frame--bordered::after {
-  box-shadow:
-    inset 0 0 0 var(--czfx-border-thickness, 10px) var(--czfx-border-color, transparent),
-    inset 0 0 0 calc(var(--czfx-border-thickness, 10px) + 3px) var(--czfx-border-color-light, transparent),
-    inset 0 0 14px 2px rgba(0, 0, 0, 0.35);
-  opacity: var(--czfx-border-opacity, 1);
 }
 .czfx-frame--glowing::after {
   animation: czfx-glow-pulse var(--czfx-glow-speed, 2.4s) ease-in-out infinite;

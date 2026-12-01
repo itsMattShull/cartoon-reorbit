@@ -1414,24 +1414,72 @@
           <div>
             <label class="block text-xs font-medium mb-1">Poll (shown at the bottom of this cMoon's page)</label>
             <p class="text-[11px] text-gray-600 mb-2">
-              At most one active poll per cMoon. Replacing it deletes any existing votes — there's
-              no in-place edit, only replace or remove.
+              At most one active poll per cMoon. Replacing it deletes any existing votes/nominations
+              — there's no in-place edit, only replace or remove. Only members of this cMoon can
+              vote (or nominate); everyone else can still see the nominations and live results.
             </p>
             <template v-if="!editId">
               <p class="text-[11px] text-gray-600">Save this cMoon first, then Edit it to set up a poll.</p>
             </template>
             <template v-else>
               <p v-if="currentPollQuestion" class="text-[11px] text-gray-600 mb-2">
-                Currently live: "{{ currentPollQuestion }}"
+                Currently live ({{ pollForm.mode === 'NOMINATION' ? 'Nomination' : 'Standard' }}): "{{ currentPollQuestion }}"
               </p>
+              <div class="flex items-center gap-4 mb-2">
+                <label class="flex items-center gap-1 text-xs">
+                  <input type="radio" value="STANDARD" v-model="pollForm.mode" /> Standard (I set the options)
+                </label>
+                <label class="flex items-center gap-1 text-xs">
+                  <input type="radio" value="NOMINATION" v-model="pollForm.mode" /> Nomination (members submit options)
+                </label>
+              </div>
               <label class="block text-xs font-medium mb-1">Question</label>
               <input v-model="pollForm.question" class="cm-field w-full border rounded px-2 py-1" style="font-size:16px" maxlength="300" />
-              <label class="block text-xs font-medium mb-1 mt-2">Options (2–8)</label>
-              <div v-for="(opt, i) in pollForm.options" :key="i" class="flex items-center gap-2 mb-1">
-                <input v-model="pollForm.options[i]" class="cm-field flex-1 min-w-0 border rounded px-2 py-1" style="font-size:16px" maxlength="120" :placeholder="`Option ${i + 1}`" />
-                <button type="button" class="cm-tap text-red-600 disabled:opacity-40" :disabled="pollForm.options.length <= 2" @click="removePollOption(i)">✕</button>
-              </div>
-              <button type="button" class="cm-tap text-[11px] text-indigo-600" :disabled="pollForm.options.length >= 8" @click="addPollOption">+ Add option</button>
+
+              <template v-if="pollForm.mode === 'STANDARD'">
+                <label class="block text-xs font-medium mb-1 mt-2">Options (2–8)</label>
+                <div v-for="(opt, i) in pollForm.options" :key="i" class="flex items-center gap-2 mb-1">
+                  <input v-model="pollForm.options[i]" class="cm-field flex-1 min-w-0 border rounded px-2 py-1" style="font-size:16px" maxlength="120" :placeholder="`Option ${i + 1}`" />
+                  <button type="button" class="cm-tap text-red-600 disabled:opacity-40" :disabled="pollForm.options.length <= 2" @click="removePollOption(i)">✕</button>
+                </div>
+                <button type="button" class="cm-tap text-[11px] text-indigo-600" :disabled="pollForm.options.length >= 8" @click="addPollOption">+ Add option</button>
+              </template>
+
+              <template v-else>
+                <p class="text-[11px] text-gray-600 mt-2 mb-1">
+                  Members submit nominations during the first window, then vote on the submitted
+                  set during the second. Both windows are required and must not overlap.
+                </p>
+                <div class="grid grid-cols-2 gap-2">
+                  <div>
+                    <label class="block text-xs font-medium mb-1">Nominations open</label>
+                    <input v-model="pollForm.submissionOpensAt" type="datetime-local" class="cm-field w-full border rounded px-2 py-1" style="font-size:16px" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-medium mb-1">Nominations close</label>
+                    <input v-model="pollForm.submissionClosesAt" type="datetime-local" class="cm-field w-full border rounded px-2 py-1" style="font-size:16px" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-medium mb-1">Voting opens</label>
+                    <input v-model="pollForm.votingOpensAt" type="datetime-local" class="cm-field w-full border rounded px-2 py-1" style="font-size:16px" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-medium mb-1">Voting closes</label>
+                    <input v-model="pollForm.votingClosesAt" type="datetime-local" class="cm-field w-full border rounded px-2 py-1" style="font-size:16px" />
+                  </div>
+                </div>
+
+                <template v-if="currentPollNominations.length">
+                  <label class="block text-xs font-medium mb-1 mt-3">Current nominations</label>
+                  <ul class="space-y-1 max-h-48 overflow-y-auto border rounded p-2 bg-gray-50">
+                    <li v-for="opt in currentPollNominations" :key="opt.id" class="flex items-center justify-between gap-2 text-xs">
+                      <span class="truncate">{{ opt.label }} <span class="text-gray-500">({{ opt.nominationCount }} {{ opt.nominationCount === 1 ? 'nomination' : 'nominations' }})</span></span>
+                      <button type="button" class="cm-tap text-red-600 shrink-0" :disabled="pollSaving" @click="deletePollNomination(opt.id)">Remove</button>
+                    </li>
+                  </ul>
+                </template>
+              </template>
+
               <div class="flex items-center gap-3 mt-2">
                 <button type="button" class="cm-tap px-3 border rounded bg-white disabled:opacity-50" :disabled="pollSaving" @click="savePoll">
                   {{ pollSaving ? 'Saving…' : 'Replace Poll' }}
@@ -2142,8 +2190,20 @@ function moveFeaturedCtoon(i, delta) {
 }
 
 // ── Poll (separate step — needs an existing cMoon row) ──────────────────
+// Two independent modes: STANDARD (admin types the options, as before) and NOMINATION (members
+// submit the options themselves during a submission window, then vote during a voting window —
+// see server/utils/cmoonPoll.js for how the four window timestamps resolve to a live phase).
 const currentPollQuestion = ref('')
-const pollForm = reactive({ question: '', options: ['', ''] })
+const currentPollNominations = ref([]) // [{id, label, nominationCount}] — NOMINATION mode only
+const pollForm = reactive({
+  mode: 'STANDARD',
+  question: '',
+  options: ['', ''],
+  submissionOpensAt: '',
+  submissionClosesAt: '',
+  votingOpensAt: '',
+  votingClosesAt: '',
+})
 const pollSaving = ref(false)
 const pollError = ref('')
 
@@ -2154,16 +2214,33 @@ function removePollOption(i) {
   if (pollForm.options.length > 2) pollForm.options.splice(i, 1)
 }
 
+// Mirrors AdminOgGtoonTournaments.vue's own toLocalInput — formats an ISO timestamp for a
+// <input type="datetime-local"> in the browser's own time zone.
+function toLocalInput(v) {
+  if (!v) return ''
+  const d = new Date(v)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
 async function savePoll() {
   if (!editId.value || pollSaving.value) return
   pollSaving.value = true
   pollError.value = ''
   try {
-    const res = await $fetch(`/api/admin/cmoons/${editId.value}/poll`, {
-      method: 'PUT',
-      body: { question: pollForm.question, options: pollForm.options },
-    })
+    const body = pollForm.mode === 'NOMINATION'
+      ? {
+          question: pollForm.question,
+          mode: 'NOMINATION',
+          submissionOpensAt: pollForm.submissionOpensAt ? new Date(pollForm.submissionOpensAt).toISOString() : '',
+          submissionClosesAt: pollForm.submissionClosesAt ? new Date(pollForm.submissionClosesAt).toISOString() : '',
+          votingOpensAt: pollForm.votingOpensAt ? new Date(pollForm.votingOpensAt).toISOString() : '',
+          votingClosesAt: pollForm.votingClosesAt ? new Date(pollForm.votingClosesAt).toISOString() : '',
+        }
+      : { question: pollForm.question, mode: 'STANDARD', options: pollForm.options }
+    const res = await $fetch(`/api/admin/cmoons/${editId.value}/poll`, { method: 'PUT', body })
     currentPollQuestion.value = res.poll?.question || ''
+    currentPollNominations.value = []
   } catch (e) {
     pollError.value = e?.data?.statusMessage || 'Failed to save poll'
   } finally {
@@ -2173,15 +2250,31 @@ async function savePoll() {
 
 async function deletePoll() {
   if (!editId.value || pollSaving.value) return
-  if (!confirm('Remove the active poll and all its votes?')) return
+  if (!confirm('Remove the active poll and all its votes/nominations?')) return
   pollSaving.value = true
   pollError.value = ''
   try {
     await $fetch(`/api/admin/cmoons/${editId.value}/poll`, { method: 'DELETE' })
     currentPollQuestion.value = ''
-    Object.assign(pollForm, { question: '', options: ['', ''] })
+    currentPollNominations.value = []
+    Object.assign(pollForm, { mode: 'STANDARD', question: '', options: ['', ''], submissionOpensAt: '', submissionClosesAt: '', votingOpensAt: '', votingClosesAt: '' })
   } catch (e) {
     pollError.value = e?.data?.statusMessage || 'Failed to remove poll'
+  } finally {
+    pollSaving.value = false
+  }
+}
+
+async function deletePollNomination(optionId) {
+  if (!editId.value || pollSaving.value) return
+  if (!confirm('Remove this nomination?')) return
+  pollSaving.value = true
+  pollError.value = ''
+  try {
+    await $fetch(`/api/admin/cmoons/${editId.value}/poll-options/${optionId}`, { method: 'DELETE' })
+    currentPollNominations.value = currentPollNominations.value.filter(o => o.id !== optionId)
+  } catch (e) {
+    pollError.value = e?.data?.statusMessage || 'Failed to remove nomination'
   } finally {
     pollSaving.value = false
   }
@@ -2564,7 +2657,26 @@ function startEdit(c) {
   featuredCtoonSearch.value = ''
   loadFeaturedCtoons(c.id)
   currentPollQuestion.value = c.poll?.question || ''
-  Object.assign(pollForm, c.poll ? { question: c.poll.question, options: [...c.poll.options] } : { question: '', options: ['', ''] })
+  if (c.poll?.mode === 'NOMINATION') {
+    currentPollNominations.value = [...c.poll.options]
+    Object.assign(pollForm, {
+      mode: 'NOMINATION',
+      question: c.poll.question,
+      options: ['', ''],
+      submissionOpensAt: toLocalInput(c.poll.submissionOpensAt),
+      submissionClosesAt: toLocalInput(c.poll.submissionClosesAt),
+      votingOpensAt: toLocalInput(c.poll.votingOpensAt),
+      votingClosesAt: toLocalInput(c.poll.votingClosesAt),
+    })
+  } else {
+    currentPollNominations.value = []
+    Object.assign(pollForm, {
+      mode: 'STANDARD',
+      question: c.poll?.question || '',
+      options: c.poll ? [...c.poll.options] : ['', ''],
+      submissionOpensAt: '', submissionClosesAt: '', votingOpensAt: '', votingClosesAt: '',
+    })
+  }
   pollError.value = ''
   formOpen.value = true
 }
@@ -2602,7 +2714,8 @@ function resetForm() {
   featuredCtoonSearch.value = ''
   featuredCtoonsError.value = ''
   currentPollQuestion.value = ''
-  Object.assign(pollForm, { question: '', options: ['', ''] })
+  currentPollNominations.value = []
+  Object.assign(pollForm, { mode: 'STANDARD', question: '', options: ['', ''], submissionOpensAt: '', submissionClosesAt: '', votingOpensAt: '', votingClosesAt: '' })
   pollError.value = ''
 }
 

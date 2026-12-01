@@ -14,6 +14,7 @@ import { defineEventHandler, createError, setHeader } from 'h3'
 import { prisma as db } from '@/server/prisma'
 import { EXCLUDED_SYSTEM_USER_ID } from '@/server/utils/economyValuation'
 import { getPollResults, displayRankName, getGlobalConfig } from '@/server/utils/cmoon'
+import { isCMoonMember, resolveNominationPollPhase } from '@/server/utils/cmoonPoll'
 import { OG_GTOON_DISPLAY_SELECT } from '~/server/utils/ogGtoonDisplay'
 
 const FEATURED_CTOON_LIMIT = 12
@@ -156,7 +157,7 @@ export default defineEventHandler(async (event) => {
   // loaded) so the captain-pinning query below and the final display mapping can both use it.
   const captainUsernames = new Set(cmoon.captains.map(cap => cap.user?.username).filter(Boolean))
 
-  const [featuredCtoons, rankRows, topPointContributors, topRankMembers, captainMembers, poll] = await Promise.all([
+  const [featuredCtoons, rankRows, topPointContributors, topRankMembers, captainMembers, poll, viewer] = await Promise.all([
     featuredCtoonsQuery,
     // Every OTHER cMoon's own SHRUNK average, computed the exact same way as thisAvgScore above
     // (csl."cMoonId" = u."cMoonId" so a row only counts toward the team it was actually earned
@@ -222,24 +223,46 @@ export default defineEventHandler(async (event) => {
       select: {
         id: true,
         question: true,
-        options: { select: { id: true, label: true }, orderBy: { sortOrder: 'asc' } },
+        mode: true,
+        submissionOpensAt: true,
+        submissionClosesAt: true,
+        votingOpensAt: true,
+        votingClosesAt: true,
+        options: {
+          select: { id: true, label: true, _count: { select: { nominations: true } } },
+          orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+        },
         votes: { where: { userId }, select: { optionId: true } },
+        nominations: { where: { userId }, select: { optionId: true } },
       },
     }),
+    db.user.findUnique({ where: { id: userId }, select: { cMoonId: true } }),
   ])
 
-  // Results are only ever shown to a user once they've voted (product decision) — computed (and
-  // cached — see getPollResults) only when that's actually true, so the client never receives
-  // vote counts pre-vote.
+  // Nominations and vote tallies are always shown to every viewer (any logged-in user, any
+  // cMoon) — only the ability to actually nominate/vote is membership- and phase-gated (see
+  // poll-nominate.post.js / poll-vote.post.js). This intentionally drops this feature's earlier
+  // "results only shown once you've voted" rule, which made little sense once results are
+  // something the whole site is meant to watch, not just a poll's own participants.
   let pollPayload = null
   if (poll) {
+    const isMember = isCMoonMember(viewer, id)
     const myVote = poll.votes[0]?.optionId || null
-    const results = myVote ? await getPollResults(poll.id) : null
+    const myNominationOptionId = poll.nominations[0]?.optionId || null
+    const results = await getPollResults(poll.id)
     pollPayload = {
       id: poll.id,
       question: poll.question,
-      options: poll.options.map(o => ({ id: o.id, label: o.label })),
+      mode: poll.mode,
+      submissionOpensAt: poll.submissionOpensAt,
+      submissionClosesAt: poll.submissionClosesAt,
+      votingOpensAt: poll.votingOpensAt,
+      votingClosesAt: poll.votingClosesAt,
+      phase: poll.mode === 'NOMINATION' ? resolveNominationPollPhase(poll) : 'standard',
+      options: poll.options.map(o => ({ id: o.id, label: o.label, nominationCount: o._count.nominations })),
       myVote,
+      myNominationOptionId,
+      isMember,
       results,
     }
   }
