@@ -14,12 +14,13 @@ export const CZONE_EFFECT_NAME_MAX_LENGTH = 60
 
 export const KINDS = ['BORDER', 'GLOW']
 
-// BORDER is a real inset matte now (padding + a flat color fill pushing the topbar/canvas/
-// bottombar inward, all four sides at once — see components/newsite/MyCzone.vue's
-// .cz-frame--bordered), not a decorative overlay, so its ceiling just needs to leave most of the
-// frame's fixed 682px-tall chrome usable rather than staying near-invisible-thin: 60px leaves at
-// least a few hundred px of scene canvas even at the worst-case combination of a tall topbar and
-// the max thickness.
+// BORDER recolors cz-topbar's/cz-bottombar's own backgrounds and insets the scene canvas
+// HORIZONTALLY only (see components/newsite/MyCzone.vue's .cz-frame--bordered and
+// cz-topbar/cz-bottombar) — the top/bottom bars never change size, so this ceiling is purely a
+// width budget: 60px leaves plenty of canvas width even at the frame's narrowest supported size,
+// rather than staying near-invisible-thin. It no longer has anything to do with the topbar/
+// bottombar's fixed heights or the chrome's 682px vertical budget — BORDER consumes zero
+// vertical space now, same as GLOW.
 //
 // GLOW stays a decorative inset ring painted OVER the existing content (zero layout impact, see
 // .cz-frame--glowing below), capped well below the topbar/bottombar's own fixed heights (34px/
@@ -82,10 +83,10 @@ export function isValidCZoneEffectSpeed(value) {
 // (10px border; 6px/16px/2.4s glow) so even that edge case keeps the same color, thickness and
 // pulse timing it had before — NOT a pixel-identical render of the old flat single-shadow CSS,
 // since .cz-frame's rendering was redesigned alongside this feature (see its own CSS comment in
-// components/newsite/MyCzone.vue): BORDER is a flat-color inset matte (real padding, pushing the
-// frame's content inward) and GLOW layers in a rim-highlight/depth-shadow pulse, for every effect
-// including these seeded legacy ones. Deletion of an in-use effect is blocked, so null can never
-// mean "the effect it pointed at was deleted" either.
+// components/newsite/MyCzone.vue): BORDER recolors the topbar/bottombar and insets the canvas
+// horizontally, and GLOW layers in a rim-highlight/depth-shadow pulse, for every effect including
+// these seeded legacy ones. Deletion of an in-use effect is blocked, so null can never mean "the
+// effect it pointed at was deleted" either.
 export const LEGACY_BORDER_THICKNESS = 10
 export const LEGACY_GLOW_THICKNESS = 6
 export const LEGACY_GLOW_RADIUS = 16

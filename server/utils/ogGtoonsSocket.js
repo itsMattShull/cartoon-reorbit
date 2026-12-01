@@ -59,6 +59,7 @@ import { registerOgGtoonsTournament } from './ogGtoonsTournamentSocket.js'
 import { registerOgGtoonsAsync, startAsyncReconcile } from './ogGtoonsAsyncSocket.js'
 import { awardCappedGamePoints, COMBAT_POOL_GAME_NAMES } from './gamePoints.js'
 import { recomputeCMoonPointsForUsers } from '../cron/cmoon-points-aggregate.js'
+import { announceOgGtoonsQueueJoin } from './discord.js'
 
 const RECONNECT_GRACE_MS = 20_000
 // A dropped connection costs a game of a best-of-3 that is played for a prize, so tournament games
@@ -955,6 +956,9 @@ export function registerOgGtoons(io, socket, resolveSocketUser) {
     queue.add({ userId: user.id, username: user.username, deckId, socket, stake: stakeAmt, joinedAt: Date.now() })
     scheduleLobbyBroadcast()
     socket.emit(EV('queueJoined'))
+    // Not awaited: a slow/failing Discord call must never delay pairing this player (see
+    // announceOgGtoonsQueueJoin's own comment — it already never throws).
+    announceOgGtoonsQueueJoin(db, { username: user.username })
     await tryPairQueue(io)
   })
 
