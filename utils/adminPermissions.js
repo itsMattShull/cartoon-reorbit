@@ -123,6 +123,7 @@ export const ADMIN_API_SEGMENT_PERMS = {
   'reorbit-toilet-settings': ['reorbitToilet'],
   'reorbit-toilet-sound': ['reorbitToilet'],
   'reorbit-toilet-background': ['reorbitToilet'],
+  'reorbit-toilet-avatar': ['reorbitToilet'],
   'cmoon-pvp-tournaments': ['cMoonPvp'],
   'cmoon-rank-tiers': ['cMoon'],
   'cmoon-riddles': ['cMoonRiddles'],

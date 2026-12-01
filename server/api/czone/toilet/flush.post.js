@@ -121,7 +121,7 @@ export default defineEventHandler(async (event) => {
       // Re-enforce the circulation floor atomically here — the earlier isFlushEligible check
       // (above, outside this transaction) is only a fast pre-check and is NOT race-safe on its
       // own: two concurrent flushes of the same cToon could both pass it while circulation sits
-      // at exactly 301. This single UPDATE...WHERE re-evaluates the floor against whatever
+      // at exactly 501. This single UPDATE...WHERE re-evaluates the floor against whatever
       // toiletFlushedCount is actually committed at the moment it runs, so the second of two
       // concurrent flushes finds the condition false and is rejected instead of pushing
       // circulation below the floor.

@@ -26,6 +26,7 @@ export default defineEventHandler(async (event) => {
     if (e instanceof CMoonError) {
       if (e.code === CMOON_SELECT_ERRORS.NOT_FOUND) throw createError({ statusCode: 404, statusMessage: 'cMoon not found' })
       if (e.code === CMOON_SELECT_ERRORS.BANNED) throw createError({ statusCode: 400, statusMessage: 'Cannot assign a banned user to a cMoon' })
+      if (e.code === CMOON_SELECT_ERRORS.TOILET_ACCOUNT) throw createError({ statusCode: 400, statusMessage: 'The ReOrbit Toilet account cannot belong to a cMoon' })
     }
     throw e
   }

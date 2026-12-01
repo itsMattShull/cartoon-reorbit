@@ -9,6 +9,7 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { skipUnlessDb, boot, mkUser, mkCtoon, mkUserCtoon, startApi } from './helpers/dbKit.js'
+import { TOILET_CIRCULATION_FLOOR } from '../server/utils/toiletFlush.js'
 
 const run = skipUnlessDb ? test.skip : test
 let prisma, api, toilet
@@ -28,12 +29,12 @@ after(async () => {
   process.env.TOILET_USERNAME = prevToiletUsername
 })
 
-/** A cToon with `totalMinted` copies in circulation (toiletFlushedCount defaults to 0). */
-const mkEligibleCtoon = (over = {}) => mkCtoon(prisma, { totalMinted: 305, ...over })
+/** A cToon with `totalMinted` copies comfortably above the floor (toiletFlushedCount defaults to 0). */
+const mkEligibleCtoon = (over = {}) => mkCtoon(prisma, { totalMinted: TOILET_CIRCULATION_FLOOR + 5, ...over })
 
-run('rejects a flush that would leave 300 or fewer copies in circulation', async () => {
+run('rejects a flush that would leave the floor or fewer copies in circulation', async () => {
   const flusher = await mkUser(prisma)
-  const ctoon = await mkCtoon(prisma, { totalMinted: 300 })
+  const ctoon = await mkCtoon(prisma, { totalMinted: TOILET_CIRCULATION_FLOOR })
   const uc = await mkUserCtoon(prisma, flusher.id, ctoon.id)
 
   const res = await api.call('post', '/api/czone/toilet/flush', { userId: flusher.id, body: { userCtoonId: uc.id } })
@@ -44,11 +45,11 @@ run('rejects a flush that would leave 300 or fewer copies in circulation', async
 })
 
 run('two concurrent flushes at the floor boundary cannot both succeed', async () => {
-  // Exactly 301 in circulation: a single flush is eligible (301 > 300), but two flushing at once
-  // must never both land, or circulation would end at 299 — below the documented floor. The
-  // atomic UPDATE...WHERE inside the transaction (not the pre-check outside it) is what has to
-  // catch this.
-  const ctoon = await mkCtoon(prisma, { totalMinted: 301 })
+  // Exactly floor+1 in circulation: a single flush is eligible, but two flushing at once must
+  // never both land, or circulation would end one below the documented floor. The atomic
+  // UPDATE...WHERE inside the transaction (not the pre-check outside it) is what has to catch
+  // this.
+  const ctoon = await mkCtoon(prisma, { totalMinted: TOILET_CIRCULATION_FLOOR + 1 })
   const flusherA = await mkUser(prisma)
   const flusherB = await mkUser(prisma)
   const ucA = await mkUserCtoon(prisma, flusherA.id, ctoon.id)
@@ -73,7 +74,7 @@ run('transfers ownership to the Toilet account and writes the audit trail', asyn
   const res = await api.call('post', '/api/czone/toilet/flush', { userId: flusher.id, body: { userCtoonId: uc.id } })
   assert.equal(res.status, 200)
   assert.equal(res.body.success, true)
-  assert.equal(res.body.circulatingCount, 304)
+  assert.equal(res.body.circulatingCount, TOILET_CIRCULATION_FLOOR + 4)
   assert.equal(res.body.donationCount, 1)
 
   const movedCopy = await prisma.userCtoon.findUnique({ where: { id: uc.id } })
@@ -81,7 +82,7 @@ run('transfers ownership to the Toilet account and writes the audit trail', asyn
 
   const updatedCtoon = await prisma.ctoon.findUnique({ where: { id: ctoon.id } })
   assert.equal(updatedCtoon.toiletFlushedCount, 1)
-  assert.equal(updatedCtoon.totalMinted, 305, 'the real totalMinted high-water mark must never be decremented')
+  assert.equal(updatedCtoon.totalMinted, TOILET_CIRCULATION_FLOOR + 5, 'the real totalMinted high-water mark must never be decremented')
 
   const flushLog = await prisma.toiletFlush.findUnique({ where: { userCtoonId: uc.id } })
   assert.ok(flushLog)

@@ -22,12 +22,12 @@ test('getCirculatingCount: totalMinted minus toiletFlushedCount, never negative,
   assert.equal(getCirculatingCount(null), 0)
 })
 
-test('isFlushEligible: strictly more than the 300 floor, not at or below it', () => {
+test('isFlushEligible: strictly more than the floor, not at or below it', () => {
   assert.equal(isFlushEligible({ totalMinted: TOILET_CIRCULATION_FLOOR + 1, toiletFlushedCount: 0 }), true)
   assert.equal(isFlushEligible({ totalMinted: TOILET_CIRCULATION_FLOOR, toiletFlushedCount: 0 }), false)
   assert.equal(isFlushEligible({ totalMinted: TOILET_CIRCULATION_FLOOR - 1, toiletFlushedCount: 0 }), false)
-  // Already-flushed copies count against eligibility too: 301 total minted, 1 already flushed ->
-  // circulating is exactly 300, no longer eligible.
+  // Already-flushed copies count against eligibility too: floor+1 total minted, 1 already
+  // flushed -> circulating is exactly the floor, no longer eligible.
   assert.equal(isFlushEligible({ totalMinted: TOILET_CIRCULATION_FLOOR + 1, toiletFlushedCount: 1 }), false)
 })
 

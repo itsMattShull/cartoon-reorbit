@@ -23,7 +23,7 @@ export const TOON_SIZE = 80
 // A cToon must have more than this many copies in circulation to be flush-eligible at all, and
 // flushing always stops once circulation would reach exactly this floor — fixed for every cToon,
 // not admin-configurable, per this feature's own design.
-export const TOILET_CIRCULATION_FLOOR = 300
+export const TOILET_CIRCULATION_FLOOR = 500
 
 export function getToiletUsername() {
   return process.env.TOILET_USERNAME || 'ReOrbitToilet'

@@ -5,9 +5,9 @@
         <h1 class="text-base font-semibold">Manage ReOrbit Toilet</h1>
       </div>
       <p class="text-gray-500">
-        Players can "flush" an owned copy of any cToon with more than 300 copies still in
+        Players can "flush" an owned copy of any cToon with more than 500 copies still in
         circulation to the ReOrbit Toilet system account (flushing always stops once circulation
-        would reach exactly 300 — not configurable). Flushed copies are displayed on the Toilet's
+        would reach exactly 500 — not configurable). Flushed copies are displayed on the Toilet's
         own cZone at a random position until a visitor clicks Plunge, which clears the display
         (the copies stay owned by the Toilet account either way).
       </p>
@@ -88,6 +88,25 @@
         </div>
         <img v-if="currentBackground" :src="currentBackground" class="mt-1 border rounded max-w-[200px]" alt="Current toilet cZone background" />
         <p v-if="backgroundError" class="text-red-600">{{ backgroundError }}</p>
+      </div>
+
+      <!-- ── Account avatar ─────────────────────────────────────────── -->
+      <div class="bg-white border rounded p-3 space-y-2">
+        <h2 class="font-semibold text-sm">Account avatar</h2>
+        <div class="flex gap-2 flex-wrap items-end">
+          <div class="w-48 flex-shrink-0">
+            <select v-model="selectedAvatar" class="w-full border rounded px-2 py-1">
+              <option value="">Select an avatar…</option>
+              <option v-for="a in avatarFileCatalog" :key="a" :value="a">{{ a }}</option>
+            </select>
+          </div>
+          <button
+            type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+            :disabled="!selectedAvatar || savingAvatar" @click="saveAvatar"
+          >{{ savingAvatar ? 'Saving…' : 'Set avatar' }}</button>
+        </div>
+        <img v-if="currentAvatar" :src="`/avatars/${currentAvatar}`" class="mt-1 border rounded max-w-[100px]" alt="Current toilet account avatar" />
+        <p v-if="avatarError" class="text-red-600">{{ avatarError }}</p>
       </div>
 
       <!-- ── Donation milestone rewards ───────────────────────────────── -->
@@ -275,6 +294,27 @@ async function saveBackground() {
   }
 }
 
+// ── Account avatar ──────────────────────────────────────────────────────
+const currentAvatar = ref('')
+const avatarFileCatalog = ref([])
+const selectedAvatar = ref('')
+const savingAvatar = ref(false)
+const avatarError = ref('')
+
+async function saveAvatar() {
+  if (!selectedAvatar.value) return
+  avatarError.value = ''
+  savingAvatar.value = true
+  try {
+    const res = await $fetch('/api/admin/reorbit-toilet-avatar', { method: 'POST', body: { avatar: selectedAvatar.value } })
+    currentAvatar.value = res.avatar || ''
+  } catch (e) {
+    avatarError.value = e?.data?.statusMessage || 'Failed to set avatar'
+  } finally {
+    savingAvatar.value = false
+  }
+}
+
 // ── Donation milestone rewards ─────────────────────────────────────────
 const rewards = ref([])
 const rewardsByThreshold = computed(() => {
@@ -391,12 +431,13 @@ async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    const [settingsData, ctoonsData, packsData, backgroundData, avatarsData] = await Promise.all([
+    const [settingsData, ctoonsData, packsData, backgroundData, avatarsData, toiletAvatarData] = await Promise.all([
       $fetch('/api/admin/reorbit-toilet-settings'),
       $fetch('/api/admin/list-ctoons'),
       $fetch('/api/admin/packs', { query: { limit: 200 } }),
       $fetch('/api/admin/reorbit-toilet-background'),
       $fetch('/api/admin/avatars'),
+      $fetch('/api/admin/reorbit-toilet-avatar'),
     ])
     Object.assign(settings, { perDonationRewardType: settingsData.perDonationRewardType, perDonationRewardAmount: settingsData.perDonationRewardAmount, plungeCooldownSeconds: settingsData.plungeCooldownSeconds })
     flushSound.value.savedPath = settingsData.flushSoundPath || ''
@@ -405,6 +446,8 @@ async function load() {
     backgroundsCatalog.value = backgroundData?.backgrounds || []
     currentBackground.value = backgroundData?.background || ''
     avatarsCatalog.value = Array.isArray(avatarsData) ? avatarsData : (avatarsData?.items || [])
+    avatarFileCatalog.value = toiletAvatarData?.avatars || []
+    currentAvatar.value = toiletAvatarData?.avatar || ''
     await loadRewards()
   } catch (e) {
     loadError.value = e?.data?.statusMessage || 'Failed to load ReOrbit Toilet settings'

@@ -22,6 +22,8 @@ before(async () => {
   const settingsPost = (await import('../server/api/admin/reorbit-toilet-settings.post.js')).default
   const backgroundGet = (await import('../server/api/admin/reorbit-toilet-background.get.js')).default
   const backgroundPost = (await import('../server/api/admin/reorbit-toilet-background.post.js')).default
+  const avatarGet = (await import('../server/api/admin/reorbit-toilet-avatar.get.js')).default
+  const avatarPost = (await import('../server/api/admin/reorbit-toilet-avatar.post.js')).default
   api = await startApi([
     { method: 'get', path: '/api/admin/toilet-donation-rewards', handler: rewardsGet },
     { method: 'post', path: '/api/admin/toilet-donation-rewards', handler: rewardsPost },
@@ -29,7 +31,9 @@ before(async () => {
     { method: 'get', path: '/api/admin/reorbit-toilet-settings', handler: settingsGet },
     { method: 'post', path: '/api/admin/reorbit-toilet-settings', handler: settingsPost },
     { method: 'get', path: '/api/admin/reorbit-toilet-background', handler: backgroundGet },
-    { method: 'post', path: '/api/admin/reorbit-toilet-background', handler: backgroundPost }
+    { method: 'post', path: '/api/admin/reorbit-toilet-background', handler: backgroundPost },
+    { method: 'get', path: '/api/admin/reorbit-toilet-avatar', handler: avatarGet },
+    { method: 'post', path: '/api/admin/reorbit-toilet-avatar', handler: avatarPost }
   ])
   toilet = await mkUser(prisma, { username: process.env.TOILET_USERNAME })
   await prisma.cZone.create({ data: { userId: toilet.id, background: '', layoutData: { zones: [{ background: '', toons: [] }] } } })
@@ -165,4 +169,38 @@ run('background POST rejects an unknown backgroundId', async () => {
   const admin = await mkAdmin(prisma)
   const res = await api.call('post', '/api/admin/reorbit-toilet-background', { userId: admin.id, body: { backgroundId: 'does-not-exist' } })
   assert.equal(res.status, 404)
+})
+
+run('avatar GET/POST round-trip the Toilet account avatar, from the real public/avatars catalog', async () => {
+  const admin = await mkAdmin(prisma)
+
+  const initial = await api.call('get', '/api/admin/reorbit-toilet-avatar', { userId: admin.id })
+  assert.equal(initial.status, 200)
+  assert.ok(Array.isArray(initial.body.avatars) && initial.body.avatars.length > 0, 'the public/avatars directory listing must be non-empty in this checkout')
+  const filename = initial.body.avatars[0]
+
+  const res = await api.call('post', '/api/admin/reorbit-toilet-avatar', { userId: admin.id, body: { avatar: filename } })
+  assert.equal(res.status, 200)
+  assert.equal(res.body.avatar, filename)
+
+  const reloaded = await api.call('get', '/api/admin/reorbit-toilet-avatar', { userId: admin.id })
+  assert.equal(reloaded.body.avatar, filename)
+
+  const updatedUser = await prisma.user.findUnique({ where: { id: toilet.id }, select: { avatar: true } })
+  assert.equal(updatedUser.avatar, filename)
+})
+
+run('avatar POST rejects a filename that does not exist on disk, and path traversal', async () => {
+  const admin = await mkAdmin(prisma)
+  const missing = await api.call('post', '/api/admin/reorbit-toilet-avatar', { userId: admin.id, body: { avatar: 'definitely-not-a-real-file.png' } })
+  assert.equal(missing.status, 400)
+
+  const traversal = await api.call('post', '/api/admin/reorbit-toilet-avatar', { userId: admin.id, body: { avatar: '../../etc/passwd' } })
+  assert.equal(traversal.status, 400)
+})
+
+run('avatar endpoints require admin', async () => {
+  const notAdmin = await mkUser(prisma)
+  const res = await api.call('get', '/api/admin/reorbit-toilet-avatar', { userId: notAdmin.id })
+  assert.equal(res.status, 403)
 })
