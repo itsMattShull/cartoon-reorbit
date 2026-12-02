@@ -216,3 +216,45 @@ run('a CMOON_POINTS-only milestone still writes its claim row (nothing lands in 
     await prisma.reOrbitToiletDonationReward.delete({ where: { id: reward.id } })
   }
 })
+
+run('rejects a cross-site request (no CSRF defense bypass)', async () => {
+  const flusher = await mkUser(prisma)
+  const ctoon = await mkEligibleCtoon()
+  const uc = await mkUserCtoon(prisma, flusher.id, ctoon.id)
+
+  const res = await fetch(`${api.base}/api/czone/toilet/flush`, {
+    method: 'POST',
+    headers: { cookie: `testUser=${flusher.id}`, 'content-type': 'application/json', 'sec-fetch-site': 'cross-site' },
+    body: JSON.stringify({ userCtoonId: uc.id })
+  })
+  assert.equal(res.status, 403)
+
+  const after = await prisma.userCtoon.findUnique({ where: { id: uc.id } })
+  assert.equal(after.userId, flusher.id, 'a cross-site request must never move the cToon')
+})
+
+run('a milestone threshold already claimed for this donationCount (e.g. a concurrent flush won the race) is not granted again', async () => {
+  const reward = await prisma.reOrbitToiletDonationReward.create({
+    data: { threshold: 1, rewardType: 'POINTS', amount: 100 }
+  })
+  try {
+    const flusher = await mkUser(prisma, { points: 0 })
+    const ctoon = await mkEligibleCtoon()
+    const uc = await mkUserCtoon(prisma, flusher.id, ctoon.id)
+
+    // Simulate a concurrent flush transaction that already won this exact (userId, threshold,
+    // donationCount) claim an instant before this one runs — this is the row the fix's unique
+    // constraint is supposed to make the second transaction lose against.
+    await prisma.reOrbitToiletDonationClaim.create({ data: { userId: flusher.id, threshold: 1, donationCount: 1 } })
+
+    const res = await api.call('post', '/api/czone/toilet/flush', { userId: flusher.id, body: { userCtoonId: uc.id } })
+    assert.equal(res.status, 200)
+    assert.equal(res.body.donationCount, 1)
+    assert.equal(res.body.milestoneCount, 0, 'the already-claimed threshold must not be granted a second time')
+
+    const points = await prisma.userPoints.findUnique({ where: { userId: flusher.id } })
+    assert.equal(points.points, 0)
+  } finally {
+    await prisma.reOrbitToiletDonationReward.delete({ where: { id: reward.id } })
+  }
+})

@@ -12,6 +12,7 @@ import { defineEventHandler, getRequestHeader, readBody, createError } from 'h3'
 import { prisma as db } from '@/server/prisma'
 import { resolveUserCtoonId } from '@/server/utils/userCtoonId'
 import { frozenAmong, FROZEN_OWN_MESSAGE } from '@/server/utils/ogGtoonTournamentFreeze'
+import { assertSameOrigin } from '@/server/utils/requireAdmin'
 import { grantRewardInTx, enqueueCtoonJobs, processAchievementsForUser } from '@/server/utils/achievements'
 import { recomputeCMoonPointsForUsers } from '@/server/cron/cmoon-points-aggregate'
 import {
@@ -30,6 +31,7 @@ export default defineEventHandler(async (event) => {
   }
   const userId = me?.id
   if (!userId) throw createError({ statusCode: 401, statusMessage: 'Unauthorized' })
+  assertSameOrigin(event)
 
   // 2. Parse body
   const body = (await readBody(event)) || {}
@@ -109,13 +111,36 @@ export default defineEventHandler(async (event) => {
     result = await db.$transaction(async (tx) => {
       // Claim the copy FIRST (same reasoning as auctions.post.js's own identical comment): the
       // conditional updateMany is both the ownership re-check and the race guard, so a concurrent
-      // trade-accept/auction-win for this same copy can't also succeed.
+      // trade-accept/auction-win for this same copy can't also succeed. "Not locked by me" is
+      // spelled out (not `lockedByUserId: { not: userId }` alone) for the same reason
+      // auctions.post.js's own identical clause gives: a NULL column is neither equal nor unequal
+      // to a value in SQL, so the terser form would silently exclude every un-locked copy.
       const claimed = await tx.userCtoon.updateMany({
-        where: { id: resolvedUserCtoonId, userId, burnedAt: null },
+        where: {
+          id: resolvedUserCtoonId, userId, burnedAt: null,
+          OR: [{ lockedByUserId: null }, { lockedByUserId: { not: userId } }]
+        },
         data: { userId: toilet.id, isTradeable: false }
       })
       if (claimed.count !== 1) {
         throw createError({ statusCode: 409, statusMessage: 'This cToon is no longer available to flush.' })
+      }
+
+      // Re-verified here, inside the same transaction, rather than trusted from the pre-check
+      // above: that read happens before this transaction even starts, so an auction or trade that
+      // gets created in the gap would otherwise still let this claim succeed (ownership doesn't
+      // change when either of those is created) and leave a dangling ACTIVE auction/PENDING trade
+      // pointing at a copy the Toilet account now owns.
+      const raceAuction = await tx.auction.findFirst({ where: { userCtoonId: resolvedUserCtoonId, status: 'ACTIVE' }, select: { id: true } })
+      if (raceAuction) {
+        throw createError({ statusCode: 409, statusMessage: 'This cToon is in an active auction. Please resolve it before flushing.' })
+      }
+      const raceTrade = await tx.tradeOfferCtoon.findFirst({
+        where: { userCtoonId: resolvedUserCtoonId, tradeOffer: { status: 'PENDING' } },
+        select: { id: true }
+      })
+      if (raceTrade) {
+        throw createError({ statusCode: 409, statusMessage: 'This cToon is already in a pending trade. Please resolve the trade before flushing it.' })
       }
 
       // Re-enforce the circulation floor atomically here — the earlier isFlushEligible check
@@ -199,7 +224,28 @@ export default defineEventHandler(async (event) => {
 
       // Milestone rewards — the user's new lifetime donation count (this flush included).
       const donationCount = await tx.toiletFlush.count({ where: { userId } })
-      const milestoneRows = resolveDonationMilestones(donationCount, donationRewardRows)
+      const allMilestoneRows = resolveDonationMilestones(donationCount, donationRewardRows)
+
+      // Idempotency/audit claim per (userId, threshold, donationCount) — one row per distinct
+      // threshold that fired this flush. This is the actual gate for what gets granted below, not
+      // just an audit trail: two overlapping flush transactions for the same user can compute the
+      // same donationCount under READ COMMITTED (each sees its own uncommitted insert plus
+      // whatever else already committed), so both would otherwise build and grant the same
+      // milestone reward twice. The unique index on (userId, threshold, donationCount) lets only
+      // one of them actually claim each threshold; `milestoneRows` below is filtered down to only
+      // the thresholds THIS transaction's claim actually won.
+      const thresholds = [...new Set(allMilestoneRows.map(r => r.threshold))]
+      const wonThresholds = new Set()
+      for (const threshold of thresholds) {
+        try {
+          await tx.reOrbitToiletDonationClaim.create({ data: { userId, threshold, donationCount } })
+          wonThresholds.add(threshold)
+        } catch (err) {
+          if (err?.code !== 'P2002') throw err
+        }
+      }
+      const milestoneRows = allMilestoneRows.filter(r => wonThresholds.has(r.threshold))
+
       const bundle = { points: 0, ctoons: [], packs: [], backgrounds: [], avatars: [] }
       const cmoonPointsRows = []
       for (const r of milestoneRows) {
@@ -210,17 +256,6 @@ export default defineEventHandler(async (event) => {
         else if (r.rewardType === 'BACKGROUND' && r.backgroundId) bundle.backgrounds.push({ backgroundId: r.backgroundId })
         else if (r.rewardType === 'AVATAR' && r.avatarId) bundle.avatars.push({ avatarId: r.avatarId })
         else if (r.rewardType === 'CMOON_POINTS') cmoonPointsRows.push(r)
-      }
-
-      // Idempotency/audit claim per (userId, threshold, donationCount) — one row per distinct
-      // threshold that fired this flush, independent of whether that threshold's reward rows
-      // landed in `bundle` or were CMOON_POINTS-only (handled separately below): a threshold
-      // whose ONLY configured reward is CMOON_POINTS still needs its own claim row.
-      const thresholds = [...new Set(milestoneRows.map(r => r.threshold))]
-      for (const threshold of thresholds) {
-        await tx.reOrbitToiletDonationClaim.create({ data: { userId, threshold, donationCount } }).catch(err => {
-          if (err?.code !== 'P2002') throw err
-        })
       }
 
       let milestoneGranted = { ctoonJobs: [] }
