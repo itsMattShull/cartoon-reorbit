@@ -6,7 +6,10 @@
       <p class="round-up-issue-date">{{ formatIssueDate(issue.issueDate) }}</p>
 
       <div v-for="page in issue.pages" :key="page.id" class="round-up-page">
-        <div class="round-up-page-image-wrap">
+        <button
+          type="button" class="round-up-page-image-wrap round-up-page-image-btn"
+          @click="openLightbox(page)" :aria-label="`Enlarge page ${page.caption || ''}`.trim()"
+        >
           <img :src="page.imagePath" alt="" class="round-up-page-image" loading="lazy" />
           <div
             v-for="tb in page.textBoxes" :key="tb.id"
@@ -20,7 +23,7 @@
               color: tb.color,
             }"
           >{{ tb.text }}</div>
-        </div>
+        </button>
         <p v-if="page.caption" class="round-up-page-caption">{{ page.caption }}</p>
       </div>
     </template>
@@ -30,6 +33,28 @@
       <h1 class="round-up-issue-title">Issue not found</h1>
       <p class="round-up-error">This issue doesn't exist, or is no longer available.</p>
     </template>
+
+    <!-- ── Enlarged page lightbox — same pattern as CzoneContest.vue's image lightbox ── -->
+    <Teleport to="body">
+      <div v-if="lightboxPage" class="round-up-lightbox" @click.self="closeLightbox">
+        <button class="round-up-lightbox-close" @click="closeLightbox" aria-label="Close">✕</button>
+        <div class="round-up-lightbox-image-wrap" @click.stop>
+          <img :src="lightboxPage.imagePath" alt="" class="round-up-lightbox-image" />
+          <div
+            v-for="tb in lightboxPage.textBoxes" :key="tb.id"
+            class="round-up-text-box"
+            :style="{
+              left: tb.xPercent + '%',
+              top: tb.yPercent + '%',
+              width: tb.widthPercent + '%',
+              height: tb.heightPercent + '%',
+              fontSize: tb.fontSizePx + 'px',
+              color: tb.color,
+            }"
+          >{{ tb.text }}</div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -67,6 +92,11 @@ useHead({ title: computed(() => issue.value ? `${issue.value.title} | ReOrbit Ro
 function formatIssueDate(d) {
   return new Date(d).toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' })
 }
+
+// ── Enlarged page lightbox — same pattern as CzoneContest.vue's image lightbox ──
+const lightboxPage = ref(null)
+function openLightbox(page) { lightboxPage.value = page }
+function closeLightbox() { lightboxPage.value = null }
 </script>
 
 <style>
@@ -142,6 +172,19 @@ html.newsite-round-up body {
   position: relative;
   width: 100%;
 }
+/* A <button> rather than a <div> so the page is clickable-to-enlarge, with every default button
+   chrome (border, background, padding, text alignment) stripped back to how the plain div
+   rendered before. */
+.round-up-page-image-btn {
+  display: block;
+  border: 0;
+  background: none;
+  padding: 0;
+  margin: 0;
+  text-align: left;
+  font: inherit;
+  cursor: zoom-in;
+}
 .round-up-page-image {
   display: block;
   width: 100%;
@@ -162,6 +205,51 @@ html.newsite-round-up body {
   overflow: hidden;
   pointer-events: none;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+
+/* ── Enlarged page lightbox ── */
+.round-up-lightbox {
+  position: fixed; inset: 0;
+  background: rgba(0, 0, 0, 0.85);
+  z-index: 1100;
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px;
+}
+/* inline-block so this box shrinks to exactly the rendered image's size (same reasoning as
+   .round-up-page-image-wrap's own comment) — the text boxes' percentage coordinates only land
+   in the right place when the wrap's box is the image's actual box, not the full viewport. */
+.round-up-lightbox-image-wrap {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  max-height: 100%;
+}
+.round-up-lightbox-image {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 48px);
+  width: auto;
+  height: auto;
+  border-radius: 6px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6);
+}
+.round-up-lightbox-close {
+  position: fixed;
+  top: 12px; right: 16px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #fff;
+  font-size: 1.1rem;
+  width: 36px; height: 36px;
+  border-radius: 50%;
+  cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  line-height: 1;
+}
+.round-up-lightbox-close:hover { background: rgba(255, 255, 255, 0.22); }
+@media (max-width: 600px) {
+  .round-up-lightbox { padding: 12px; }
+  .round-up-lightbox-close { top: 8px; right: 8px; width: 32px; height: 32px; font-size: 1rem; }
 }
 
 .round-up-page-caption {

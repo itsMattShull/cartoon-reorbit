@@ -1,3 +1,10 @@
+// Resolving NuxtLink by name via Vue's resolveComponent looks it up in the current render's
+// compiled component map, which a plain composable function never has — it would silently return
+// the bare name string instead of the component, which Vue then renders as an inert unknown
+// custom element (no click behavior at all). Importing it directly from #components sidesteps
+// that, since it works from any file.
+import { NuxtLink } from '#components'
+
 // Turns an admin-configured image link (Homepage admin: home images, middle sidebar images,
 // bottom spotlight) into props for <component :is>, so links to this site navigate in-app and
 // never reload the page. A full reload remounts the whole newsite template (nav, ad bar,
@@ -13,7 +20,6 @@
 // - No link → a plain <div>.
 export function useSiteLink () {
   const router = useRouter()
-  const NuxtLink = resolveComponent('NuxtLink')
   // Works during SSR as well as in the browser, unlike window.location.
   const here = useRequestURL()
   const bareHost = (h) => String(h || '').toLowerCase().replace(/^www\./, '')
