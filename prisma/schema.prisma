@@ -2815,6 +2815,27 @@ model TradeReversal {
   @@index([createdAt])
 }
 
+/// Admin "Auctions Administration" tool: one row per reversed auction sale (server/utils/auctionReversal.js). The
+/// unique auctionId is what stops a sale being reversed twice. The Auction row itself is left as it closed (CLOSED,
+/// winnerId set), so this row is also how anything tells a reversed sale from a standing one.
+model AuctionReversal {
+  id             String   @id @default(uuid())
+  auctionId      String   @unique
+  adminId        String
+  adminUsername  String? // snapshot, survives renames
+  reason         String?
+  amount         Int // points moved back from the seller to the winner
+  winnerId       String
+  winnerUsername String? // snapshot
+  sellerId       String
+  sellerUsername String? // snapshot
+  createdAt      DateTime @default(now())
+
+  auction Auction @relation(fields: [auctionId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt])
+}
+
 /// Admin "Ban Trades/Auctions" tool: two users who may not trade with each other or bid on each other's auctions,
 /// until an admin deletes the ban. The ban is symmetric, so the pair is stored once with userAId < userBId (see the
 /// CHECK constraint "TradeAuctionBan_pair_order_check" and server/utils/tradeAuctionBanRules.js orderBanPair); the
@@ -2933,6 +2954,7 @@ model Auction {
 
   bids     Bid[] // one-to-many on Bid
   autoBids AuctionAutoBid[]
+  reversal AuctionReversal? // set once an admin has reversed this sale (Auctions Administration)
   // NOTE: a partial index, "Auction_active_highestBid_idx" ON ("highestBid" DESC)
   // WHERE status = 'ACTIVE' AND "highestBid" > 0, also exists on this table.
   // Supports server/api/economy/active-top-auctions.get.js's ORDER BY

@@ -278,6 +278,8 @@ test('a standard sub-admin is refused every high-risk route the old role denied'
     ['POST', '/api/admin/rarity-defaults'], ['POST', '/api/discord/register-commands'],
     ['POST', '/api/admin/ctoons/c1/give-to-official'], ['DELETE', '/api/admin/user-ctoons/u1'],
     ['GET', '/api/admin/auction-only'], ['GET', '/api/admin/auction-creators'],
+    ['GET', '/api/admin/auction-administration'], ['POST', '/api/admin/auction-administration/a1/cancel'],
+    ['GET', '/api/admin/auction-administration/a1/reverse'], ['POST', '/api/admin/auction-administration/a1/reverse'],
     ['GET', '/api/admin/dissolve-queue'], ['POST', '/api/admin/dissolve-queue/x'],
     ['GET', '/api/admin/dissolve-featured-config'],
     ['POST', '/api/admin/cron-run-logs/delete'], ['POST', '/api/admin/queues/mint/clean']
