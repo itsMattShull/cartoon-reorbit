@@ -11,10 +11,14 @@ export default defineEventHandler(async (event) => {
   if (!me?.isAdmin) throw createError({ statusCode: 403, statusMessage: 'Forbidden — Admins only' })
 
   const body = await readBody(event)
-  const { code, maxClaims, startsAt, expiresAt, rewards, prerequisites, prereqMinOwned, backgrounds: topLevelBackgrounds, backgroundIds: topLevelBackgroundIds } = body || {}
+  const { code, maxClaims, startsAt, expiresAt, rewards, prerequisites, prereqMinOwned, isPublic, backgrounds: topLevelBackgrounds, backgroundIds: topLevelBackgroundIds } = body || {}
 
   if (!code || typeof code !== 'string') throw createError({ statusCode: 400, statusMessage: 'Code is required.' })
   if (typeof maxClaims !== 'number' || maxClaims < 1) throw createError({ statusCode: 400, statusMessage: 'maxClaims must be a positive integer.' })
+
+  // "Public code": shown in the site-wide marquee. Opt-in, so anything but an explicit true is off.
+  if (isPublic != null && typeof isPublic !== 'boolean') throw createError({ statusCode: 400, statusMessage: 'isPublic must be true or false.' })
+  const publicFlag = isPublic === true
 
   let startsDate = null
   if (startsAt) {
@@ -132,6 +136,7 @@ export default defineEventHandler(async (event) => {
     created = await prisma.claimCode.create({
       data: {
         code: code.trim(),
+        isPublic: publicFlag,
         maxClaims,
         startsAt: startsDate,
         expiresAt: expiresDate,
@@ -150,7 +155,7 @@ export default defineEventHandler(async (event) => {
       area: `ClaimCode:${created.code}`,
       key: 'create',
       prevValue: null,
-      newValue: { code: created.code, maxClaims: created.maxClaims, startsAt: created.startsAt, expiresAt: created.expiresAt, packs: packBatches.flat() }
+      newValue: { code: created.code, isPublic: created.isPublic, maxClaims: created.maxClaims, startsAt: created.startsAt, expiresAt: created.expiresAt, packs: packBatches.flat() }
     })
   } catch {}
   return created

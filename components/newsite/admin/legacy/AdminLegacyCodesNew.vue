@@ -55,6 +55,17 @@
             </p>
           </div>
 
+          <!-- Public code -->
+          <div class="flex flex-col gap-1">
+            <label class="inline-flex items-center gap-2 text-xs font-medium">
+              <input type="checkbox" v-model="isPublic" />
+              Public code
+            </label>
+            <p class="text-[10px] text-gray-500">
+              When checked, this code scrolls in the marquee above the nav bar for everyone, from its Available At time until it expires or runs out of claims. Leave unchecked to keep the code private.
+            </p>
+          </div>
+
           <!-- Prerequisite cToons -->
           <div class="flex flex-col gap-1">
             <label class="text-xs font-medium">Prerequisite cToons</label>
@@ -319,6 +330,7 @@ const { isoToCSTLocal, cstLocalToISO } = useCentralTime()
 // form state
 const code = ref('')
 const maxClaims = ref(1)
+const isPublic = ref(false)     // "Public code": shown in the site-wide marquee; off unless ticked
 const startsAt = ref(isoToCSTLocal(new Date().toISOString()))
 const expiresAt = ref('')        // datetime-local string, optional
 const points = ref(0)
@@ -613,6 +625,7 @@ async function submitForm() {
   const payload = {
     code: code.value.trim(),
     maxClaims: maxClaims.value,
+    isPublic: isPublic.value === true,
     prerequisites: validPrereqs,
     prereqMinOwned: prereqPoolEnabled.value ? prereqMinOwned.value : null,
     startsAt: startsIso,

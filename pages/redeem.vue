@@ -138,7 +138,17 @@ clearSidebarMiddle()
 
 const rawHTML = '<!-- My special production comment for this page -->'
 
-const code = ref('')
+// A code clicked in the site-wide marquee arrives as /redeem?code=XYZ and is filled in ready to
+// submit. It is never submitted automatically: redeeming stays a deliberate click.
+const route = useRoute()
+const codeFromQuery = () => typeof route.query.code === 'string' ? route.query.code.trim().slice(0, 100) : ''
+const code = ref(codeFromQuery())
+// Clicking another marquee code while already on this page only changes the query, so follow it.
+// Left alone while a redemption is in flight, so the box never changes under a pending request.
+watch(() => route.query.code, () => {
+  const next = codeFromQuery()
+  if (next && !submitting.value) code.value = next
+})
 const success = ref(false)
 const rewards = ref({ points: 0, ctoons: [], backgrounds: [] })
 const submitting = ref(false)

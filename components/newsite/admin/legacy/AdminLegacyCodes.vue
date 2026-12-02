@@ -96,7 +96,10 @@
                 </thead>
                 <tbody class="divide-y">
                   <tr v-for="c in codes" :key="c.code" class="hover:bg-gray-50">
-                    <td class="px-2 py-1.5 max-w-[15ch] truncate" :title="c.code">{{ c.code }}</td>
+                    <td class="px-2 py-1.5 max-w-[22ch] truncate" :title="c.code">
+                      {{ c.code }}
+                      <span v-if="c.isPublic" class="ml-1 px-1 py-0.5 rounded bg-green-100 text-green-800 text-[10px] font-semibold" title="Shown in the site-wide marquee">Public</span>
+                    </td>
                     <td class="px-2 py-1.5">
                       <span v-if="c.startsAt">
                         {{ formatCST(c.startsAt) }}
@@ -138,7 +141,10 @@
                 class="bg-white border rounded-lg shadow p-2 flex flex-col gap-1"
               >
                 <div class="text-[11px] space-y-0.5">
-                  <p><strong>Code:</strong> {{ c.code }}</p>
+                  <p>
+                    <strong>Code:</strong> {{ c.code }}
+                    <span v-if="c.isPublic" class="ml-1 px-1 py-0.5 rounded bg-green-100 text-green-800 text-[10px] font-semibold">Public</span>
+                  </p>
                   <p>
                     <strong>Available At:</strong>
                     <span v-if="c.startsAt">{{ formatCST(c.startsAt) }}</span>

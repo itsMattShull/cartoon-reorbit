@@ -10,10 +10,12 @@ export default defineEventHandler(async (event) => {
   try { me = await $fetch('/api/auth/me', { headers: { cookie } }) } catch { throw createError({ statusCode: 401, statusMessage: 'Unauthorized' }) }
   if (!me?.isAdmin) throw createError({ statusCode: 403, statusMessage: 'Forbidden — Admins only' })
 
-  const { code, maxClaims, startsAt, expiresAt, rewards, prerequisites, prereqMinOwned } = await readBody(event)
+  const { code, maxClaims, startsAt, expiresAt, rewards, prerequisites, prereqMinOwned, isPublic } = await readBody(event)
 
   if (!code || typeof code !== 'string') throw createError({ statusCode: 400, statusMessage: 'Code is required.' })
   if (typeof maxClaims !== 'number' || maxClaims < 1) throw createError({ statusCode: 400, statusMessage: 'maxClaims must be >= 1.' })
+
+  if (isPublic != null && typeof isPublic !== 'boolean') throw createError({ statusCode: 400, statusMessage: 'isPublic must be true or false.' })
 
   let startsDate = null
   if (startsAt) {
@@ -52,6 +54,9 @@ export default defineEventHandler(async (event) => {
   })
   if (!existing) throw createError({ statusCode: 404, statusMessage: 'Code not found.' })
   const codeId = existing.id
+  // "Public code" (shown in the site-wide marquee). A request that leaves it out keeps the
+  // stored value, so an older client or script can never switch a code's visibility by omission.
+  const publicFlag = typeof isPublic === 'boolean' ? isPublic : existing.isPublic
 
   function normBgIds(arr, where) {
     if (!Array.isArray(arr)) return []
@@ -137,7 +142,7 @@ export default defineEventHandler(async (event) => {
     prisma.claimCodePrerequisite.deleteMany({ where: { codeId } }),
     prisma.claimCode.update({
       where: { code },
-      data: { maxClaims, startsAt: startsDate, expiresAt: expiresDate, prereqMinOwned: prereqMin, rewards: { create: rewardCreates }, prerequisites: { create: prereqCreates } }
+      data: { isPublic: publicFlag, maxClaims, startsAt: startsDate, expiresAt: expiresDate, prereqMinOwned: prereqMin, rewards: { create: rewardCreates }, prerequisites: { create: prereqCreates } }
     })
   ])
   const updated = await prisma.claimCode.findUnique({
@@ -180,6 +185,9 @@ export default defineEventHandler(async (event) => {
     const nextExp = expiresDate ? new Date(expiresDate).toISOString() : null
     if (prevExp !== nextExp) {
       await logAdminChange(prisma, { userId: me.id, area, key: 'expiresAt', prevValue: existing.expiresAt, newValue: expiresDate })
+    }
+    if (existing.isPublic !== publicFlag) {
+      await logAdminChange(prisma, { userId: me.id, area, key: 'isPublic', prevValue: existing.isPublic, newValue: publicFlag })
     }
     if ((existing.prereqMinOwned ?? null) !== prereqMin) {
       await logAdminChange(prisma, { userId: me.id, area, key: 'prereqMinOwned', prevValue: existing.prereqMinOwned ?? null, newValue: prereqMin })

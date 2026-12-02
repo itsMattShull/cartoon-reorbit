@@ -54,6 +54,17 @@
               <p class="text-[10px] text-gray-500">Leave blank for no expiration</p>
             </div>
 
+            <!-- Public code -->
+            <div class="flex flex-col gap-1">
+              <label class="inline-flex items-center gap-2 text-xs font-medium">
+                <input type="checkbox" v-model="isPublic" />
+                Public code
+              </label>
+              <p class="text-[10px] text-gray-500">
+                When checked, this code scrolls in the marquee above the nav bar for everyone, from its Available At time until it expires or runs out of claims. Leave unchecked to keep the code private.
+              </p>
+            </div>
+
             <!-- Points Reward -->
             <div class="flex flex-col gap-1">
               <label class="text-xs font-medium">Points Reward</label>
@@ -316,6 +327,7 @@ const { isoToCSTLocal, cstLocalToISO } = useCentralTime()
 // form state
 const code          = ref('')
 const maxClaims     = ref(1)
+const isPublic      = ref(false)   // "Public code": shown in the site-wide marquee
 const startsAt      = ref('')
 const expiresAt     = ref('')
 const points        = ref(0)
@@ -395,6 +407,7 @@ onMounted(async () => {
     // populate form
     code.value      = entry.code
     maxClaims.value = entry.maxClaims
+    isPublic.value  = entry.isPublic === true
     startsAt.value  = entry.startsAt ? isoToCSTLocal(entry.startsAt) : ''
     expiresAt.value = entry.expiresAt ? isoToCSTLocal(entry.expiresAt) : ''
     points.value    = entry.rewards.reduce((sum,r) => sum + (r.points||0), 0)
@@ -600,6 +613,7 @@ async function submitForm() {
   const payload = {
     code: code.value.trim(),
     maxClaims: maxClaims.value,
+    isPublic: isPublic.value === true,
     prerequisites: validPrereqs,
     prereqMinOwned: prereqPoolEnabled.value ? prereqMinOwned.value : null,
     startsAt: startsIso,

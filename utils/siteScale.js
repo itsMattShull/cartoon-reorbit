@@ -37,6 +37,12 @@ export const SITE_WIDTH = 1040
 // step with --site-container-height.
 export const SITE_HEIGHT = 867
 
+// Extra height the chrome gains while the code marquee row is showing: the row itself
+// (--topbar-marquee-height, 24px) plus the topbar's 10px gap above it. The layout adds this to
+// the topbar track and to the container, and passes it to the two functions below. Keep in
+// step with --topbar-marquee-height and --topbar-gap.
+export const MARQUEE_ROW_HEIGHT = 34
+
 // Breathing room so the chrome never sits flush against a window edge, and so a
 // classic (non-overlay) vertical scrollbar can't push it into a horizontal one.
 export const SITE_PADDING = 20
@@ -56,11 +62,12 @@ export const MOBILE_QUERY = '(max-width: 768px)'
 export const MIN_SITE_SCALE = 0.25
 
 // `availableHeight` is only passed by routes that set `fitHeight: true`; leave
-// it undefined for the normal width-only rule.
-export function computeSiteScale (availableWidth, availableHeight) {
+// it undefined for the normal width-only rule. `extraHeight` is whatever the chrome
+// currently has on top of SITE_HEIGHT (the marquee row, when it is showing).
+export function computeSiteScale (availableWidth, availableHeight, extraHeight = 0) {
   let raw = (availableWidth - SITE_PADDING) / SITE_WIDTH
   if (availableHeight !== undefined && availableHeight !== null) {
-    const byHeight = (availableHeight - SITE_PADDING) / SITE_HEIGHT
+    const byHeight = (availableHeight - SITE_PADDING) / (SITE_HEIGHT + extraHeight)
     // A non-finite height must not poison a perfectly good width measurement.
     if (Number.isFinite(byHeight)) raw = Math.min(raw, byHeight)
   }
@@ -71,6 +78,6 @@ export function computeSiteScale (availableWidth, availableHeight) {
 // The scaled chrome still reserves its full unscaled height in layout, because
 // `transform` doesn't affect layout boxes. Pull the following content up by the
 // difference so a scaled-down site doesn't trail a block of dead space.
-export function scaleMarginBottom (scale) {
-  return (scale - 1) * SITE_HEIGHT
+export function scaleMarginBottom (scale, extraHeight = 0) {
+  return (scale - 1) * (SITE_HEIGHT + extraHeight)
 }

@@ -155,6 +155,15 @@ html.newsite-active [role="button"]:not([aria-disabled="true"]) {
   --topbar-primary-rewatch-pl:         0px;
   --topbar-primary-rewatch-pr:         0px;
 
+  /* The code marquee row, between the ad bar and the nav bar. It only exists while there is a
+     public code to show; while it does, the topbar and the container each grow by
+     --topbar-marquee-row (this row plus the topbar gap above it). Mirrored by
+     MARQUEE_ROW_HEIGHT in utils/siteScale.js. */
+  --topbar-marquee-bg:               var(--OrbitDarkBlue);
+  --topbar-marquee-height:           24px;
+  --topbar-marquee-radius:           8px;
+  --topbar-marquee-row:              calc(var(--topbar-marquee-height) + var(--topbar-gap));
+
   --topbar-nav-bg:                   transparent;
   --topbar-nav-height:               30px;
   --topbar-nav-radius:               0px;
@@ -272,7 +281,7 @@ html.newsite-active [role="button"]:not([aria-disabled="true"]) {
 </style>
 
 <template>
-  <div class="site-container" :class="{ 'site-container-fluid': fluidLayout }" :style="[{ gridTemplateRows: gridRows, gridTemplateColumns: gridColumns }, scaleStyle]">
+  <div class="site-container" :class="{ 'site-container-fluid': fluidLayout, 'site-container-marquee': marqueeAddsHeight }" :style="[{ gridTemplateRows: gridRows, gridTemplateColumns: gridColumns }, scaleStyle]">
     <div class="topbar" :style="isMobile ? { height: 'auto', overflow: 'visible', width: '100%' } : {}">
       <div
         class="topbar-primary"
@@ -286,6 +295,11 @@ html.newsite-active [role="button"]:not([aria-disabled="true"]) {
         <div class="topbar-primary-promolabel" :style="{ marginLeft: isMobile ? '0' : 'auto' }"><ClientOnly><PromoLabel /></ClientOnly></div>
         <div class="topbar-primary-promo" :style="isMobile ? { flex: '1', width: 'auto' } : {}"><ClientOnly><PromoSpot /></ClientOnly></div>
         <div v-if="!isMobile" class="topbar-primary-rewatch"><Rewatch /></div>
+      </div>
+      <!-- Scrolling strip of public codes. Rendered only when there is one to show, so a site
+           with no public codes looks exactly as it did before this row existed. -->
+      <div v-if="showMarquee" class="topbar-marquee" :style="isMobile ? { width: '100%' } : {}">
+        <CodeMarquee :codes="publicCodes" />
       </div>
       <div class="topbar-nav"
         :style="[
@@ -350,7 +364,7 @@ html.newsite-active [role="button"]:not([aria-disabled="true"]) {
 </template>
 
 <script setup>
-import { computeSiteScale, scaleMarginBottom, MOBILE_QUERY } from '~/utils/siteScale'
+import { computeSiteScale, scaleMarginBottom, MOBILE_QUERY, MARQUEE_ROW_HEIGHT } from '~/utils/siteScale'
 import { useClickSoundEffects } from '@/composables/useClickSoundEffects'
 import { useSiteTheme } from '@/composables/useSiteTheme'
 import { resolveSnowEnabled, isSnowRoute } from '~/utils/snow'
@@ -447,6 +461,10 @@ const mainContentScrollY = computed(() => route.meta.mainContentScrollY === true
 // Dense tables and modals need real viewport semantics.
 const fluidLayout = computed(() => route.meta.fluidLayout === true)
 
+// Code marquee. It belongs to the nav bar: a page that hides the nav hides this too.
+const { codes: publicCodes } = usePublicCodes()
+const showMarquee = computed(() => showNav.value && publicCodes.value.length > 0)
+
 const gridColumns = computed(() => {
   if (fluidLayout.value) return '1fr'
   return isMobile.value ? '1fr' : 'var(--sidebar-width) var(--main-content-width)'
@@ -455,9 +473,12 @@ const gridColumns = computed(() => {
 const gridRows = computed(() => {
   if (fluidLayout.value) return 'auto minmax(0, 1fr)'
   if (isMobile.value) return 'auto auto auto auto'
+  const topbar = marqueeAddsHeight.value
+    ? 'calc(var(--topbar-height) + var(--topbar-marquee-row))'
+    : 'var(--topbar-height)'
   return showFooter.value
-    ? 'var(--topbar-height) var(--sidebar-height) var(--footer-height)'
-    : 'var(--topbar-height) 1fr'
+    ? `${topbar} var(--sidebar-height) var(--footer-height)`
+    : `${topbar} 1fr`
 })
 
 // Opt back into the old shrink-to-fit-the-height behaviour. The chrome is taller
@@ -475,6 +496,11 @@ const fitHeight = computed(() => route.meta.fitHeight === true)
 const scale = ref(1)
 const isMobile = ref(false)
 
+// The fixed-size desktop chrome is the only mode with heights to keep in step: mobile and the
+// fluid layout size the topbar to its content, so the marquee row simply takes its place there.
+const marqueeAddsHeight = computed(() => showMarquee.value && !fluidLayout.value && !isMobile.value)
+const marqueeExtraHeight = computed(() => marqueeAddsHeight.value ? MARQUEE_ROW_HEIGHT : 0)
+
 // `isMobile` comes straight from the same media query the CSS uses, rather than
 // from a measured width, so the layout's JS and its own `@media (max-width:
 // 768px)` blocks cannot disagree about which mode they are in. That mismatch is
@@ -490,9 +516,13 @@ const measure = () => {
   const el = document.documentElement
   const width = el?.clientWidth || window.innerWidth
   scale.value = fitHeight.value
-    ? computeSiteScale(width, el?.clientHeight || window.innerHeight)
+    ? computeSiteScale(width, el?.clientHeight || window.innerHeight, marqueeExtraHeight.value)
     : computeSiteScale(width)
 }
+
+// A code going public (or the last one lapsing) changes the chrome's height, which a
+// fit-to-height page has to be re-measured against. Only ever fires in the browser.
+watch(marqueeExtraHeight, () => { if (mql) measure() })
 
 // Re-measures inline rather than going through the rAF-coalesced path: Vue
 // flushes on the microtask queue, which runs before the next animation frame,
@@ -567,7 +597,7 @@ const scaleStyle = computed(() => {
   return {
     transform: `scale(${scale.value})`,
     transformOrigin: 'top center',
-    marginBottom: `${scaleMarginBottom(scale.value)}px`
+    marginBottom: `${scaleMarginBottom(scale.value, marqueeExtraHeight.value)}px`
   }
 })
 </script>
@@ -606,8 +636,21 @@ const scaleStyle = computed(() => {
   overflow: visible;
 }
 
+/* Desktop chrome with the code marquee showing: one extra row in the topbar. The class is only
+   applied in the fixed-size desktop mode (see marqueeAddsHeight), so it never fights the fluid
+   or mobile rules, which both size these boxes automatically. */
+.site-container-marquee {
+  height: calc(var(--site-container-height) + var(--topbar-marquee-row));
+  min-height: calc(var(--site-container-height) + var(--topbar-marquee-row));
+}
+
+.site-container-marquee .topbar {
+  height: calc(var(--topbar-height) + var(--topbar-marquee-row));
+}
+
 .site-container-fluid .topbar,
 .site-container-fluid .topbar-primary,
+.site-container-fluid .topbar-marquee,
 .site-container-fluid .topbar-nav {
   width: 100%;
   min-width: 0;
@@ -700,6 +743,14 @@ const scaleStyle = computed(() => {
   border-radius: var(--topbar-primary-rewatch-radius);
   border: var(--topbar-primary-rewatch-border-thickness) solid var(--topbar-primary-rewatch-border-color);
   padding: var(--topbar-primary-rewatch-pt) var(--topbar-primary-rewatch-pr) var(--topbar-primary-rewatch-pb) var(--topbar-primary-rewatch-pl);
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.topbar-marquee {
+  height: var(--topbar-marquee-height);
+  background: var(--topbar-marquee-bg);
+  border-radius: var(--topbar-marquee-radius);
   flex-shrink: 0;
   overflow: hidden;
 }
@@ -858,6 +909,7 @@ const scaleStyle = computed(() => {
   .topbar-primary-promolabel,
   .topbar-primary-promo,
   .topbar-primary-rewatch,
+  .topbar-marquee,
   .topbar-nav,
   .topbar-nav-left,
   .topbar-nav-right,
