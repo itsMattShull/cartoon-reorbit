@@ -1,11 +1,11 @@
-// server/api/admin/toilet-donation-rewards/index.post.js — add ONE reward row for a ReOrbit
-// Toilet donation-milestone threshold. No uniqueness on `threshold`: adding a second (or third)
+// server/api/admin/recyclon-donation-rewards/index.post.js — add ONE reward row for a ReOrbit
+// Recyclon donation-milestone threshold. No uniqueness on `threshold`: adding a second (or third)
 // row for the same threshold is how an admin stacks multiple rewards (e.g. a pack AND points) on
 // one milestone — same shape as server/api/admin/daily-streak-rewards/index.post.js.
 import { defineEventHandler, readBody, createError } from 'h3'
 import { prisma as db } from '@/server/prisma'
 import { logAdminChange } from '@/server/utils/adminChangeLog'
-import { parseToiletDonationRewardBody } from '@/server/utils/toiletDonationReward'
+import { parseRecyclonDonationRewardBody } from '@/server/utils/recyclonDonationReward'
 import { requireAdmin, assertSameOrigin } from '@/server/utils/requireAdmin'
 
 export default defineEventHandler(async (event) => {
@@ -13,7 +13,7 @@ export default defineEventHandler(async (event) => {
   assertSameOrigin(event)
 
   const body = await readBody(event)
-  const parsed = parseToiletDonationRewardBody(body)
+  const parsed = parseRecyclonDonationRewardBody(body)
   if (!parsed.ok) {
     throw createError({ statusCode: 400, statusMessage: parsed.message })
   }
@@ -33,11 +33,11 @@ export default defineEventHandler(async (event) => {
     if (!found) throw createError({ statusCode: 404, statusMessage: 'Reward avatar not found' })
   }
 
-  const created = await db.reOrbitToiletDonationReward.create({ data: parsed.data })
+  const created = await db.reOrbitRecyclonDonationReward.create({ data: parsed.data })
 
   await logAdminChange(db, {
     userId: me.id,
-    area: 'ReOrbitToiletDonationReward',
+    area: 'ReOrbitRecyclonDonationReward',
     key: `create:${created.id}`,
     prevValue: null,
     newValue: parsed.data

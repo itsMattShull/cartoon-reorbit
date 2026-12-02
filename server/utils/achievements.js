@@ -180,10 +180,10 @@ export async function evaluateUserAgainstAchievement(client, userId, ach) {
     if (wins < ach.ogGtoonsWinsGte) return false
   }
 
-  // ReOrbit Toilet: lifetime count of cToons flushed/donated to the Toilet account.
-  if (ach.toiletDonationsGte != null) {
-    const donations = await db.toiletFlush.count({ where: { userId } })
-    if (donations < ach.toiletDonationsGte) return false
+  // Henry Orbit's Recyclon: lifetime count of cToons recycled/donated to the Recyclon account.
+  if (ach.recyclonDonationsGte != null) {
+    const donations = await db.recyclonRecycle.count({ where: { userId } })
+    if (donations < ach.recyclonDonationsGte) return false
   }
 
   // Points contributed to the user's CURRENT cMoon. Only meaningful paired with

@@ -1,4 +1,4 @@
-// Uploads the sound effect played client-side for whichever player just flushed a cToon — purely
+// Uploads the sound effect played client-side for whichever player just recycled a cToon — purely
 // cosmetic, same magic-byte validation and dedicated-endpoint shape as every other audio upload in
 // this admin console (e.g. server/api/admin/myorbit-rooms/[id]/sound.post.js).
 import { defineEventHandler, readMultipartFormData, createError } from 'h3'
@@ -10,7 +10,7 @@ import { assertInside } from '@/server/utils/imageUploadValidation'
 import { sniffAudioType, audioExtFor, MAX_AUDIO_BYTES } from '@/server/utils/audioUploadValidation'
 import { uploadDir, uploadFsPath, uploadPublicPath } from '@/server/utils/uploadStorage'
 
-const FEATURE = 'reorbit-toilet'
+const FEATURE = 'reorbit-recyclon'
 
 export default defineEventHandler(async (event) => {
   assertSameOrigin(event)
@@ -33,17 +33,17 @@ export default defineEventHandler(async (event) => {
   const dir = uploadDir(FEATURE)
   await mkdir(dir, { recursive: true })
 
-  const filename = `reorbit-toilet-flush-sound-${Date.now()}${audioExtFor(sniffed)}`
+  const filename = `reorbit-recyclon-recycle-sound-${Date.now()}${audioExtFor(sniffed)}`
   const outPath = assertInside(dir, uploadFsPath(FEATURE, filename))
   await writeFile(outPath, filePart.data)
   const newPath = uploadPublicPath(FEATURE, filename)
 
-  const existing = await db.reOrbitToiletConfig.findUnique({ where: { id: 'singleton' } })
-  const oldPath = existing?.flushSoundPath || null
-  await db.reOrbitToiletConfig.upsert({
+  const existing = await db.reOrbitRecyclonConfig.findUnique({ where: { id: 'singleton' } })
+  const oldPath = existing?.recycleSoundPath || null
+  await db.reOrbitRecyclonConfig.upsert({
     where: { id: 'singleton' },
-    create: { id: 'singleton', flushSoundPath: newPath },
-    update: { flushSoundPath: newPath }
+    create: { id: 'singleton', recycleSoundPath: newPath },
+    update: { recycleSoundPath: newPath }
   })
 
   if (oldPath) {
@@ -51,7 +51,7 @@ export default defineEventHandler(async (event) => {
     if (oldFilename) { try { await unlink(uploadFsPath(FEATURE, oldFilename)) } catch {} }
   }
 
-  await logAdminChange(db, { userId: me.id, area: 'ReOrbitToilet', key: 'flushSound', prevValue: oldPath, newValue: newPath })
+  await logAdminChange(db, { userId: me.id, area: 'ReOrbitRecyclon', key: 'recycleSound', prevValue: oldPath, newValue: newPath })
 
-  return { flushSoundPath: newPath }
+  return { recycleSoundPath: newPath }
 })

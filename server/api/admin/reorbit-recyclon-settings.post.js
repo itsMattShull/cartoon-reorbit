@@ -1,6 +1,7 @@
-// server/api/admin/reorbit-toilet-settings.post.js — dedicated config endpoint for the ReOrbit
-// Toilet feature, kept separate from any general global-config endpoint, same "keep each feature
-// area independently rip-out-able" rationale cmoon-pvp-settings.post.js's own header gives.
+// server/api/admin/reorbit-recyclon-settings.post.js — dedicated config endpoint for the Henry
+// Orbit's Recyclon feature, kept separate from any general global-config endpoint, same "keep
+// each feature area independently rip-out-able" rationale cmoon-pvp-settings.post.js's own
+// header gives.
 import { defineEventHandler, readBody, createError } from 'h3'
 import { prisma as db } from '@/server/prisma'
 import { logAdminChange } from '@/server/utils/adminChangeLog'
@@ -13,7 +14,7 @@ export default defineEventHandler(async (event) => {
   assertSameOrigin(event)
 
   const body = await readBody(event)
-  const existing = await db.reOrbitToiletConfig.findUnique({ where: { id: 'singleton' } })
+  const existing = await db.reOrbitRecyclonConfig.findUnique({ where: { id: 'singleton' } })
   const data = {}
 
   if (body?.perDonationRewardType !== undefined) {
@@ -27,7 +28,7 @@ export default defineEventHandler(async (event) => {
     if (type === 'NONE') data.perDonationRewardAmount = null
   }
 
-  // The client's settings object always carries both fields together (AdminReOrbitToilet.vue's
+  // The client's settings object always carries both fields together (AdminReOrbitRecyclon.vue's
   // saveSettings() POSTs `{...settings}` whole), so a switch to NONE arrives alongside whatever
   // amount was last typed into the now-hidden input. Skip the amount entirely once the effective
   // type (just set above, or the already-stored one) is NONE — otherwise this block would
@@ -41,15 +42,15 @@ export default defineEventHandler(async (event) => {
     data.perDonationRewardAmount = amount
   }
 
-  if (body?.plungeCooldownSeconds !== undefined) {
-    const seconds = Number(body.plungeCooldownSeconds)
+  if (body?.emptyCooldownSeconds !== undefined) {
+    const seconds = Number(body.emptyCooldownSeconds)
     if (!Number.isInteger(seconds) || seconds < 0 || seconds > 86400) {
-      throw createError({ statusCode: 400, statusMessage: 'Plunge cooldown must be a whole number of seconds between 0 and 86400' })
+      throw createError({ statusCode: 400, statusMessage: 'Empty cooldown must be a whole number of seconds between 0 and 86400' })
     }
-    data.plungeCooldownSeconds = seconds
+    data.emptyCooldownSeconds = seconds
   }
 
-  const updated = await db.reOrbitToiletConfig.upsert({
+  const updated = await db.reOrbitRecyclonConfig.upsert({
     where: { id: 'singleton' },
     create: { id: 'singleton', ...data },
     update: data
@@ -57,24 +58,24 @@ export default defineEventHandler(async (event) => {
 
   await logAdminChange(db, {
     userId: me.id,
-    area: 'ReOrbitToilet',
+    area: 'ReOrbitRecyclon',
     key: 'settings',
     prevValue: existing ? {
       perDonationRewardType: existing.perDonationRewardType,
       perDonationRewardAmount: existing.perDonationRewardAmount,
-      plungeCooldownSeconds: existing.plungeCooldownSeconds
+      emptyCooldownSeconds: existing.emptyCooldownSeconds
     } : null,
     newValue: {
       perDonationRewardType: updated.perDonationRewardType,
       perDonationRewardAmount: updated.perDonationRewardAmount,
-      plungeCooldownSeconds: updated.plungeCooldownSeconds
+      emptyCooldownSeconds: updated.emptyCooldownSeconds
     }
   })
 
   return {
     perDonationRewardType: updated.perDonationRewardType,
     perDonationRewardAmount: updated.perDonationRewardAmount,
-    plungeCooldownSeconds: updated.plungeCooldownSeconds,
-    flushSoundPath: updated.flushSoundPath || null
+    emptyCooldownSeconds: updated.emptyCooldownSeconds,
+    recycleSoundPath: updated.recycleSoundPath || null
   }
 })

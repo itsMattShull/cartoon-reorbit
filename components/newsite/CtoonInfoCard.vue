@@ -125,10 +125,10 @@
                 <div class="ctic-value">{{ formatValue(ctoon.highestMint) }}</div>
                 <div class="ctic-sub">Total: {{ totalQuantityLabel }}</div>
               </div>
-              <div v-if="ctoon.toiletFlushedCount" class="ctic-tile">
+              <div v-if="ctoon.recyclonRecycledCount" class="ctic-tile">
                 <div class="ctic-label">In Circulation</div>
                 <div class="ctic-value">{{ formatValue(ctoon.circulatingCount) }}</div>
-                <div class="ctic-sub">{{ formatValue(ctoon.toiletFlushedCount) }} flushed to the ReOrbit Toilet</div>
+                <div class="ctic-sub">{{ formatValue(ctoon.recyclonRecycledCount) }} recycled to Henry Orbit's Recyclon</div>
               </div>
               <div v-if="ctoon.isHolidayItem" class="ctic-tile">
                 <div class="ctic-label">Opened</div>
@@ -265,28 +265,28 @@
                 </button>
                 <p v-if="lockError" class="ctic-lock-error" role="alert">{{ lockError }}</p>
 
-                <div v-if="userCtoon.isOwner && userCtoon.userCtoonId && userCtoon.canFlush" class="ctic-flush-row">
+                <div v-if="userCtoon.isOwner && userCtoon.userCtoonId && userCtoon.canRecycle" class="ctic-recycle-row">
                   <button
-                    v-if="!flushConfirming"
-                    type="button" class="ctic-lock-row" :disabled="flushPending"
-                    @click="flushConfirming = true"
+                    v-if="!recycleConfirming"
+                    type="button" class="ctic-lock-row" :disabled="recyclePending"
+                    @click="recycleConfirming = true"
                   >
-                    <span class="ctic-lock-text">Flush to ReOrbit Toilet</span>
+                    <span class="ctic-lock-text">Recycle to Henry Orbit's Recyclon</span>
                   </button>
                   <template v-else>
-                    <p class="ctic-flush-confirm-text">
-                      Flush this copy? It leaves your collection permanently and goes to the
-                      ReOrbit Toilet account.
+                    <p class="ctic-recycle-confirm-text">
+                      Recycle this copy? It leaves your collection permanently and goes to the
+                      ReOrbit Recyclon account.
                     </p>
-                    <div class="ctic-flush-confirm-actions">
-                      <button type="button" class="ctic-flush-confirm-btn" :disabled="flushPending" @click="flushCopy">
-                        {{ flushPending ? 'Flushing…' : 'Yes, flush it' }}
+                    <div class="ctic-recycle-confirm-actions">
+                      <button type="button" class="ctic-recycle-confirm-btn" :disabled="recyclePending" @click="recycleCopy">
+                        {{ recyclePending ? 'Recycling…' : 'Yes, recycle it' }}
                       </button>
-                      <button type="button" class="ctic-flush-cancel-btn" :disabled="flushPending" @click="flushConfirming = false">Cancel</button>
+                      <button type="button" class="ctic-recycle-cancel-btn" :disabled="recyclePending" @click="recycleConfirming = false">Cancel</button>
                     </div>
                   </template>
-                  <p v-if="flushError" class="ctic-lock-error" role="alert">{{ flushError }}</p>
-                  <p v-if="flushSuccess" class="ctic-flush-success-text" role="status">Flushed! 🚽</p>
+                  <p v-if="recycleError" class="ctic-lock-error" role="alert">{{ recycleError }}</p>
+                  <p v-if="recycleSuccess" class="ctic-recycle-success-text" role="status">Recycled! ♻️</p>
                 </div>
 
                 <div class="ctic-grid">
@@ -773,35 +773,35 @@ async function toggleLock() {
   }
 }
 
-// ── Flush to ReOrbit Toilet ─────────────────────────────────────
-// userCtoon.canFlush is a best-effort hint only — /api/czone/toilet/flush is the sole authority
-// (see that endpoint's own comment on why: active auctions/pending trades/tournament freezes
-// aren't re-queried for every card open).
-const flushConfirming = ref(false)
-const flushPending = ref(false)
-const flushError = ref('')
-const flushSuccess = ref(false)
+// ── Recycle to Henry Orbit's Recyclon ────────────────────────────
+// userCtoon.canRecycle is a best-effort hint only — /api/czone/recyclon/recycle is the sole
+// authority (see that endpoint's own comment on why: active auctions/pending trades/tournament
+// freezes aren't re-queried for every card open).
+const recycleConfirming = ref(false)
+const recyclePending = ref(false)
+const recycleError = ref('')
+const recycleSuccess = ref(false)
 
-async function flushCopy() {
+async function recycleCopy() {
   const uc = userCtoon.value
-  if (!uc?.userCtoonId || flushPending.value) return
-  flushPending.value = true
-  flushError.value = ''
+  if (!uc?.userCtoonId || recyclePending.value) return
+  recyclePending.value = true
+  recycleError.value = ''
   try {
-    const res = await $fetch('/api/czone/toilet/flush', {
+    const res = await $fetch('/api/czone/recyclon/recycle', {
       method: 'POST',
       body: { userCtoonId: uc.userCtoonId }
     })
-    flushConfirming.value = false
-    flushSuccess.value = true
+    recycleConfirming.value = false
+    recycleSuccess.value = true
     if (res?.soundPath) {
       try { new Audio(res.soundPath).play().catch(() => {}) } catch {}
     }
     setTimeout(() => { close() }, 1200)
   } catch (err) {
-    flushError.value = err?.data?.statusMessage || err?.statusMessage || 'Could not flush this cToon.'
+    recycleError.value = err?.data?.statusMessage || err?.statusMessage || 'Could not recycle this cToon.'
   } finally {
-    flushPending.value = false
+    recyclePending.value = false
   }
 }
 
@@ -1659,10 +1659,10 @@ function formatDate(value) {
 .ctic-lock-text { flex: 1; }
 .ctic-lock-error { font-size: 0.72rem; color: #fca5a5; margin: 0 0 8px; }
 
-.ctic-flush-row { margin: 0 0 8px; }
-.ctic-flush-confirm-text { font-size: 0.72rem; color: rgba(255,255,255,0.75); margin: 6px 0; }
-.ctic-flush-confirm-actions { display: flex; gap: 8px; margin-bottom: 8px; }
-.ctic-flush-confirm-btn, .ctic-flush-cancel-btn {
+.ctic-recycle-row { margin: 0 0 8px; }
+.ctic-recycle-confirm-text { font-size: 0.72rem; color: rgba(255,255,255,0.75); margin: 6px 0; }
+.ctic-recycle-confirm-actions { display: flex; gap: 8px; margin-bottom: 8px; }
+.ctic-recycle-confirm-btn, .ctic-recycle-cancel-btn {
   flex: 1;
   min-height: 36px;
   border-radius: 6px;
@@ -1670,18 +1670,18 @@ function formatDate(value) {
   font-family: inherit;
   cursor: pointer;
 }
-.ctic-flush-confirm-btn {
+.ctic-recycle-confirm-btn {
   background: rgba(220,38,38,0.2);
   border: 1px solid #dc2626;
   color: #fca5a5;
 }
-.ctic-flush-confirm-btn:disabled, .ctic-flush-cancel-btn:disabled { opacity: 0.6; cursor: progress; }
-.ctic-flush-cancel-btn {
+.ctic-recycle-confirm-btn:disabled, .ctic-recycle-cancel-btn:disabled { opacity: 0.6; cursor: progress; }
+.ctic-recycle-cancel-btn {
   background: rgba(255,255,255,0.06);
   border: 1px solid rgba(255,255,255,0.18);
   color: rgba(255,255,255,0.75);
 }
-.ctic-flush-success-text { font-size: 0.78rem; color: #86efac; margin: 0 0 8px; }
+.ctic-recycle-success-text { font-size: 0.78rem; color: #86efac; margin: 0 0 8px; }
 
 .ctic-name-lock { color: #eab308; margin-right: 6px; font-size: 1rem; display: inline-flex; vertical-align: -2px; }
 .ctic-mint-title {

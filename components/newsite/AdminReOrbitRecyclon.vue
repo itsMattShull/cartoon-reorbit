@@ -1,15 +1,15 @@
 <template>
-  <div class="admin-reorbit-toilet bg-gray-50 text-xs">
+  <div class="admin-reorbit-recyclon bg-gray-50 text-xs">
     <div class="px-2 py-2 space-y-4">
       <div class="flex items-center justify-between flex-wrap gap-2">
-        <h1 class="text-base font-semibold">Manage ReOrbit Toilet</h1>
+        <h1 class="text-base font-semibold">Manage Henry Orbit's Recyclon</h1>
       </div>
       <p class="text-gray-500">
-        Players can "flush" an owned copy of any cToon with more than 500 copies still in
-        circulation to the ReOrbit Toilet system account (flushing always stops once circulation
-        would reach exactly 500 — not configurable). Flushed copies are displayed on the Toilet's
-        own cZone at a random position until a visitor clicks Plunge, which clears the display
-        (the copies stay owned by the Toilet account either way).
+        Players can "recycle" an owned copy of any cToon with more than 500 copies still in
+        circulation to the ReOrbit Recyclon system account (recycling always stops once
+        circulation would reach exactly 500 — not configurable). Recycled copies are displayed on
+        the Recyclon's own cZone at a random position until a visitor clicks Empty, which clears
+        the display (the copies stay owned by the Recyclon account either way).
       </p>
 
       <p v-if="loadError" class="text-red-600">{{ loadError }}</p>
@@ -32,14 +32,14 @@
             <input v-model.number="settings.perDonationRewardAmount" type="number" min="1" max="100000" class="w-full border rounded px-2 py-1" />
           </div>
           <div class="w-36 flex-shrink-0">
-            <label class="block text-[11px] font-medium mb-1">Plunge cooldown (sec)</label>
-            <input v-model.number="settings.plungeCooldownSeconds" type="number" min="0" max="86400" class="w-full border rounded px-2 py-1" />
+            <label class="block text-[11px] font-medium mb-1">Empty cooldown (sec)</label>
+            <input v-model.number="settings.emptyCooldownSeconds" type="number" min="0" max="86400" class="w-full border rounded px-2 py-1" />
           </div>
         </div>
         <p class="text-[11px] text-gray-500">
-          The per-donation reward grants every single time a player flushes a cToon (separate from
-          the milestone rewards below). The plunge cooldown limits how often any one player can
-          clear the Toilet's cZone display.
+          The per-donation reward grants every single time a player recycles a cToon (separate
+          from the milestone rewards below). The empty cooldown limits how often any one player
+          can clear the Recyclon's cZone display.
         </p>
 
         <p v-if="settingsError" class="text-red-600">{{ settingsError }}</p>
@@ -49,26 +49,26 @@
         >{{ savingSettings ? 'Saving…' : 'Save settings' }}</button>
       </div>
 
-      <!-- ── Flush sound ────────────────────────────────────────────── -->
+      <!-- ── Recycle sound ──────────────────────────────────────────── -->
       <div class="bg-white border rounded p-3 space-y-2">
-        <h2 class="font-semibold text-sm">Flush sound effect</h2>
-        <p class="text-[11px] text-gray-500">Plays for whichever player just flushed a cToon.</p>
+        <h2 class="font-semibold text-sm">Recycle sound effect</h2>
+        <p class="text-[11px] text-gray-500">Plays for whichever player just recycled a cToon.</p>
         <div class="flex items-center gap-2 flex-wrap">
-          <audio v-if="flushSound.savedPath" :src="flushSound.savedPath" controls class="h-8 flex-shrink-0" style="max-width: 220px;" />
+          <audio v-if="recycleSound.savedPath" :src="recycleSound.savedPath" controls class="h-8 flex-shrink-0" style="max-width: 220px;" />
           <span v-else class="text-[10px] text-gray-400 flex-shrink-0">No sound set</span>
           <button
-            v-if="flushSound.savedPath" type="button" class="text-red-600 hover:underline text-[11px]"
-            @click="removeFlushSound"
+            v-if="recycleSound.savedPath" type="button" class="text-red-600 hover:underline text-[11px]"
+            @click="removeRecycleSound"
           >Remove</button>
         </div>
         <div class="flex items-center gap-2 flex-wrap">
-          <input type="file" accept="audio/mpeg,audio/ogg,audio/wav,.mp3,.ogg,.wav" class="text-[11px]" @change="onFlushSoundFile" />
+          <input type="file" accept="audio/mpeg,audio/ogg,audio/wav,.mp3,.ogg,.wav" class="text-[11px]" @change="onRecycleSoundFile" />
           <button
             type="button" class="px-2 py-1 text-[11px] font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
-            :disabled="!flushSound.pendingFile || flushSound.uploading" @click="uploadFlushSound"
-          >{{ flushSound.uploading ? 'Uploading…' : 'Upload' }}</button>
+            :disabled="!recycleSound.pendingFile || recycleSound.uploading" @click="uploadRecycleSound"
+          >{{ recycleSound.uploading ? 'Uploading…' : 'Upload' }}</button>
         </div>
-        <p v-if="flushSound.error" class="text-red-600">{{ flushSound.error }}</p>
+        <p v-if="recycleSound.error" class="text-red-600">{{ recycleSound.error }}</p>
       </div>
 
       <!-- ── cZone background ──────────────────────────────────────── -->
@@ -86,8 +86,32 @@
             :disabled="!selectedBackgroundId || savingBackground" @click="saveBackground"
           >{{ savingBackground ? 'Saving…' : 'Set background' }}</button>
         </div>
-        <img v-if="currentBackground" :src="currentBackground" class="mt-1 border rounded max-w-[200px]" alt="Current toilet cZone background" />
+        <img v-if="currentBackground" :src="currentBackground" class="mt-1 border rounded max-w-[200px]" alt="Current Recyclon cZone background" />
         <p v-if="backgroundError" class="text-red-600">{{ backgroundError }}</p>
+
+        <div class="border-t pt-2 mt-2 space-y-2">
+          <p class="text-[11px] font-medium">Or upload a new background</p>
+          <div class="flex gap-2 flex-wrap items-end">
+            <input type="file" accept="image/png,image/jpeg,image/gif" class="text-[11px]" @change="onNewBackgroundFile" />
+            <div class="w-40 flex-shrink-0">
+              <label class="block text-[11px] font-medium mb-1">Label (optional)</label>
+              <input v-model="newBackground.label" type="text" class="w-full border rounded px-2 py-1" />
+            </div>
+            <div class="w-32 flex-shrink-0">
+              <label class="block text-[11px] font-medium mb-1">Visibility</label>
+              <select v-model="newBackground.visibility" class="w-full border rounded px-2 py-1">
+                <option value="public">Public</option>
+                <option value="code-only">Code only</option>
+              </select>
+            </div>
+            <button
+              type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+              :disabled="!newBackground.pendingFile || newBackground.uploading" @click="uploadAndSetBackground"
+            >{{ newBackground.uploading ? 'Uploading…' : 'Upload & set background' }}</button>
+          </div>
+          <p class="text-[10px] text-gray-500">Must be exactly 510×344, 512×346, or 800×600 PNG/JPEG/GIF — same requirement as every other game background.</p>
+          <p v-if="newBackground.error" class="text-red-600">{{ newBackground.error }}</p>
+        </div>
       </div>
 
       <!-- ── Account avatar ─────────────────────────────────────────── -->
@@ -105,7 +129,7 @@
             :disabled="!selectedAvatar || savingAvatar" @click="saveAvatar"
           >{{ savingAvatar ? 'Saving…' : 'Set avatar' }}</button>
         </div>
-        <img v-if="currentAvatar" :src="`/avatars/${currentAvatar}`" class="mt-1 border rounded max-w-[100px]" alt="Current toilet account avatar" />
+        <img v-if="currentAvatar" :src="`/avatars/${currentAvatar}`" class="mt-1 border rounded max-w-[100px]" alt="Current Recyclon account avatar" />
         <p v-if="avatarError" class="text-red-600">{{ avatarError }}</p>
       </div>
 
@@ -210,7 +234,7 @@ const loading = ref(false)
 const loadError = ref('')
 
 // ── Settings ──────────────────────────────────────────────────────────
-const settings = reactive({ perDonationRewardType: 'NONE', perDonationRewardAmount: null, plungeCooldownSeconds: 60 })
+const settings = reactive({ perDonationRewardType: 'NONE', perDonationRewardAmount: null, emptyCooldownSeconds: 60 })
 const savingSettings = ref(false)
 const settingsError = ref('')
 
@@ -218,9 +242,9 @@ async function saveSettings() {
   settingsError.value = ''
   savingSettings.value = true
   try {
-    const res = await $fetch('/api/admin/reorbit-toilet-settings', { method: 'POST', body: { ...settings } })
+    const res = await $fetch('/api/admin/reorbit-recyclon-settings', { method: 'POST', body: { ...settings } })
     Object.assign(settings, res)
-    flushSound.value.savedPath = res.flushSoundPath || ''
+    recycleSound.value.savedPath = res.recycleSoundPath || ''
   } catch (e) {
     settingsError.value = e?.data?.statusMessage || 'Failed to save settings'
   } finally {
@@ -228,49 +252,49 @@ async function saveSettings() {
   }
 }
 
-// ── Flush sound ───────────────────────────────────────────────────────
-const flushSound = ref({ savedPath: '', pendingFile: null, uploading: false, error: '' })
+// ── Recycle sound ─────────────────────────────────────────────────────
+const recycleSound = ref({ savedPath: '', pendingFile: null, uploading: false, error: '' })
 
-function onFlushSoundFile(ev) {
+function onRecycleSoundFile(ev) {
   const f = ev.target.files?.[0] || null
-  flushSound.value.error = ''
+  recycleSound.value.error = ''
   if (f && !/audio\/(mpeg|ogg|wav)/.test(f.type) && !/\.(mp3|ogg|wav)$/i.test(f.name)) {
-    flushSound.value.error = 'Only MP3, OGG, or WAV audio is allowed.'
+    recycleSound.value.error = 'Only MP3, OGG, or WAV audio is allowed.'
     ev.target.value = ''
     return
   }
   if (f && f.size > 3 * 1024 * 1024) {
-    flushSound.value.error = 'Audio must be 3MB or smaller.'
+    recycleSound.value.error = 'Audio must be 3MB or smaller.'
     ev.target.value = ''
     return
   }
-  flushSound.value.pendingFile = f
+  recycleSound.value.pendingFile = f
 }
 
-async function uploadFlushSound() {
-  if (!flushSound.value.pendingFile) return
-  flushSound.value.uploading = true
-  flushSound.value.error = ''
+async function uploadRecycleSound() {
+  if (!recycleSound.value.pendingFile) return
+  recycleSound.value.uploading = true
+  recycleSound.value.error = ''
   try {
     const fd = new FormData()
-    fd.append('audio', flushSound.value.pendingFile)
-    const res = await $fetch('/api/admin/reorbit-toilet-sound', { method: 'POST', body: fd })
-    flushSound.value.savedPath = res.flushSoundPath || flushSound.value.savedPath
-    flushSound.value.pendingFile = null
+    fd.append('audio', recycleSound.value.pendingFile)
+    const res = await $fetch('/api/admin/reorbit-recyclon-sound', { method: 'POST', body: fd })
+    recycleSound.value.savedPath = res.recycleSoundPath || recycleSound.value.savedPath
+    recycleSound.value.pendingFile = null
   } catch (e) {
-    flushSound.value.error = e?.data?.statusMessage || 'Upload failed.'
+    recycleSound.value.error = e?.data?.statusMessage || 'Upload failed.'
   } finally {
-    flushSound.value.uploading = false
+    recycleSound.value.uploading = false
   }
 }
 
-async function removeFlushSound() {
-  flushSound.value.error = ''
+async function removeRecycleSound() {
+  recycleSound.value.error = ''
   try {
-    await $fetch('/api/admin/reorbit-toilet-sound', { method: 'DELETE' })
-    flushSound.value.savedPath = ''
+    await $fetch('/api/admin/reorbit-recyclon-sound', { method: 'DELETE' })
+    recycleSound.value.savedPath = ''
   } catch (e) {
-    flushSound.value.error = e?.data?.statusMessage || 'Failed to remove sound.'
+    recycleSound.value.error = e?.data?.statusMessage || 'Failed to remove sound.'
   }
 }
 
@@ -285,12 +309,57 @@ async function saveBackground() {
   backgroundError.value = ''
   savingBackground.value = true
   try {
-    const res = await $fetch('/api/admin/reorbit-toilet-background', { method: 'POST', body: { backgroundId: selectedBackgroundId.value } })
+    const res = await $fetch('/api/admin/reorbit-recyclon-background', { method: 'POST', body: { backgroundId: selectedBackgroundId.value } })
     currentBackground.value = res.background || ''
   } catch (e) {
     backgroundError.value = e?.data?.statusMessage || 'Failed to set background'
   } finally {
     savingBackground.value = false
+  }
+}
+
+// Uploads straight into the shared backgrounds catalog (same validation as the general
+// "Manage Backgrounds" admin page: PNG/JPEG/GIF at 510×344, 512×346, or 800×600), then
+// immediately sets it as the Recyclon's cZone background — one action instead of
+// upload-elsewhere-then-come-back-and-select.
+const newBackground = ref({ pendingFile: null, label: '', visibility: 'public', uploading: false, error: '' })
+
+function onNewBackgroundFile(ev) {
+  const f = ev.target.files?.[0] || null
+  newBackground.value.error = ''
+  if (f && !/^image\/(png|jpeg|gif)$/.test(f.type)) {
+    newBackground.value.error = 'Only PNG, JPEG, or GIF images are allowed.'
+    ev.target.value = ''
+    return
+  }
+  newBackground.value.pendingFile = f
+}
+
+async function uploadAndSetBackground() {
+  if (!newBackground.value.pendingFile) return
+  newBackground.value.uploading = true
+  newBackground.value.error = ''
+  backgroundError.value = ''
+  try {
+    const fd = new FormData()
+    fd.append('image', newBackground.value.pendingFile)
+    if (newBackground.value.label.trim()) fd.append('label', newBackground.value.label.trim())
+    fd.append('visibility', newBackground.value.visibility)
+    const uploaded = await $fetch('/api/admin/backgrounds', { method: 'POST', body: fd })
+
+    const res = await $fetch('/api/admin/reorbit-recyclon-background', { method: 'POST', body: { backgroundId: uploaded.id } })
+    currentBackground.value = res.background || ''
+
+    const bgList = await $fetch('/api/admin/reorbit-recyclon-background')
+    backgroundsCatalog.value = bgList?.backgrounds || []
+    selectedBackgroundId.value = uploaded.id
+
+    newBackground.value.pendingFile = null
+    newBackground.value.label = ''
+  } catch (e) {
+    newBackground.value.error = e?.data?.statusMessage || 'Upload failed.'
+  } finally {
+    newBackground.value.uploading = false
   }
 }
 
@@ -306,7 +375,7 @@ async function saveAvatar() {
   avatarError.value = ''
   savingAvatar.value = true
   try {
-    const res = await $fetch('/api/admin/reorbit-toilet-avatar', { method: 'POST', body: { avatar: selectedAvatar.value } })
+    const res = await $fetch('/api/admin/reorbit-recyclon-avatar', { method: 'POST', body: { avatar: selectedAvatar.value } })
     currentAvatar.value = res.avatar || ''
   } catch (e) {
     avatarError.value = e?.data?.statusMessage || 'Failed to set avatar'
@@ -365,7 +434,7 @@ function rewardLabel(r) {
 }
 
 async function loadRewards() {
-  const res = await $fetch('/api/admin/toilet-donation-rewards')
+  const res = await $fetch('/api/admin/recyclon-donation-rewards')
   rewards.value = res?.rewards || []
 }
 
@@ -403,7 +472,7 @@ async function addReward() {
 
   rewardSaving.value = true
   try {
-    await $fetch('/api/admin/toilet-donation-rewards', { method: 'POST', body })
+    await $fetch('/api/admin/recyclon-donation-rewards', { method: 'POST', body })
     resetRewardForm()
     await loadRewards()
   } catch (e) {
@@ -417,7 +486,7 @@ async function removeReward(r) {
   if (!confirm('Remove this reward row?')) return
   deletingRewardId.value = r.id
   try {
-    await $fetch(`/api/admin/toilet-donation-rewards/${r.id}`, { method: 'DELETE' })
+    await $fetch(`/api/admin/recyclon-donation-rewards/${r.id}`, { method: 'DELETE' })
     await loadRewards()
   } catch (e) {
     rewardFormError.value = e?.data?.statusMessage || 'Failed to remove reward'
@@ -431,26 +500,26 @@ async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    const [settingsData, ctoonsData, packsData, backgroundData, avatarsData, toiletAvatarData] = await Promise.all([
-      $fetch('/api/admin/reorbit-toilet-settings'),
+    const [settingsData, ctoonsData, packsData, backgroundData, avatarsData, recyclonAvatarData] = await Promise.all([
+      $fetch('/api/admin/reorbit-recyclon-settings'),
       $fetch('/api/admin/list-ctoons'),
       $fetch('/api/admin/packs', { query: { limit: 200 } }),
-      $fetch('/api/admin/reorbit-toilet-background'),
+      $fetch('/api/admin/reorbit-recyclon-background'),
       $fetch('/api/admin/avatars'),
-      $fetch('/api/admin/reorbit-toilet-avatar'),
+      $fetch('/api/admin/reorbit-recyclon-avatar'),
     ])
-    Object.assign(settings, { perDonationRewardType: settingsData.perDonationRewardType, perDonationRewardAmount: settingsData.perDonationRewardAmount, plungeCooldownSeconds: settingsData.plungeCooldownSeconds })
-    flushSound.value.savedPath = settingsData.flushSoundPath || ''
+    Object.assign(settings, { perDonationRewardType: settingsData.perDonationRewardType, perDonationRewardAmount: settingsData.perDonationRewardAmount, emptyCooldownSeconds: settingsData.emptyCooldownSeconds })
+    recycleSound.value.savedPath = settingsData.recycleSoundPath || ''
     ctoonsCatalog.value = ctoonsData || []
     packsCatalog.value = packsData?.items || []
     backgroundsCatalog.value = backgroundData?.backgrounds || []
     currentBackground.value = backgroundData?.background || ''
     avatarsCatalog.value = Array.isArray(avatarsData) ? avatarsData : (avatarsData?.items || [])
-    avatarFileCatalog.value = toiletAvatarData?.avatars || []
-    currentAvatar.value = toiletAvatarData?.avatar || ''
+    avatarFileCatalog.value = recyclonAvatarData?.avatars || []
+    currentAvatar.value = recyclonAvatarData?.avatar || ''
     await loadRewards()
   } catch (e) {
-    loadError.value = e?.data?.statusMessage || 'Failed to load ReOrbit Toilet settings'
+    loadError.value = e?.data?.statusMessage || "Failed to load Henry Orbit's Recyclon settings"
   } finally {
     loading.value = false
   }

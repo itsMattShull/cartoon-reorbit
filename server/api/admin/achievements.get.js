@@ -63,7 +63,7 @@ export default defineEventHandler(async (event) => {
       wordleCurrentStreakGte: a.wordleCurrentStreakGte,
       flappyBestScoreGte: a.flappyBestScoreGte,
       ogGtoonsWinsGte: a.ogGtoonsWinsGte,
-      toiletDonationsGte: a.toiletDonationsGte,
+      recyclonDonationsGte: a.recyclonDonationsGte,
       cMoonPointsGte: a.cMoonPointsGte,
       cMoonRankId: a.cMoonRankId,
       cMoonId: a.cMoonRank?.cMoonId || null,

@@ -54,7 +54,7 @@ export default defineEventHandler(async (event) => {
       }
       if (err.code === CMOON_SELECT_ERRORS.NOT_FOUND) throw createError({ statusCode: 404, statusMessage: 'cMoon not found' })
       if (err.code === CMOON_SELECT_ERRORS.BANNED) throw createError({ statusCode: 400, statusMessage: 'Cannot move a banned user' })
-      if (err.code === CMOON_SELECT_ERRORS.TOILET_ACCOUNT) throw createError({ statusCode: 400, statusMessage: 'The ReOrbit Toilet account cannot belong to a cMoon' })
+      if (err.code === CMOON_SELECT_ERRORS.RECYCLON_ACCOUNT) throw createError({ statusCode: 400, statusMessage: 'The ReOrbit Recyclon account cannot belong to a cMoon' })
     }
     throw err
   }

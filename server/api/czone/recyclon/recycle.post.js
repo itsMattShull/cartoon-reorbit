@@ -1,10 +1,10 @@
-// server/api/czone/toilet/flush.post.js
+// server/api/czone/recyclon/recycle.post.js
 //
-// Flushes one owned copy of an over-minted cToon to the ReOrbit Toilet system account. Ownership
-// is REASSIGNED, never deleted (server/utils/toiletFlush.js's header comment has the full
-// rationale) — the copy keeps its mint number forever and stays fully traceable via
-// CtoonOwnerLog/ToiletFlush. The flushed copy is also placed, at a random position, onto the
-// Toilet account's own cZone — exactly like a normal player's layoutData (see
+// Recycles one owned copy of an over-minted cToon to the ReOrbit Recyclon system account.
+// Ownership is REASSIGNED, never deleted (server/utils/recyclonRecycle.js's header comment has
+// the full rationale) — the copy keeps its mint number forever and stays fully traceable via
+// CtoonOwnerLog/RecyclonRecycle. The recycled copy is also placed, at a random position, onto
+// the Recyclon account's own cZone — exactly like a normal player's layoutData (see
 // server/api/czone/save.post.js's own `{ zones: [{ background, toons: [{ id, x, y }] }] }`
 // shape), so the existing cZone rendering pipeline displays it with no client-side special
 // casing at all.
@@ -16,9 +16,9 @@ import { assertSameOrigin } from '@/server/utils/requireAdmin'
 import { grantRewardInTx, enqueueCtoonJobs, processAchievementsForUser } from '@/server/utils/achievements'
 import { recomputeCMoonPointsForUsers } from '@/server/cron/cmoon-points-aggregate'
 import {
-  getToiletUsername, isFlushEligible, getCirculatingCount, pickRandomPlacement,
-  resolveDonationMilestones, TOILET_CIRCULATION_FLOOR
-} from '@/server/utils/toiletFlush'
+  getRecyclonUsername, isRecycleEligible, getCirculatingCount, pickRandomPlacement,
+  resolveDonationMilestones, RECYCLON_CIRCULATION_FLOOR
+} from '@/server/utils/recyclonRecycle'
 
 export default defineEventHandler(async (event) => {
   // 1. Authenticate
@@ -38,19 +38,19 @@ export default defineEventHandler(async (event) => {
   const resolvedUserCtoonId = await resolveUserCtoonId(body.userCtoonId)
   if (!resolvedUserCtoonId) throw createError({ statusCode: 400, statusMessage: 'Invalid cToon reference' })
 
-  // 3. Resolve the Toilet account — mirrors give-to-official.post.js's identical precondition.
-  const toiletUsername = getToiletUsername()
-  const toilet = await db.user.findUnique({ where: { username: toiletUsername }, select: { id: true, username: true } })
-  if (!toilet) {
-    throw createError({ statusCode: 400, statusMessage: `ReOrbit Toilet account not found: ${toiletUsername}` })
+  // 3. Resolve the Recyclon account — mirrors give-to-official.post.js's identical precondition.
+  const recyclonUsername = getRecyclonUsername()
+  const recyclon = await db.user.findUnique({ where: { username: recyclonUsername }, select: { id: true, username: true } })
+  if (!recyclon) {
+    throw createError({ statusCode: 400, statusMessage: `ReOrbit Recyclon account not found: ${recyclonUsername}` })
   }
-  if (toilet.id === userId) {
-    throw createError({ statusCode: 400, statusMessage: 'The ReOrbit Toilet account cannot flush to itself' })
+  if (recyclon.id === userId) {
+    throw createError({ statusCode: 400, statusMessage: 'The ReOrbit Recyclon account cannot recycle to itself' })
   }
 
   // 4. Ownership + eligibility checks — same checklist auctions.post.js already uses for "can this
   // copy be moved out of the owner's possession right now" (active auction / pending trade /
-  // tournament-deck freeze / lock), since flushing is exactly that kind of move.
+  // tournament-deck freeze / lock), since recycling is exactly that kind of move.
   const userCtoonRec = await db.userCtoon.findUnique({
     where: { id: resolvedUserCtoonId },
     select: {
@@ -59,47 +59,47 @@ export default defineEventHandler(async (event) => {
       mintNumber: true,
       burnedAt: true,
       lockedByUserId: true,
-      ctoon: { select: { totalMinted: true, toiletFlushedCount: true, name: true } }
+      ctoon: { select: { totalMinted: true, recyclonRecycledCount: true, name: true } }
     }
   })
   if (!userCtoonRec || userCtoonRec.userId !== userId) {
     throw createError({ statusCode: 403, statusMessage: 'You do not own this cToon' })
   }
   if (userCtoonRec.burnedAt) {
-    throw createError({ statusCode: 400, statusMessage: 'This cToon has been burned and cannot be flushed' })
+    throw createError({ statusCode: 400, statusMessage: 'This cToon has been burned and cannot be recycled' })
   }
   if (userCtoonRec.mintNumber == null) {
-    throw createError({ statusCode: 400, statusMessage: 'This cToon has no mint number yet and cannot be flushed' })
+    throw createError({ statusCode: 400, statusMessage: 'This cToon has no mint number yet and cannot be recycled' })
   }
   if (userCtoonRec.lockedByUserId === userId) {
-    throw createError({ statusCode: 400, statusMessage: 'This cToon is locked. Unlock it before flushing it.' })
+    throw createError({ statusCode: 400, statusMessage: 'This cToon is locked. Unlock it before recycling it.' })
   }
   const activeAuction = await db.auction.findFirst({ where: { userCtoonId: resolvedUserCtoonId, status: 'ACTIVE' }, select: { id: true } })
   if (activeAuction) {
-    throw createError({ statusCode: 400, statusMessage: 'This cToon is in an active auction. Please resolve it before flushing.' })
+    throw createError({ statusCode: 400, statusMessage: 'This cToon is in an active auction. Please resolve it before recycling.' })
   }
   const inPendingTrade = await db.tradeOfferCtoon.findFirst({
     where: { userCtoonId: resolvedUserCtoonId, tradeOffer: { status: 'PENDING' } },
     select: { id: true }
   })
   if (inPendingTrade) {
-    throw createError({ statusCode: 400, statusMessage: 'This cToon is already in a pending trade. Please resolve the trade before flushing it.' })
+    throw createError({ statusCode: 400, statusMessage: 'This cToon is already in a pending trade. Please resolve the trade before recycling it.' })
   }
   if ((await frozenAmong(db, userId, [resolvedUserCtoonId])).length) {
     throw createError({ statusCode: 400, statusMessage: FROZEN_OWN_MESSAGE })
   }
-  if (!isFlushEligible(userCtoonRec.ctoon)) {
+  if (!isRecycleEligible(userCtoonRec.ctoon)) {
     throw createError({
       statusCode: 409,
-      statusMessage: `This cToon can't be flushed — fewer than ${TOILET_CIRCULATION_FLOOR + 1} copies remain in circulation.`
+      statusMessage: `This cToon can't be recycled — fewer than ${RECYCLON_CIRCULATION_FLOOR + 1} copies remain in circulation.`
     })
   }
 
   // 5. Load the admin-configured settings + milestone reward rows up front (read-only, outside
   // the transaction — none of this depends on anything the transaction itself writes).
   const [config, donationRewardRows] = await Promise.all([
-    db.reOrbitToiletConfig.findUnique({ where: { id: 'singleton' } }),
-    db.reOrbitToiletDonationReward.findMany({
+    db.reOrbitRecyclonConfig.findUnique({ where: { id: 'singleton' } }),
+    db.reOrbitRecyclonDonationReward.findMany({
       include: { ctoon: { select: { quantity: true, name: true } } }
     })
   ])
@@ -120,78 +120,78 @@ export default defineEventHandler(async (event) => {
           id: resolvedUserCtoonId, userId, burnedAt: null,
           OR: [{ lockedByUserId: null }, { lockedByUserId: { not: userId } }]
         },
-        data: { userId: toilet.id, isTradeable: false }
+        data: { userId: recyclon.id, isTradeable: false }
       })
       if (claimed.count !== 1) {
-        throw createError({ statusCode: 409, statusMessage: 'This cToon is no longer available to flush.' })
+        throw createError({ statusCode: 409, statusMessage: 'This cToon is no longer available to recycle.' })
       }
 
       // Re-verified here, inside the same transaction, rather than trusted from the pre-check
       // above: that read happens before this transaction even starts, so an auction or trade that
       // gets created in the gap would otherwise still let this claim succeed (ownership doesn't
       // change when either of those is created) and leave a dangling ACTIVE auction/PENDING trade
-      // pointing at a copy the Toilet account now owns.
+      // pointing at a copy the Recyclon account now owns.
       const raceAuction = await tx.auction.findFirst({ where: { userCtoonId: resolvedUserCtoonId, status: 'ACTIVE' }, select: { id: true } })
       if (raceAuction) {
-        throw createError({ statusCode: 409, statusMessage: 'This cToon is in an active auction. Please resolve it before flushing.' })
+        throw createError({ statusCode: 409, statusMessage: 'This cToon is in an active auction. Please resolve it before recycling.' })
       }
       const raceTrade = await tx.tradeOfferCtoon.findFirst({
         where: { userCtoonId: resolvedUserCtoonId, tradeOffer: { status: 'PENDING' } },
         select: { id: true }
       })
       if (raceTrade) {
-        throw createError({ statusCode: 409, statusMessage: 'This cToon is already in a pending trade. Please resolve the trade before flushing it.' })
+        throw createError({ statusCode: 409, statusMessage: 'This cToon is already in a pending trade. Please resolve the trade before recycling it.' })
       }
 
-      // Re-enforce the circulation floor atomically here — the earlier isFlushEligible check
+      // Re-enforce the circulation floor atomically here — the earlier isRecycleEligible check
       // (above, outside this transaction) is only a fast pre-check and is NOT race-safe on its
-      // own: two concurrent flushes of the same cToon could both pass it while circulation sits
+      // own: two concurrent recycles of the same cToon could both pass it while circulation sits
       // at exactly 501. This single UPDATE...WHERE re-evaluates the floor against whatever
-      // toiletFlushedCount is actually committed at the moment it runs, so the second of two
-      // concurrent flushes finds the condition false and is rejected instead of pushing
+      // recyclonRecycledCount is actually committed at the moment it runs, so the second of two
+      // concurrent recycles finds the condition false and is rejected instead of pushing
       // circulation below the floor.
       const floorGuard = await tx.$executeRaw`
-        UPDATE "Ctoon" SET "toiletFlushedCount" = "toiletFlushedCount" + 1
-        WHERE id = ${userCtoonRec.ctoonId} AND "totalMinted" - "toiletFlushedCount" > ${TOILET_CIRCULATION_FLOOR}
+        UPDATE "Ctoon" SET "recyclonRecycledCount" = "recyclonRecycledCount" + 1
+        WHERE id = ${userCtoonRec.ctoonId} AND "totalMinted" - "recyclonRecycledCount" > ${RECYCLON_CIRCULATION_FLOOR}
       `
       if (floorGuard !== 1) {
         throw createError({
           statusCode: 409,
-          statusMessage: `This cToon can't be flushed — fewer than ${TOILET_CIRCULATION_FLOOR + 1} copies remain in circulation.`
+          statusMessage: `This cToon can't be recycled — fewer than ${RECYCLON_CIRCULATION_FLOOR + 1} copies remain in circulation.`
         })
       }
       const ctoon = await tx.ctoon.findUnique({
         where: { id: userCtoonRec.ctoonId },
-        select: { totalMinted: true, toiletFlushedCount: true }
+        select: { totalMinted: true, recyclonRecycledCount: true }
       })
 
       await tx.ctoonOwnerLog.create({
         data: {
-          userId: toilet.id,
+          userId: recyclon.id,
           ctoonId: userCtoonRec.ctoonId,
           userCtoonId: resolvedUserCtoonId,
           mintNumber: userCtoonRec.mintNumber,
-          method: 'TOILET_FLUSH',
+          method: 'RECYCLON_RECYCLE',
           counterpartyUserId: userId,
           counterpartyUsername: me.username
         }
       })
 
-      await tx.toiletFlush.create({
+      await tx.recyclonRecycle.create({
         data: { userId, ctoonId: userCtoonRec.ctoonId, userCtoonId: resolvedUserCtoonId, mintNumber: userCtoonRec.mintNumber }
       })
 
-      // Place the flushed copy onto the Toilet's own cZone display (zone 0) — row-locked so two
-      // concurrent flushes can't both read the same layoutData and overwrite each other's append.
-      // `FOR UPDATE` locks nothing if the row doesn't exist yet, so the row is guaranteed to exist
-      // (a cheap no-op upsert on every flush after the first) BEFORE the lock is taken.
+      // Place the recycled copy onto the Recyclon's own cZone display (zone 0) — row-locked so
+      // two concurrent recycles can't both read the same layoutData and overwrite each other's
+      // append. `FOR UPDATE` locks nothing if the row doesn't exist yet, so the row is guaranteed
+      // to exist (a cheap no-op upsert on every recycle after the first) BEFORE the lock is taken.
       await tx.cZone.upsert({
-        where: { userId: toilet.id },
-        create: { userId: toilet.id, background: '', layoutData: { zones: [{ background: '', toons: [] }] } },
+        where: { userId: recyclon.id },
+        create: { userId: recyclon.id, background: '', layoutData: { zones: [{ background: '', toons: [] }] } },
         update: { updatedAt: new Date() }
       })
-      await tx.$executeRaw`SELECT 1 FROM "CZone" WHERE "userId" = ${toilet.id} FOR UPDATE`
-      const czoneRow = await tx.cZone.findUnique({ where: { userId: toilet.id }, select: { layoutData: true } })
+      await tx.$executeRaw`SELECT 1 FROM "CZone" WHERE "userId" = ${recyclon.id} FOR UPDATE`
+      const czoneRow = await tx.cZone.findUnique({ where: { userId: recyclon.id }, select: { layoutData: true } })
       const existingZones = (czoneRow?.layoutData && typeof czoneRow.layoutData === 'object' && Array.isArray(czoneRow.layoutData.zones))
         ? czoneRow.layoutData.zones
         : [{ background: '', toons: [] }]
@@ -202,43 +202,43 @@ export default defineEventHandler(async (event) => {
         ...existingZones.slice(1)
       ]
       await tx.cZone.upsert({
-        where: { userId: toilet.id },
-        create: { userId: toilet.id, background: '', layoutData: { zones: newZones } },
+        where: { userId: recyclon.id },
+        create: { userId: recyclon.id, background: '', layoutData: { zones: newZones } },
         update: { layoutData: { zones: newZones } }
       })
 
-      // Per-donation flat reward (every single flush, not a milestone) — points or cMoon points.
+      // Per-donation flat reward (every single recycle, not a milestone) — points or cMoon points.
       let perDonationGranted = null
       if (config?.perDonationRewardType === 'POINTS' && (config.perDonationRewardAmount || 0) > 0) {
-        await grantRewardInTx(tx, userId, { points: config.perDonationRewardAmount }, 'TOILET_FLUSH')
+        await grantRewardInTx(tx, userId, { points: config.perDonationRewardAmount }, 'RECYCLON_RECYCLE')
         perDonationGranted = { type: 'POINTS', amount: config.perDonationRewardAmount }
       } else if (config?.perDonationRewardType === 'CMOON_POINTS' && (config.perDonationRewardAmount || 0) > 0) {
-        const flusher = await tx.user.findUnique({ where: { id: userId }, select: { cMoonId: true } })
-        if (flusher?.cMoonId) {
+        const recycler = await tx.user.findUnique({ where: { id: userId }, select: { cMoonId: true } })
+        if (recycler?.cMoonId) {
           await tx.cMoonScoreLog.create({
-            data: { cMoonId: flusher.cMoonId, userId, category: 'TOILET_FLUSH', weekStart: new Date(), detail: 'per-donation', points: config.perDonationRewardAmount }
+            data: { cMoonId: recycler.cMoonId, userId, category: 'RECYCLON_RECYCLE', weekStart: new Date(), detail: 'per-donation', points: config.perDonationRewardAmount }
           })
           perDonationGranted = { type: 'CMOON_POINTS', amount: config.perDonationRewardAmount }
         }
       }
 
-      // Milestone rewards — the user's new lifetime donation count (this flush included).
-      const donationCount = await tx.toiletFlush.count({ where: { userId } })
+      // Milestone rewards — the user's new lifetime donation count (this recycle included).
+      const donationCount = await tx.recyclonRecycle.count({ where: { userId } })
       const allMilestoneRows = resolveDonationMilestones(donationCount, donationRewardRows)
 
       // Idempotency/audit claim per (userId, threshold, donationCount) — one row per distinct
-      // threshold that fired this flush. This is the actual gate for what gets granted below, not
-      // just an audit trail: two overlapping flush transactions for the same user can compute the
-      // same donationCount under READ COMMITTED (each sees its own uncommitted insert plus
-      // whatever else already committed), so both would otherwise build and grant the same
-      // milestone reward twice. The unique index on (userId, threshold, donationCount) lets only
-      // one of them actually claim each threshold; `milestoneRows` below is filtered down to only
-      // the thresholds THIS transaction's claim actually won.
+      // threshold that fired this recycle. This is the actual gate for what gets granted below,
+      // not just an audit trail: two overlapping recycle transactions for the same user can
+      // compute the same donationCount under READ COMMITTED (each sees its own uncommitted
+      // insert plus whatever else already committed), so both would otherwise build and grant the
+      // same milestone reward twice. The unique index on (userId, threshold, donationCount) lets
+      // only one of them actually claim each threshold; `milestoneRows` below is filtered down to
+      // only the thresholds THIS transaction's claim actually won.
       const thresholds = [...new Set(allMilestoneRows.map(r => r.threshold))]
       const wonThresholds = new Set()
       for (const threshold of thresholds) {
         try {
-          await tx.reOrbitToiletDonationClaim.create({ data: { userId, threshold, donationCount } })
+          await tx.reOrbitRecyclonDonationClaim.create({ data: { userId, threshold, donationCount } })
           wonThresholds.add(threshold)
         } catch (err) {
           if (err?.code !== 'P2002') throw err
@@ -260,18 +260,18 @@ export default defineEventHandler(async (event) => {
 
       let milestoneGranted = { ctoonJobs: [] }
       if (bundle.points || bundle.ctoons.length || bundle.packs.length || bundle.backgrounds.length || bundle.avatars.length) {
-        milestoneGranted = await grantRewardInTx(tx, userId, bundle, 'TOILET_DONATION_MILESTONE', 'TOILET_DONATION_MILESTONE')
+        milestoneGranted = await grantRewardInTx(tx, userId, bundle, 'RECYCLON_DONATION_MILESTONE', 'RECYCLON_DONATION_MILESTONE')
       }
 
       let cmoonMilestonePointsGranted = false
       if (cmoonPointsRows.length) {
-        const flusher = await tx.user.findUnique({ where: { id: userId }, select: { cMoonId: true } })
-        if (flusher?.cMoonId) {
+        const recycler = await tx.user.findUnique({ where: { id: userId }, select: { cMoonId: true } })
+        if (recycler?.cMoonId) {
           for (const r of cmoonPointsRows) {
             const amount = Math.max(0, Number(r.amount || 0))
             if (amount <= 0) continue
             await tx.cMoonScoreLog.create({
-              data: { cMoonId: flusher.cMoonId, userId, category: 'TOILET_DONATION_MILESTONE', weekStart: new Date(), detail: r.id, points: amount }
+              data: { cMoonId: recycler.cMoonId, userId, category: 'RECYCLON_DONATION_MILESTONE', weekStart: new Date(), detail: r.id, points: amount }
             })
             cmoonMilestonePointsGranted = true
           }
@@ -291,13 +291,13 @@ export default defineEventHandler(async (event) => {
     })
   } catch (err) {
     if (err?.statusCode) throw err
-    throw createError({ statusCode: 500, statusMessage: 'Failed to flush this cToon. Please try again.' })
+    throw createError({ statusCode: 500, statusMessage: 'Failed to recycle this cToon. Please try again.' })
   }
 
-  if (result.ctoonJobs.length) await enqueueCtoonJobs(userId, result.ctoonJobs, 'TOILET_DONATION_MILESTONE')
+  if (result.ctoonJobs.length) await enqueueCtoonJobs(userId, result.ctoonJobs, 'RECYCLON_DONATION_MILESTONE')
   if (result.cmoonPointsGranted) await recomputeCMoonPointsForUsers([userId])
-  // Re-evaluate achievements synchronously — the new ToiletFlush row is already committed, so
-  // Achievement.toiletDonationsGte can unlock on this very request rather than waiting for the
+  // Re-evaluate achievements synchronously — the new RecyclonRecycle row is already committed, so
+  // Achievement.recyclonDonationsGte can unlock on this very request rather than waiting for the
   // next unrelated achievement-evaluating action.
   await processAchievementsForUser(userId).catch(() => {})
 
@@ -307,6 +307,6 @@ export default defineEventHandler(async (event) => {
     donationCount: result.donationCount,
     perDonationReward: result.perDonationGranted,
     milestoneCount: result.milestoneRows.length,
-    soundPath: config?.flushSoundPath || null
+    soundPath: config?.recycleSoundPath || null
   }
 })

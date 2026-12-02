@@ -1,34 +1,34 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  getCirculatingCount, isFlushEligible, pickRandomPlacement, resolveDonationMilestones,
-  TOILET_CIRCULATION_FLOOR, CANVAS_W, CANVAS_H, TOON_SIZE, getToiletUsername
-} from '../server/utils/toiletFlush.js'
+  getCirculatingCount, isRecycleEligible, pickRandomPlacement, resolveDonationMilestones,
+  RECYCLON_CIRCULATION_FLOOR, CANVAS_W, CANVAS_H, TOON_SIZE, getRecyclonUsername
+} from '../server/utils/recyclonRecycle.js'
 
-test('getToiletUsername: defaults to ReOrbitToilet, respects the env override', () => {
-  const prev = process.env.TOILET_USERNAME
-  delete process.env.TOILET_USERNAME
-  assert.equal(getToiletUsername(), 'ReOrbitToilet')
-  process.env.TOILET_USERNAME = 'CustomToiletAcct'
-  assert.equal(getToiletUsername(), 'CustomToiletAcct')
-  if (prev === undefined) delete process.env.TOILET_USERNAME
-  else process.env.TOILET_USERNAME = prev
+test('getRecyclonUsername: defaults to ReOrbitRecyclon, respects the env override', () => {
+  const prev = process.env.RECYCLON_USERNAME
+  delete process.env.RECYCLON_USERNAME
+  assert.equal(getRecyclonUsername(), 'ReOrbitRecyclon')
+  process.env.RECYCLON_USERNAME = 'CustomRecyclonAcct'
+  assert.equal(getRecyclonUsername(), 'CustomRecyclonAcct')
+  if (prev === undefined) delete process.env.RECYCLON_USERNAME
+  else process.env.RECYCLON_USERNAME = prev
 })
 
-test('getCirculatingCount: totalMinted minus toiletFlushedCount, never negative, tolerates missing fields', () => {
-  assert.equal(getCirculatingCount({ totalMinted: 500, toiletFlushedCount: 50 }), 450)
-  assert.equal(getCirculatingCount({ totalMinted: 10, toiletFlushedCount: 999 }), 0)
+test('getCirculatingCount: totalMinted minus recyclonRecycledCount, never negative, tolerates missing fields', () => {
+  assert.equal(getCirculatingCount({ totalMinted: 500, recyclonRecycledCount: 50 }), 450)
+  assert.equal(getCirculatingCount({ totalMinted: 10, recyclonRecycledCount: 999 }), 0)
   assert.equal(getCirculatingCount({}), 0)
   assert.equal(getCirculatingCount(null), 0)
 })
 
-test('isFlushEligible: strictly more than the floor, not at or below it', () => {
-  assert.equal(isFlushEligible({ totalMinted: TOILET_CIRCULATION_FLOOR + 1, toiletFlushedCount: 0 }), true)
-  assert.equal(isFlushEligible({ totalMinted: TOILET_CIRCULATION_FLOOR, toiletFlushedCount: 0 }), false)
-  assert.equal(isFlushEligible({ totalMinted: TOILET_CIRCULATION_FLOOR - 1, toiletFlushedCount: 0 }), false)
-  // Already-flushed copies count against eligibility too: floor+1 total minted, 1 already
-  // flushed -> circulating is exactly the floor, no longer eligible.
-  assert.equal(isFlushEligible({ totalMinted: TOILET_CIRCULATION_FLOOR + 1, toiletFlushedCount: 1 }), false)
+test('isRecycleEligible: strictly more than the floor, not at or below it', () => {
+  assert.equal(isRecycleEligible({ totalMinted: RECYCLON_CIRCULATION_FLOOR + 1, recyclonRecycledCount: 0 }), true)
+  assert.equal(isRecycleEligible({ totalMinted: RECYCLON_CIRCULATION_FLOOR, recyclonRecycledCount: 0 }), false)
+  assert.equal(isRecycleEligible({ totalMinted: RECYCLON_CIRCULATION_FLOOR - 1, recyclonRecycledCount: 0 }), false)
+  // Already-recycled copies count against eligibility too: floor+1 total minted, 1 already
+  // recycled -> circulating is exactly the floor, no longer eligible.
+  assert.equal(isRecycleEligible({ totalMinted: RECYCLON_CIRCULATION_FLOOR + 1, recyclonRecycledCount: 1 }), false)
 })
 
 test('pickRandomPlacement: stays within the canvas bounds', () => {

@@ -1,16 +1,16 @@
-// Pure validator for one ReOrbitToiletDonationReward row (Admin > Manage ReOrbit Toilet). Same
-// import-free, DB-free contract as server/utils/dailyStreakReward.js — the route handler does its
-// own DB existence checks (does this ctoonId/packId/backgroundId/avatarId actually exist) and the
-// actual create/delete.
-export const TOILET_DONATION_REWARD_TYPES = Object.freeze(['CTOON', 'PACK', 'POINTS', 'CMOON_POINTS', 'BACKGROUND', 'AVATAR'])
-export const TOILET_DONATION_THRESHOLD_MIN = 1
-export const TOILET_DONATION_THRESHOLD_MAX = 100000
-export const TOILET_DONATION_AMOUNT_MIN = 1
-export const TOILET_DONATION_AMOUNT_MAX = 100000
+// Pure validator for one ReOrbitRecyclonDonationReward row (Admin > Manage Henry Orbit's
+// Recyclon). Same import-free, DB-free contract as server/utils/dailyStreakReward.js — the route
+// handler does its own DB existence checks (does this ctoonId/packId/backgroundId/avatarId
+// actually exist) and the actual create/delete.
+export const RECYCLON_DONATION_REWARD_TYPES = Object.freeze(['CTOON', 'PACK', 'POINTS', 'CMOON_POINTS', 'BACKGROUND', 'AVATAR'])
+export const RECYCLON_DONATION_THRESHOLD_MIN = 1
+export const RECYCLON_DONATION_THRESHOLD_MAX = 100000
+export const RECYCLON_DONATION_AMOUNT_MIN = 1
+export const RECYCLON_DONATION_AMOUNT_MAX = 100000
 // Same reasoning as DailyStreakReward's own DAILY_STREAK_COPY_AMOUNT_MAX: a CTOON/PACK amount is
 // a copy count granted to every qualifying donor, not a points value, so it gets a much tighter
 // ceiling than POINTS/CMOON_POINTS.
-export const TOILET_DONATION_COPY_AMOUNT_MAX = 20
+export const RECYCLON_DONATION_COPY_AMOUNT_MAX = 20
 
 function toNumber(value) {
   if (typeof value === 'number') return value
@@ -31,15 +31,15 @@ const ID_FIELDS_BY_TYPE = {
  * one id/amount field that reward type needs, every other id field explicitly null) or
  * `{ ok: false, message }`.
  */
-export function parseToiletDonationRewardBody(body) {
+export function parseRecyclonDonationRewardBody(body) {
   const threshold = toNumber(body?.threshold)
-  if (!Number.isInteger(threshold) || threshold < TOILET_DONATION_THRESHOLD_MIN || threshold > TOILET_DONATION_THRESHOLD_MAX) {
-    return { ok: false, message: `Threshold must be a whole number between ${TOILET_DONATION_THRESHOLD_MIN} and ${TOILET_DONATION_THRESHOLD_MAX}` }
+  if (!Number.isInteger(threshold) || threshold < RECYCLON_DONATION_THRESHOLD_MIN || threshold > RECYCLON_DONATION_THRESHOLD_MAX) {
+    return { ok: false, message: `Threshold must be a whole number between ${RECYCLON_DONATION_THRESHOLD_MIN} and ${RECYCLON_DONATION_THRESHOLD_MAX}` }
   }
 
   const rewardType = typeof body?.rewardType === 'string' ? body.rewardType.trim() : ''
-  if (!TOILET_DONATION_REWARD_TYPES.includes(rewardType)) {
-    return { ok: false, message: `Reward type must be one of ${TOILET_DONATION_REWARD_TYPES.join(', ')}` }
+  if (!RECYCLON_DONATION_REWARD_TYPES.includes(rewardType)) {
+    return { ok: false, message: `Reward type must be one of ${RECYCLON_DONATION_REWARD_TYPES.join(', ')}` }
   }
 
   const ids = { ctoonId: null, packId: null, backgroundId: null, avatarId: null }
@@ -59,10 +59,10 @@ export function parseToiletDonationRewardBody(body) {
   // not used at all for BACKGROUND/AVATAR (those grant exactly one cosmetic, nothing to count).
   let amount = null
   if (rewardType === 'POINTS' || rewardType === 'CMOON_POINTS' || rewardType === 'CTOON' || rewardType === 'PACK') {
-    const amountMax = (rewardType === 'CTOON' || rewardType === 'PACK') ? TOILET_DONATION_COPY_AMOUNT_MAX : TOILET_DONATION_AMOUNT_MAX
+    const amountMax = (rewardType === 'CTOON' || rewardType === 'PACK') ? RECYCLON_DONATION_COPY_AMOUNT_MAX : RECYCLON_DONATION_AMOUNT_MAX
     const parsedAmount = toNumber(body?.amount)
-    if (!Number.isInteger(parsedAmount) || parsedAmount < TOILET_DONATION_AMOUNT_MIN || parsedAmount > amountMax) {
-      return { ok: false, message: `Amount must be a whole number between ${TOILET_DONATION_AMOUNT_MIN} and ${amountMax}` }
+    if (!Number.isInteger(parsedAmount) || parsedAmount < RECYCLON_DONATION_AMOUNT_MIN || parsedAmount > amountMax) {
+      return { ok: false, message: `Amount must be a whole number between ${RECYCLON_DONATION_AMOUNT_MIN} and ${amountMax}` }
     }
     amount = parsedAmount
   } else if (body?.amount != null && String(body.amount).trim() !== '') {

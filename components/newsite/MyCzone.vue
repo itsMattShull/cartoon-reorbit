@@ -43,8 +43,8 @@
             Trade List ({{ tradeListCountDisplay }})
           </OrangeButton>
         </template>
-        <OrangeButton v-if="viewedOwner?.isReOrbitToilet" class="cz-wl-btn" :disabled="plungePending" @click="plungeToilet">
-          {{ plungePending ? 'Plunging…' : 'Plunge' }}
+        <OrangeButton v-if="viewedOwner?.isReOrbitRecyclon" class="cz-wl-btn" :disabled="emptyPending" @click="emptyRecyclon">
+          {{ emptyPending ? 'Emptying…' : 'Empty' }}
         </OrangeButton>
         <template v-for="(zone, i) in cz.zones" :key="i">
           <button
@@ -1757,7 +1757,7 @@ async function loadZone(username, { keepActiveZone = false } = {}) {
     cz.value.activeZone    = sameZone && cz.value.zones?.[previousZone]
       ? previousZone
       : cz.value.mainZoneIndex
-    viewedOwner.value     = { username: data.ownerName, avatar: data.avatar, lastActivity: data.lastActivity ?? null, cMoon: data.cMoon ?? null, cMoonRankName: data.cMoonRankName ?? null, border: data.border ?? null, glow: data.glow ?? null, isReOrbitToilet: !!data.isReOrbitToilet }
+    viewedOwner.value     = { username: data.ownerName, avatar: data.avatar, lastActivity: data.lastActivity ?? null, cMoon: data.cMoon ?? null, cMoonRankName: data.cMoonRankName ?? null, border: data.border ?? null, glow: data.glow ?? null, isReOrbitRecyclon: !!data.isReOrbitRecyclon }
     applyHighlightFromQuery()
     isFavorited.value      = !!data.isFavorited
     loadCzoneSearchItems()
@@ -2141,19 +2141,19 @@ function eagerLoadMissingDimensions() {
   }
 }
 
-// ── ReOrbit Toilet: Plunge ──────────────────────────────────────
-const plungePending = ref(false)
-async function plungeToilet() {
-  if (plungePending.value) return
-  plungePending.value = true
+// ── ReOrbit Recyclon: Empty ──────────────────────────────────────
+const emptyPending = ref(false)
+async function emptyRecyclon() {
+  if (emptyPending.value) return
+  emptyPending.value = true
   try {
-    await $fetch('/api/czone/toilet/plunge', { method: 'POST' })
-    showSearchToast('Plunged! 🚽')
+    await $fetch('/api/czone/recyclon/empty', { method: 'POST' })
+    showSearchToast('Emptied! ♻️')
     await loadZone(viewedUsername.value, { keepActiveZone: true })
   } catch (err) {
-    showSearchToast(err?.data?.statusMessage || err?.statusMessage || 'Could not plunge.', 'error')
+    showSearchToast(err?.data?.statusMessage || err?.statusMessage || 'Could not empty.', 'error')
   } finally {
-    plungePending.value = false
+    emptyPending.value = false
   }
 }
 

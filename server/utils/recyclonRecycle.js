@@ -1,15 +1,15 @@
-// server/utils/toiletFlush.js
+// server/utils/recyclonRecycle.js
 //
-// Pure rules for the ReOrbit Toilet feature (server/api/czone/toilet/flush.post.js,
-// server/api/czone/toilet/plunge.post.js) — deliberately import-free, same reasoning as
+// Pure rules for the Henry Orbit's Recyclon feature (server/api/czone/recyclon/recycle.post.js,
+// server/api/czone/recyclon/empty.post.js) — deliberately import-free, same reasoning as
 // server/utils/lockRules.js's own header comment, so these can be unit tested under plain
-// `node --test` with no Nuxt/Nitro alias resolution (see tests/toiletFlush.test.js).
+// `node --test` with no Nuxt/Nitro alias resolution (see tests/recyclonRecycle.test.js).
 //
-// The feature in one paragraph: a player can "flush" an owned copy of an over-minted cToon to
-// the ReOrbit Toilet system account (mirrors the existing CartoonReOrbitOfficial account
-// convention — see server/api/admin/ctoons/[id]/give-to-official.post.js). Flushing REASSIGNS
+// The feature in one paragraph: a player can "recycle" an owned copy of an over-minted cToon to
+// the ReOrbit Recyclon system account (mirrors the existing CartoonReOrbitOfficial account
+// convention — see server/api/admin/ctoons/[id]/give-to-official.post.js). Recycling REASSIGNS
 // the UserCtoon row's ownership; it is never deleted, so the copy stays fully traceable and every
-// OTHER mint keeps its original mint number forever. See Ctoon.toiletFlushedCount's own schema
+// OTHER mint keeps its original mint number forever. See Ctoon.recyclonRecycledCount's own schema
 // comment for why "in circulation" is a derived display number, never touching the authoritative
 // Ctoon.totalMinted that gates cMart sold-out state and new-mint-number assignment.
 
@@ -20,36 +20,36 @@ export const CANVAS_W = 800
 export const CANVAS_H = 600
 export const TOON_SIZE = 80
 
-// A cToon must have more than this many copies in circulation to be flush-eligible at all, and
-// flushing always stops once circulation would reach exactly this floor — fixed for every cToon,
-// not admin-configurable, per this feature's own design.
-export const TOILET_CIRCULATION_FLOOR = 500
+// A cToon must have more than this many copies in circulation to be recycle-eligible at all, and
+// recycling always stops once circulation would reach exactly this floor — fixed for every
+// cToon, not admin-configurable, per this feature's own design.
+export const RECYCLON_CIRCULATION_FLOOR = 500
 
-export function getToiletUsername() {
-  return process.env.TOILET_USERNAME || 'ReOrbitToilet'
+export function getRecyclonUsername() {
+  return process.env.RECYCLON_USERNAME || 'ReOrbitRecyclon'
 }
 
 /**
  * How many copies of this cToon are still in player hands — the number shown on infocards.
- * NEVER derived from Ctoon.totalMinted being lowered (see this file's header comment): flushing
- * only ever increments toiletFlushedCount, so this is simple subtraction, not a live scan.
+ * NEVER derived from Ctoon.totalMinted being lowered (see this file's header comment): recycling
+ * only ever increments recyclonRecycledCount, so this is simple subtraction, not a live scan.
  */
 export function getCirculatingCount(ctoon) {
   const totalMinted = Number(ctoon?.totalMinted) || 0
-  const flushed = Number(ctoon?.toiletFlushedCount) || 0
-  return Math.max(0, totalMinted - flushed)
+  const recycled = Number(ctoon?.recyclonRecycledCount) || 0
+  return Math.max(0, totalMinted - recycled)
 }
 
-/** True once there are more than TOILET_CIRCULATION_FLOOR copies still in circulation. */
-export function isFlushEligible(ctoon) {
-  return getCirculatingCount(ctoon) > TOILET_CIRCULATION_FLOOR
+/** True once there are more than RECYCLON_CIRCULATION_FLOOR copies still in circulation. */
+export function isRecycleEligible(ctoon) {
+  return getCirculatingCount(ctoon) > RECYCLON_CIRCULATION_FLOOR
 }
 
 /**
- * A random (x, y) for a newly-flushed toon's placement on the Toilet cZone's canvas, biased away
- * from exact overlaps with whatever's already displayed. Not a guarantee — `attempts` retries,
- * then falls back to the last candidate tried rather than looping forever, since a cluttered
- * display is still a perfectly fine outcome here (that's what Plunge is for).
+ * A random (x, y) for a newly-recycled toon's placement on the Recyclon cZone's canvas, biased
+ * away from exact overlaps with whatever's already displayed. Not a guarantee — `attempts`
+ * retries, then falls back to the last candidate tried rather than looping forever, since a
+ * cluttered display is still a perfectly fine outcome here (that's what Empty is for).
  */
 export function pickRandomPlacement(existingToons = [], attempts = 8) {
   const maxX = Math.max(0, CANVAS_W - TOON_SIZE)
@@ -73,7 +73,7 @@ export function pickRandomPlacement(existingToons = [], attempts = 8) {
  * of itself (a threshold of 25 fires at 25, 50, 75, ...), independently of every other configured
  * threshold — so two thresholds (say 10 and 25) each refire on their own schedule, and a count
  * that is a multiple of both fires both sets of rewards. `rewardRows` is the flat list of
- * ReOrbitToiletDonationReward rows (any shape with a numeric `.threshold`); returns the subset
+ * ReOrbitRecyclonDonationReward rows (any shape with a numeric `.threshold`); returns the subset
  * whose threshold evenly divides newCount. A newCount of 0 never matches (there is no "threshold
  * zero" to divide by in any sane configuration, and this guards a stray 0/negative threshold row
  * from matching every single donation).

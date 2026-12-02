@@ -1,4 +1,4 @@
-// server/api/admin/reorbit-toilet-avatar.post.js — sets the ReOrbit Toilet account's avatar.
+// server/api/admin/reorbit-recyclon-avatar.post.js — sets the ReOrbit Recyclon account's avatar.
 // Same filename/existence validation as /api/auth/set-avatar (a bare filename that actually
 // exists in public/avatars), minus its ownership check: an admin may pick ANY avatar — free or
 // restricted catalog — for this system account.
@@ -8,7 +8,7 @@ import path from 'node:path'
 import { prisma as db } from '@/server/prisma'
 import { logAdminChange } from '@/server/utils/adminChangeLog'
 import { requireAdmin, assertSameOrigin } from '@/server/utils/requireAdmin'
-import { getToiletUsername } from '@/server/utils/toiletFlush'
+import { getRecyclonUsername } from '@/server/utils/recyclonRecycle'
 
 export default defineEventHandler(async (event) => {
   const me = await requireAdmin(event)
@@ -27,13 +27,13 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: 'Invalid avatar' })
   }
 
-  const toiletUsername = getToiletUsername()
-  const toilet = await db.user.findUnique({ where: { username: toiletUsername }, select: { id: true, avatar: true } })
-  if (!toilet) throw createError({ statusCode: 400, statusMessage: `ReOrbit Toilet account not found: ${toiletUsername}` })
+  const recyclonUsername = getRecyclonUsername()
+  const recyclon = await db.user.findUnique({ where: { username: recyclonUsername }, select: { id: true, avatar: true } })
+  if (!recyclon) throw createError({ statusCode: 400, statusMessage: `ReOrbit Recyclon account not found: ${recyclonUsername}` })
 
-  await db.user.update({ where: { id: toilet.id }, data: { avatar } })
+  await db.user.update({ where: { id: recyclon.id }, data: { avatar } })
 
-  await logAdminChange(db, { userId: me.id, area: 'ReOrbitToilet', key: 'avatar', prevValue: toilet.avatar || null, newValue: avatar })
+  await logAdminChange(db, { userId: me.id, area: 'ReOrbitRecyclon', key: 'avatar', prevValue: recyclon.avatar || null, newValue: avatar })
 
   return { avatar }
 })

@@ -13,7 +13,7 @@ import { CMOON_EFFECT_TYPES } from '../../utils/cmoonEffectTypes.js'
 import { recomputeCMoonPointsForUsers } from '../cron/cmoon-points-aggregate.js'
 import { PLAYER_MAX_HP, combinePlayerMaxHp, pickEffectiveSpecialAttack, SPECIAL_ATTACK_SELECT } from './cmoonEnemyBattle.js'
 import { announceTeamPointsMilestones, announceCMoonWelcome } from './cmoonDiscordEvents.js'
-import { getToiletUsername } from './toiletFlush.js'
+import { getRecyclonUsername } from './recyclonRecycle.js'
 
 // ── Daily cMoon team leaderboard scoring ──────────────────────────────────────
 //
@@ -1095,15 +1095,16 @@ export const CMOON_SELECT_ERRORS = {
   // admin action on the same user) — the caller should re-check current state and retry or
   // surface this rather than silently overwriting whatever the other writer just did.
   STALE_STATE: 'CMOON_STALE_STATE',
-  // The ReOrbit Toilet system account (server/utils/toiletFlush.js) — it only ever holds flushed
-  // cToons, and must never belong to any cMoon. Thrown by both selectCMoonForUser (self-serve
-  // join) and reassignUserCMoon (every admin/system placement path that can place a user INTO a
-  // cMoon: direct admin assign, captain-align, an accepted CMoonChangeRequest, prestige) whenever
-  // the destination is a real cMoon — never when clearing a cMoon (newCMoonId: null), which this
-  // account should never need since it can never have one in the first place. executeBalancePlan
-  // (Balance Teams) writes its moves directly rather than through reassignUserCMoon, but only
-  // ever moves users who already have a cMoonId, which this account — guarded here — never will.
-  TOILET_ACCOUNT: 'CMOON_TOILET_ACCOUNT',
+  // The Henry Orbit's Recyclon system account (server/utils/recyclonRecycle.js) — it only ever
+  // holds recycled cToons, and must never belong to any cMoon. Thrown by both selectCMoonForUser
+  // (self-serve join) and reassignUserCMoon (every admin/system placement path that can place a
+  // user INTO a cMoon: direct admin assign, captain-align, an accepted CMoonChangeRequest,
+  // prestige) whenever the destination is a real cMoon — never when clearing a cMoon
+  // (newCMoonId: null), which this account should never need since it can never have one in the
+  // first place. executeBalancePlan (Balance Teams) writes its moves directly rather than through
+  // reassignUserCMoon, but only ever moves users who already have a cMoonId, which this account —
+  // guarded here — never will.
+  RECYCLON_ACCOUNT: 'CMOON_RECYCLON_ACCOUNT',
 }
 
 // The moment a player who opted out becomes eligible to rejoin, per the admin-configurable
@@ -1189,7 +1190,7 @@ export async function selectCMoonForUser(userId, cMoonId) {
     select: { id: true, username: true, cMoonId: true, cMoonOptedOut: true, cMoonOptedOutAt: true, discordId: true, inGuild: true },
   })
   if (!user) throw new CMoonError(CMOON_SELECT_ERRORS.NOT_FOUND)
-  if (user.username === getToiletUsername()) throw new CMoonError(CMOON_SELECT_ERRORS.TOILET_ACCOUNT)
+  if (user.username === getRecyclonUsername()) throw new CMoonError(CMOON_SELECT_ERRORS.RECYCLON_ACCOUNT)
   if (user.cMoonId) throw new CMoonError(CMOON_SELECT_ERRORS.ALREADY_ASSIGNED)
 
   // The two rejoin safeguards below only ever apply to a player who previously opted out — a
@@ -1377,9 +1378,9 @@ export async function reassignUserCMoon(userId, newCMoonId) {
   // — that's cleanup. Placing a banned account INTO a (different) cMoon is never allowed.
   if (newCMoon && target.banned) throw new CMoonError(CMOON_SELECT_ERRORS.BANNED)
   // Same "placing INTO is never allowed, clearing always is" shape as the ban guard above — the
-  // ReOrbit Toilet system account must never belong to any cMoon (see CMOON_SELECT_ERRORS.TOILET_
-  // ACCOUNT's own comment for why, and which callers this actually guards).
-  if (newCMoon && target.username === getToiletUsername()) throw new CMoonError(CMOON_SELECT_ERRORS.TOILET_ACCOUNT)
+  // ReOrbit Recyclon system account must never belong to any cMoon (see CMOON_SELECT_ERRORS.
+  // RECYCLON_ACCOUNT's own comment for why, and which callers this actually guards).
+  if (newCMoon && target.username === getRecyclonUsername()) throw new CMoonError(CMOON_SELECT_ERRORS.RECYCLON_ACCOUNT)
 
   const oldCMoon = target.cMoonId
     ? await prisma.cMoon.findUnique({ where: { id: target.cMoonId }, select: { id: true, discordRoleId: true } })

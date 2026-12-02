@@ -133,9 +133,9 @@
                 <p class="text-[10px] text-gray-500 mt-1">Lifetime OG gToons wins against real players (queue, challenges and tournaments). Practice games against the bot don't count.</p>
               </div>
               <div class="flex flex-col gap-1">
-                <label class="text-xs font-medium">ReOrbit Toilet Donations ≥</label>
-                <input v-model.number="form.criteria.toiletDonationsGte" type="number" min="0" class="border rounded-md px-2 py-1.5 text-sm" />
-                <p class="text-[10px] text-gray-500 mt-1">Lifetime count of cToons flushed/donated to the ReOrbit Toilet account.</p>
+                <label class="text-xs font-medium">Henry Orbit's Recyclon Donations ≥</label>
+                <input v-model.number="form.criteria.recyclonDonationsGte" type="number" min="0" class="border rounded-md px-2 py-1.5 text-sm" />
+                <p class="text-[10px] text-gray-500 mt-1">Lifetime count of cToons recycled/donated to the ReOrbit Recyclon account.</p>
               </div>
               <div class="flex flex-col gap-1">
                 <label class="text-xs font-medium">Flappy Powerpuff Best Score ≥</label>
@@ -376,7 +376,7 @@ const emptyForm = () => ({
     wordleCurrentStreakGte: null,
     flappyBestScoreGte: null,
     ogGtoonsWinsGte: null,
-    toiletDonationsGte: null,
+    recyclonDonationsGte: null,
     cMoonPointsGte: null,
     setsRequired: [],
     ctoonsRequired: [],
@@ -516,7 +516,7 @@ function startEdit(a) {
       wordleCurrentStreakGte: a.wordleCurrentStreakGte ?? null,
       flappyBestScoreGte: a.flappyBestScoreGte ?? null,
       ogGtoonsWinsGte: a.ogGtoonsWinsGte ?? null,
-      toiletDonationsGte: a.toiletDonationsGte ?? null,
+      recyclonDonationsGte: a.recyclonDonationsGte ?? null,
       cMoonPointsGte: a.cMoonPointsGte ?? null,
       setsRequired: [...(a.setsRequired || [])],
       ctoonsRequired: (a.ctoonsRequired || []).map(r => ({ ctoonId: r.ctoonId, name: r.name, assetPath: r.assetPath || null })),

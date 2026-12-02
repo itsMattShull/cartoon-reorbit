@@ -1,11 +1,12 @@
-// prisma/SeedToiletAccount.js
-// Bootstrap the ReOrbit Toilet system account (see server/utils/toiletFlush.js's own header
-// comment for the feature). Idempotent: re-running when the account already exists is a no-op.
+// prisma/SeedRecyclonAccount.js
+// Bootstrap the Henry Orbit's Recyclon system account (see server/utils/recyclonRecycle.js's own
+// header comment for the feature). Idempotent: re-running when the account already exists is a
+// no-op.
 //
-// Usage: node prisma/SeedToiletAccount.js
+// Usage: node prisma/SeedRecyclonAccount.js
 //
 // Unlike prisma/SeedOfficialAccount.js, this account starts with nothing — it only ever
-// receives flushed cToons (server/api/czone/toilet/flush.post.js), never mints or purchases
+// receives recycled cToons (server/api/czone/recyclon/recycle.post.js), never mints or purchases
 // anything on its own, and is deliberately NOT an admin. It also must never belong to a cMoon —
 // left unset here (User.cMoonId defaults to null), and permanently enforced going forward by the
 // guards in server/utils/cmoon.js (selectCMoonForUser/reassignUserCMoon both refuse to place this
@@ -13,13 +14,13 @@
 
 import 'dotenv/config'
 import { prisma } from '../server/prisma.js'
-import { getToiletUsername } from '../server/utils/toiletFlush.js'
+import { getRecyclonUsername } from '../server/utils/recyclonRecycle.js'
 
-const TOILET_USERNAME = getToiletUsername()
+const RECYCLON_USERNAME = getRecyclonUsername()
 
 async function main() {
   const existing = await prisma.user.findUnique({
-    where: { username: TOILET_USERNAME },
+    where: { username: RECYCLON_USERNAME },
     select: { id: true, username: true, cMoonId: true }
   })
   if (existing) {
@@ -32,8 +33,8 @@ async function main() {
   }
   const user = await prisma.user.create({
     data: {
-      username: TOILET_USERNAME,
-      discordId: `seed-toilet-${TOILET_USERNAME}`,
+      username: RECYCLON_USERNAME,
+      discordId: `seed-recyclon-${RECYCLON_USERNAME}`,
       isAdmin: false,
       isVerified: true,
       inGuild: true,

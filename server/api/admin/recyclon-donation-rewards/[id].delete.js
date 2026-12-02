@@ -1,6 +1,6 @@
-// server/api/admin/toilet-donation-rewards/[id].delete.js — remove ONE reward row (the "remove"
+// server/api/admin/recyclon-donation-rewards/[id].delete.js — remove ONE reward row (the "remove"
 // half of the add/remove pair in index.post.js). No usage guard: a threshold a player already
-// passed keeps its grant on record via ReOrbitToiletDonationClaim/the reward objects it actually
+// passed keeps its grant on record via ReOrbitRecyclonDonationClaim/the reward objects it actually
 // produced (never linked back to this row), same reasoning
 // server/api/admin/daily-streak-rewards/[id].delete.js's own comment gives for DailyStreakReward.
 import { defineEventHandler, createError } from 'h3'
@@ -13,21 +13,21 @@ export default defineEventHandler(async (event) => {
   assertSameOrigin(event)
 
   const id = event.context.params?.id
-  const reward = await db.reOrbitToiletDonationReward.findUnique({ where: { id } })
-  if (!reward) throw createError({ statusCode: 404, statusMessage: 'ReOrbit Toilet donation reward not found' })
+  const reward = await db.reOrbitRecyclonDonationReward.findUnique({ where: { id } })
+  if (!reward) throw createError({ statusCode: 404, statusMessage: 'ReOrbit Recyclon donation reward not found' })
 
   try {
-    await db.reOrbitToiletDonationReward.delete({ where: { id } })
+    await db.reOrbitRecyclonDonationReward.delete({ where: { id } })
   } catch (err) {
     if (err?.code === 'P2025') {
-      throw createError({ statusCode: 404, statusMessage: 'ReOrbit Toilet donation reward not found' })
+      throw createError({ statusCode: 404, statusMessage: 'ReOrbit Recyclon donation reward not found' })
     }
     throw err
   }
 
   await logAdminChange(db, {
     userId: me.id,
-    area: 'ReOrbitToiletDonationReward',
+    area: 'ReOrbitRecyclonDonationReward',
     key: `delete:${id}`,
     prevValue: {
       threshold: reward.threshold, rewardType: reward.rewardType,
