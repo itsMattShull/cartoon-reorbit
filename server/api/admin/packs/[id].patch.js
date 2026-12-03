@@ -4,7 +4,7 @@
 //
 //   meta   – JSON string:
 //            {
-//              name, price, description, inCmart, scheduledAtLocal, scheduledOffAtLocal,
+//              name, price, description, inCmart, scheduledAtLocal, scheduledOffAtLocal, autoOdds,
 //              rarityConfigs: [ { rarity,count,probabilityPercent } ],
 //              ctoonOptions : [ { ctoonId, weight } ]
 //            }
@@ -18,6 +18,9 @@
 // • Each new PackCtoonOption weight is validated (1-100) and we
 //   console.log the cToon’s name + weight as we go.
 // • deleteMany returns {count}; we log that too.
+// • An auto-balanced pack (autoOdds) ignores the weights and rarity chances in
+//   the payload: they are recalculated from what is left to mint on every save
+//   (server/utils/packOdds.js).
 
 import {
   defineEventHandler,
@@ -30,6 +33,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { prisma as db } from '@/server/prisma'
 import { schedulePackToggle, bestEffort } from '@/server/utils/queues'
+import { applyAutoOdds, autoOddsBlocksSave } from '@/server/utils/packOdds'
 
 /* ───────────── paths ───────────── */
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -62,9 +66,12 @@ function validateMeta (meta) {
     .find((r,i,a) => a.indexOf(r) !== i)
   if (dupCtoon) throw createError({ statusCode: 400, statusMessage: `Duplicate cToon "${dupCtoon}"` })
 
-  const probs = meta.rarityConfigs.map(r => r.probabilityPercent)
-  if (!probs.some(p => p === 100)) throw createError({ statusCode: 400, statusMessage: 'At least one rarity must have 100% probability' })
-  if (probs.some(p => p < 1 || p > 100)) throw createError({ statusCode: 400, statusMessage: 'Probabilities must be 1–100' })
+  // An auto-balanced pack's rarity chances are calculated on save, so the ones in the payload aren't checked.
+  if (meta.autoOdds !== true) {
+    const probs = meta.rarityConfigs.map(r => r.probabilityPercent)
+    if (!probs.some(p => p === 100)) throw createError({ statusCode: 400, statusMessage: 'At least one rarity must have 100% probability' })
+    if (probs.some(p => p < 1 || p > 100)) throw createError({ statusCode: 400, statusMessage: 'Probabilities must be 1–100' })
+  }
 
   const allowedBehaviors = new Set(['REMOVE_ON_ANY_RARITY_EMPTY', 'KEEP_IF_SINGLE_RARITY_EMPTY'])
   if (meta.sellOutBehavior && !allowedBehaviors.has(meta.sellOutBehavior)) {
@@ -190,15 +197,18 @@ export default defineEventHandler(async (event) => {
     const nextScheduledAtMs = scheduledAt ? scheduledAt.getTime() : null
     const scheduleRearmed = !!scheduledAt && prevScheduledAtMs !== nextScheduledAtMs
 
-    /* update pack row */
-    await tx.pack.update({
+    /* update pack row (this UPDATE also locks it, so a pack being opened right now waits for the save) */
+    const saved = await tx.pack.update({
       where: { id: packId },
+      select: { autoOdds: true },
       data: {
         name:               meta.name.trim(),
         price:              meta.price ?? 0,
         description:        meta.description ?? null,
         inCmart:            !!meta.inCmart,
         priceDecays:        meta.priceDecays !== false,
+        // Only an explicit true/false changes it, so a form that predates the switch can't turn it off.
+        ...(typeof meta.autoOdds === 'boolean' ? { autoOdds: meta.autoOdds } : {}),
         sellOutBehavior:    meta.sellOutBehavior ?? 'REMOVE_ON_ANY_RARITY_EMPTY',
         dailyPurchaseLimit: meta.dailyPurchaseLimit != null ? Number(meta.dailyPurchaseLimit) : null,
         maxBuysPerUser:     meta.maxBuysPerUser     != null ? Number(meta.maxBuysPerUser)     : null,
@@ -209,14 +219,16 @@ export default defineEventHandler(async (event) => {
       }
     })
 
-    /* replace rarity configs */
+    const autoOdds = saved.autoOdds === true
+
+    /* replace rarity configs (auto-balanced: the chance is a placeholder until applyAutoOdds below) */
     await tx.packRarityConfig.deleteMany({ where: { packId } })
     await tx.packRarityConfig.createMany({
       data: meta.rarityConfigs.map(r => ({
         packId,
         rarity: r.rarity,
         count:  r.count,
-        probabilityPercent: r.probabilityPercent
+        probabilityPercent: autoOdds ? 100 : r.probabilityPercent
       }))
     })
 
@@ -225,6 +237,7 @@ export default defineEventHandler(async (event) => {
 
     /* build & validate new options */
     const optionData = meta.ctoonOptions.map(o => {
+      if (autoOdds) return { packId, ctoonId: o.ctoonId, weight: 1 }
       const w = Number(o.weight)
       if (isNaN(w) || w < 1 || w > 100)
         throw createError({ statusCode: 400, statusMessage: `Invalid weight "${o.weight}" for cToon ${o.ctoonId}` })
@@ -233,6 +246,13 @@ export default defineEventHandler(async (event) => {
     })
 
     await tx.packCtoonOption.createMany({ data: optionData })
+
+    /* auto-balanced pack: every save recalculates the odds from what is left to mint — this covers
+       adding/removing cToons, changing the cards-per-rarity counts, and listing the pack by hand */
+    if (autoOdds) {
+      const odds = await applyAutoOdds(tx, packId)
+      if (autoOddsBlocksSave(odds)) throw createError({ statusCode: 400, statusMessage: odds.message })
+    }
 
     return { id: packId }
   })

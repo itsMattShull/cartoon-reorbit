@@ -11,7 +11,8 @@
 //   * The UserPack lock + re-check is what stops a pack being opened while it sits in a pending trade / active auction,
 //     and makes a double-click or parallel requests open it exactly once.
 //   * The Pack lock serialises concurrent opens of the SAME pack type. Opening mutates that pack's shared pool (it
-//     deletes sold-out options, redistributes their weight and shrinks rarity counts, and may unlist the pack);
+//     deletes sold-out options, redistributes their weight — or, for an auto-balanced pack, recalculates every weight
+//     and rarity chance from what is left to mint — shrinks rarity counts, and may unlist the pack);
 //     unserialised, two openers read the same weights and overwrite each other, or lock the same rows in opposite
 //     order and deadlock. NO KEY UPDATE (not FOR UPDATE) so cMart purchases — which only take a KEY SHARE on the Pack
 //     row through the UserPack foreign key — are not blocked while a pack is being opened.
@@ -21,6 +22,7 @@
 import { createError } from 'h3'
 import { lockAndAssertPacks, logPackOwners } from './userPackState.js'
 import { ogGtoonDisplay } from './ogGtoonDisplay.js'
+import { computePackOdds, ctoonLeft } from '#utils/packOdds.js'
 
 const TIME_BASED_CAP = 999999999
 
@@ -130,22 +132,50 @@ export async function openUserPack ({ db, mintQueue, userId, userPackId, rng = M
     let anyRarityEmpty = false
     let remainingRarityCount = 0
 
-    for (const rc of pack.rarityConfigs) {
-      const options = pack.ctoonOptions.filter(o => o.ctoon.rarity === rc.rarity)
+    const mintedAfterThisOpen = (ctoonId) => (minted.get(ctoonId) || 0) + (chosenCounts[ctoonId] || 0)
+    const groups = pack.rarityConfigs.map((rc) => {
       const depleted = []
       const remaining = []
-      for (const opt of options) {
-        const total = (minted.get(opt.ctoonId) || 0) + (chosenCounts[opt.ctoonId] || 0)
-        const isOut = opt.ctoon.quantity !== null && total >= opt.ctoon.quantity
+      for (const opt of pack.ctoonOptions) {
+        if (opt.ctoon.rarity !== rc.rarity) continue
+        const isOut = opt.ctoon.quantity !== null && mintedAfterThisOpen(opt.ctoonId) >= opt.ctoon.quantity
         ;(isOut ? depleted : remaining).push(opt)
       }
+      return { rc, depleted, remaining }
+    })
 
+    // Auto-balanced pack (Pack.autoOdds): a cToon falling out is one of the three moments its odds are recalculated
+    // (see server/utils/packOdds.js). Every surviving cToon's weight and every rarity's chance is worked out again
+    // from what is left to mint, instead of the departed cToon's weight simply being shared among its neighbours.
+    // If the formula can't be applied (a cToon was made unlimited since the pack was saved) the pack falls back to
+    // that plain redistribution, so a rarity's weights still total 100.
+    const fellOut = groups.some(g => g.depleted.length > 0)
+    const rebalanced = pack.autoOdds && fellOut
+      ? computePackOdds({
+          rarityConfigs: pack.rarityConfigs,
+          options: groups.flatMap(g => g.remaining).map(o => ({
+            ctoonId: o.ctoonId,
+            rarity: o.ctoon.rarity,
+            left: ctoonLeft(o.ctoon, mintedAfterThisOpen(o.ctoonId))
+          }))
+        })
+      : null
+    const newOdds = rebalanced?.ok ? rebalanced : null
+
+    for (const { rc, depleted, remaining } of groups) {
       if (depleted.length > 0) {
         await tx.packCtoonOption.deleteMany({ where: { id: { in: depleted.map(o => o.id) } } })
       }
 
-      // Redistribute the depleted options' weight across the survivors.
-      if (depleted.length > 0 && remaining.length > 0) {
+      if (newOdds) {
+        for (const opt of remaining) {
+          const weight = newOdds.weights[opt.ctoonId]
+          if (weight != null && weight !== opt.weight) {
+            await tx.packCtoonOption.update({ where: { id: opt.id }, data: { weight } })
+          }
+        }
+      } else if (depleted.length > 0 && remaining.length > 0) {
+        // Redistribute the depleted options' weight across the survivors.
         const totalDepletedWeight = depleted.reduce((sum, o) => sum + o.weight, 0)
         const baseShare = Math.floor(totalDepletedWeight / remaining.length)
         let extraShare = totalDepletedWeight - baseShare * remaining.length
@@ -159,8 +189,14 @@ export async function openUserPack ({ db, mintQueue, userId, userPackId, rng = M
 
       const allowZeroCount = sellOutBehavior === 'KEEP_IF_SINGLE_RARITY_EMPTY'
       const nextCount = remaining.length
-      if (nextCount < rc.count && (nextCount > 0 || allowZeroCount)) {
-        await tx.packRarityConfig.update({ where: { id: rc.id }, data: { count: nextCount } })
+      const rarityUpdate = {}
+      if (nextCount < rc.count && (nextCount > 0 || allowZeroCount)) rarityUpdate.count = nextCount
+      const probabilityPercent = newOdds?.probabilities[rc.rarity]
+      if (probabilityPercent != null && probabilityPercent !== rc.probabilityPercent) {
+        rarityUpdate.probabilityPercent = probabilityPercent
+      }
+      if (Object.keys(rarityUpdate).length > 0) {
+        await tx.packRarityConfig.update({ where: { id: rc.id }, data: rarityUpdate })
       }
 
       if (!remaining.length) anyRarityEmpty = true
