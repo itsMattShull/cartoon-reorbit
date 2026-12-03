@@ -27,6 +27,22 @@ import {
   MAX_PARTICIPANTS_DEFAULT, MAX_PARTICIPANTS_MIN, MAX_PARTICIPANTS_MAX,
   RAID_ROUND_LIMIT_DEFAULT, RAID_ROUND_LIMIT_MIN, RAID_ROUND_LIMIT_MAX,
   parseWindUpMoveBody, WIND_UP_OCCURRENCE_PERCENT_DEFAULT, WIND_UP_DIRECTIONS, WIND_UP_BONUS_TYPES,
+  RAID_PHASE_ATTACK_CHANCE_STEP_MIN, RAID_PHASE_ATTACK_CHANCE_STEP_MAX, RAID_PHASE_ATTACK_CHANCE_STEP_DEFAULT,
+  RAID_PHASE_BASE_DAMAGE_STEP_MIN, RAID_PHASE_BASE_DAMAGE_STEP_MAX, RAID_PHASE_BASE_DAMAGE_STEP_DEFAULT,
+  RAID_PHASE_STAGGER_ROUNDS_MIN, RAID_PHASE_STAGGER_ROUNDS_MAX, RAID_PHASE_STAGGER_ROUNDS_DEFAULT,
+  RAID_PHASE_STAGGER_DAMAGE_BONUS_MIN, RAID_PHASE_STAGGER_DAMAGE_BONUS_MAX, RAID_PHASE_STAGGER_DAMAGE_BONUS_DEFAULT,
+  RAID_MOMENTUM_HITS_TO_CHARGE_MIN, RAID_MOMENTUM_HITS_TO_CHARGE_MAX, RAID_MOMENTUM_HITS_TO_CHARGE_DEFAULT,
+  RAID_MOMENTUM_DAMAGE_BONUS_MIN, RAID_MOMENTUM_DAMAGE_BONUS_MAX, RAID_MOMENTUM_DAMAGE_BONUS_DEFAULT,
+  RAID_MOMENTUM_DURATION_ROUNDS_MIN, RAID_MOMENTUM_DURATION_ROUNDS_MAX, RAID_MOMENTUM_DURATION_ROUNDS_DEFAULT,
+  RAID_ENRAGE_AFTER_ROUNDS_MIN, RAID_ENRAGE_AFTER_ROUNDS_MAX, RAID_ENRAGE_AFTER_ROUNDS_DEFAULT,
+  RAID_ENRAGE_ATTACK_CHANCE_STEP_MIN, RAID_ENRAGE_ATTACK_CHANCE_STEP_MAX, RAID_ENRAGE_ATTACK_CHANCE_STEP_DEFAULT,
+  RAID_ENRAGE_BASE_DAMAGE_STEP_MIN, RAID_ENRAGE_BASE_DAMAGE_STEP_MAX, RAID_ENRAGE_BASE_DAMAGE_STEP_DEFAULT,
+  RAID_ULTIMATE_EVERY_ROUNDS_MIN, RAID_ULTIMATE_EVERY_ROUNDS_MAX, RAID_ULTIMATE_EVERY_ROUNDS_DEFAULT,
+  RAID_ULTIMATE_BASE_DAMAGE_MIN, RAID_ULTIMATE_BASE_DAMAGE_MAX, RAID_ULTIMATE_BASE_DAMAGE_DEFAULT,
+  RAID_ULTIMATE_TELEGRAPH_ROUNDS_MIN, RAID_ULTIMATE_TELEGRAPH_ROUNDS_MAX, RAID_ULTIMATE_TELEGRAPH_ROUNDS_DEFAULT,
+  RAID_TEAM_COMBO_MIN_HITTERS_MIN, RAID_TEAM_COMBO_MIN_HITTERS_MAX, RAID_TEAM_COMBO_MIN_HITTERS_DEFAULT,
+  RAID_TEAM_COMBO_BONUS_DAMAGE_MIN, RAID_TEAM_COMBO_BONUS_DAMAGE_MAX, RAID_TEAM_COMBO_BONUS_DAMAGE_DEFAULT,
+  RAID_DAMAGE_BONUS_MIN, RAID_DAMAGE_BONUS_MAX, RAID_DAMAGE_BONUS_DEFAULT,
 } from '../server/utils/cmoonEnemy.js'
 
 const baseMemberBody = {
@@ -1040,4 +1056,91 @@ test('parseWindUpMoveBody: rejects a non-integer or out-of-range bonusAmount', (
   assert.equal(parseWindUpMoveBody({ ...baseWindUpBody, bonusAmount: 0 }).ok, false)
   assert.equal(parseWindUpMoveBody({ ...baseWindUpBody, bonusAmount: 1000 }).ok, false)
   assert.equal(parseWindUpMoveBody({ ...baseWindUpBody, bonusAmount: 2.5 }).ok, false)
+})
+
+// ── Raid "epic feel" escalation toggles (parseMemberBody) ────────────────────────────────────
+
+test('parseMemberBody: every epic-feel toggle/number defaults off/default on create when omitted', () => {
+  const result = parseMemberBody(baseMemberBody, undefined)
+  assert.equal(result.ok, true)
+  assert.equal(result.data.raidPhasesEnabled, false)
+  assert.equal(result.data.raidPhaseAttackChanceStep, RAID_PHASE_ATTACK_CHANCE_STEP_DEFAULT)
+  assert.equal(result.data.raidPhaseBaseDamageStep, RAID_PHASE_BASE_DAMAGE_STEP_DEFAULT)
+  assert.equal(result.data.raidPhaseStaggerRounds, RAID_PHASE_STAGGER_ROUNDS_DEFAULT)
+  assert.equal(result.data.raidPhaseStaggerDamageBonus, RAID_PHASE_STAGGER_DAMAGE_BONUS_DEFAULT)
+  assert.equal(result.data.raidMomentumEnabled, false)
+  assert.equal(result.data.raidMomentumHitsToCharge, RAID_MOMENTUM_HITS_TO_CHARGE_DEFAULT)
+  assert.equal(result.data.raidMomentumDamageBonus, RAID_MOMENTUM_DAMAGE_BONUS_DEFAULT)
+  assert.equal(result.data.raidMomentumDurationRounds, RAID_MOMENTUM_DURATION_ROUNDS_DEFAULT)
+  assert.equal(result.data.raidEnrageEnabled, false)
+  assert.equal(result.data.raidEnrageAfterRounds, RAID_ENRAGE_AFTER_ROUNDS_DEFAULT)
+  assert.equal(result.data.raidEnrageAttackChanceStep, RAID_ENRAGE_ATTACK_CHANCE_STEP_DEFAULT)
+  assert.equal(result.data.raidEnrageBaseDamageStep, RAID_ENRAGE_BASE_DAMAGE_STEP_DEFAULT)
+  assert.equal(result.data.raidUltimateEnabled, false)
+  assert.equal(result.data.raidUltimateEveryRounds, RAID_ULTIMATE_EVERY_ROUNDS_DEFAULT)
+  assert.equal(result.data.raidUltimateBaseDamage, RAID_ULTIMATE_BASE_DAMAGE_DEFAULT)
+  assert.equal(result.data.raidUltimateTelegraphRounds, RAID_ULTIMATE_TELEGRAPH_ROUNDS_DEFAULT)
+  assert.equal(result.data.raidTeamComboEnabled, false)
+  assert.equal(result.data.raidTeamComboMinHitters, RAID_TEAM_COMBO_MIN_HITTERS_DEFAULT)
+  assert.equal(result.data.raidTeamComboBonusDamage, RAID_TEAM_COMBO_BONUS_DAMAGE_DEFAULT)
+  assert.equal(result.data.raidDamageBonus, RAID_DAMAGE_BONUS_DEFAULT)
+  assert.equal(result.data.raidMilestonesEnabled, false)
+})
+
+test('parseMemberBody: accepts explicit epic-feel values within range, toggled on', () => {
+  const result = parseMemberBody({
+    ...baseMemberBody,
+    raidPhasesEnabled: true, raidPhaseAttackChanceStep: 20, raidPhaseBaseDamageStep: 2, raidPhaseStaggerRounds: 3, raidPhaseStaggerDamageBonus: 2,
+    raidMomentumEnabled: true, raidMomentumHitsToCharge: 10, raidMomentumDamageBonus: 2, raidMomentumDurationRounds: 4,
+    raidEnrageEnabled: true, raidEnrageAfterRounds: 30, raidEnrageAttackChanceStep: 20, raidEnrageBaseDamageStep: 2,
+    raidUltimateEnabled: true, raidUltimateEveryRounds: 15, raidUltimateBaseDamage: 3, raidUltimateTelegraphRounds: 2,
+    raidTeamComboEnabled: true, raidTeamComboMinHitters: 4, raidTeamComboBonusDamage: 3,
+    raidDamageBonus: 5, raidMilestonesEnabled: true,
+  }, undefined)
+  assert.equal(result.ok, true)
+  assert.equal(result.data.raidPhasesEnabled, true)
+  assert.equal(result.data.raidMomentumHitsToCharge, 10)
+  assert.equal(result.data.raidEnrageAfterRounds, 30)
+  assert.equal(result.data.raidUltimateEveryRounds, 15)
+  assert.equal(result.data.raidTeamComboMinHitters, 4)
+  assert.equal(result.data.raidDamageBonus, 5)
+  assert.equal(result.data.raidMilestonesEnabled, true)
+})
+
+test('parseMemberBody: rejects a non-boolean epic-feel enabled toggle', () => {
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidPhasesEnabled: 'yes' }, undefined).ok, false)
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidEnrageEnabled: 1 }, undefined).ok, false)
+})
+
+test('parseMemberBody: rejects out-of-range epic-feel numeric fields', () => {
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidPhaseAttackChanceStep: -1 }, undefined).ok, false)
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidPhaseAttackChanceStep: 101 }, undefined).ok, false)
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidMomentumHitsToCharge: 0 }, undefined).ok, false)
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidMomentumHitsToCharge: 1001 }, undefined).ok, false)
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidEnrageAfterRounds: 0 }, undefined).ok, false)
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidUltimateEveryRounds: 1 }, undefined).ok, false) // min is 2
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidUltimateBaseDamage: 0 }, undefined).ok, false)
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidUltimateTelegraphRounds: 11 }, undefined).ok, false) // max is 10
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidTeamComboMinHitters: 1 }, undefined).ok, false) // min is 2
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidTeamComboBonusDamage: 0 }, undefined).ok, false)
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidDamageBonus: -1 }, undefined).ok, false)
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidDamageBonus: 51 }, undefined).ok, false) // max is 50
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidPhaseAttackChanceStep: 1.5 }, undefined).ok, false) // must be an integer
+})
+
+test('parseMemberBody: rejects an ultimate telegraph window that is not strictly shorter than its own round interval, only while the ultimate is enabled', () => {
+  const tooLong = { ...baseMemberBody, raidUltimateEnabled: true, raidUltimateEveryRounds: 5, raidUltimateTelegraphRounds: 5 }
+  assert.equal(parseMemberBody(tooLong, undefined).ok, false)
+  const tooLongButOff = { ...baseMemberBody, raidUltimateEnabled: false, raidUltimateEveryRounds: 5, raidUltimateTelegraphRounds: 5 }
+  assert.equal(parseMemberBody(tooLongButOff, undefined).ok, true) // off -- cross-field check never runs
+  const exactlyShortEnough = { ...baseMemberBody, raidUltimateEnabled: true, raidUltimateEveryRounds: 5, raidUltimateTelegraphRounds: 4 }
+  assert.equal(parseMemberBody(exactlyShortEnough, undefined).ok, true)
+})
+
+test('parseMemberBody: an update with no epic-feel fields in the body keeps the existing values', () => {
+  const created = parseMemberBody({ ...baseMemberBody, raidPhasesEnabled: true, raidPhaseAttackChanceStep: 25 }, undefined).data
+  const result = parseMemberBody({ name: 'Renamed' }, created)
+  assert.equal(result.ok, true)
+  assert.equal(result.data.raidPhasesEnabled, true)
+  assert.equal(result.data.raidPhaseAttackChanceStep, 25)
 })

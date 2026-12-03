@@ -155,6 +155,43 @@ function serializeRaid(raid) {
     mapHealAffectsPlayers: raid.mapHealAffectsPlayers,
     mapHealAffectsEnemies: raid.mapHealAffectsEnemies,
     mapFogOfWarEnabled: raid.mapFogOfWarEnabled,
+    // Raid "epic feel" toggles (see cmoonEnemyRaid.js's own header comment on all seven mechanics,
+    // and the raid object's own shape comment in cmoonRaidSocket.js) — same missing-field trap as
+    // every other snapshot above: an admin-config field left out here silently falls back to off/
+    // default on restart (survivable, if annoying), but a RUNTIME counter left out (phasesFired,
+    // the momentum/stagger turn counters, enrageTriggered, milestonesFired) would be far worse —
+    // it would let a permanent one-time effect like enrage or a phase breakpoint RE-FIRE after a
+    // restart, since the raid would forget it had already happened.
+    raidPhasesEnabled: raid.raidPhasesEnabled,
+    raidPhaseAttackChanceStep: raid.raidPhaseAttackChanceStep,
+    raidPhaseBaseDamageStep: raid.raidPhaseBaseDamageStep,
+    raidPhaseStaggerRounds: raid.raidPhaseStaggerRounds,
+    raidPhaseStaggerDamageBonus: raid.raidPhaseStaggerDamageBonus,
+    phasesFired: raid.phasesFired,
+    phaseStaggerTurnsRemaining: raid.phaseStaggerTurnsRemaining,
+    raidMomentumEnabled: raid.raidMomentumEnabled,
+    raidMomentumHitsToCharge: raid.raidMomentumHitsToCharge,
+    raidMomentumDamageBonus: raid.raidMomentumDamageBonus,
+    raidMomentumDurationRounds: raid.raidMomentumDurationRounds,
+    momentumHitsAccumulated: raid.momentumHitsAccumulated,
+    momentumTurnsRemaining: raid.momentumTurnsRemaining,
+    raidEnrageEnabled: raid.raidEnrageEnabled,
+    raidEnrageAfterRounds: raid.raidEnrageAfterRounds,
+    raidEnrageAttackChanceStep: raid.raidEnrageAttackChanceStep,
+    raidEnrageBaseDamageStep: raid.raidEnrageBaseDamageStep,
+    enrageTriggered: raid.enrageTriggered,
+    raidUltimateEnabled: raid.raidUltimateEnabled,
+    raidUltimateEveryRounds: raid.raidUltimateEveryRounds,
+    raidUltimateBaseDamage: raid.raidUltimateBaseDamage,
+    raidUltimateTelegraphRounds: raid.raidUltimateTelegraphRounds,
+    ultimateTelegraphActive: raid.ultimateTelegraphActive,
+    ultimateFiresThisRound: raid.ultimateFiresThisRound,
+    raidTeamComboEnabled: raid.raidTeamComboEnabled,
+    raidTeamComboMinHitters: raid.raidTeamComboMinHitters,
+    raidTeamComboBonusDamage: raid.raidTeamComboBonusDamage,
+    raidDamageBonus: raid.raidDamageBonus,
+    raidMilestonesEnabled: raid.raidMilestonesEnabled,
+    milestonesFired: raid.milestonesFired,
   }
 }
 

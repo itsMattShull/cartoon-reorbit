@@ -788,3 +788,117 @@ export function rollWindUpMove(moves) {
   }
   return null
 }
+
+// ── Raid "epic feel" escalation mechanics ──────────────────────────────────────────────────────
+// Seven independently-toggleable per-boss knobs (CMoonEnemyMember's own raid* columns, see their
+// schema comments) that make a long multi-round fight against a high-HP raid boss feel like it's
+// building toward something instead of just grinding a number down. closeRound in
+// cmoonRaidSocket.js is the only caller of everything below, and it alone owns deciding WHEN each
+// one runs and writing the result into raid.roundLog/the broadcast payload — these functions only
+// ever decide WHETHER something fires and, where it's simplest to colocate it, mutate the exact
+// field(s) that single mechanic owns on `raid` (same "exported function takes `raid`, mutates it
+// in place" convention applyRaidSpecialAttack above already uses).
+
+// 1. HP-phase breakpoints — crossing 75/50/25% of the boss's max HP permanently escalates it
+// (see applyPhaseEscalation) and opens a brief party-damage "stagger" window. Always evaluated
+// against the hp values from BEFORE and AFTER everything that happened this round (lane exchange,
+// specials, map ticks, the ultimate's own hit, if any) — a single round's combined damage can
+// cross more than one breakpoint at once in a raid with several participants all landing hits, so
+// this returns every breakpoint newly crossed, highest first, rather than just the first one.
+// `alreadyFired` is raid.phasesFired — a breakpoint already recorded there never fires twice even
+// if the boss is topped back up (HEAL_SELF, a map heal tick) and driven back down across it again.
+const RAID_PHASE_BREAKPOINTS_PERCENT = [75, 50, 25]
+
+export function detectPhaseBreakpointsCrossed(hpBefore, hpAfter, maxHp, alreadyFired = []) {
+  if (!maxHp) return []
+  const pctBefore = (hpBefore / maxHp) * 100
+  const pctAfter = (hpAfter / maxHp) * 100
+  return RAID_PHASE_BREAKPOINTS_PERCENT.filter(bp => !alreadyFired.includes(bp) && pctBefore > bp && pctAfter <= bp)
+}
+
+// Permanently ratchets the boss's own stats up by one phase step. Mutates raid.enemyStats IN
+// PLACE so openRound's existing `rollEnemyAction(raid.enemyStats.attackChancePercent)` call (and
+// resolveRaidRound's own use of enemyMember.baseDamage) pick up the escalation automatically, with
+// no other code change needed anywhere a boss's stats are read. Called once per breakpoint
+// crossed — detectPhaseBreakpointsCrossed above can return more than one for the same round.
+export function applyPhaseEscalation(raid) {
+  raid.enemyStats.attackChancePercent = Math.min(100, raid.enemyStats.attackChancePercent + raid.raidPhaseAttackChanceStep)
+  raid.enemyStats.baseDamage += raid.raidPhaseBaseDamageStep
+}
+
+// 2. Momentum/overdrive meter — the party's own cumulative landed-hit count (across rounds, never
+// reset except by charging) builds toward a temporary damage-boost window. Counts only hits that
+// actually landed on the boss this round (`enemyHit`), the same metric resolveRaidRound's own
+// perParticipant rows already carry — never a hit that was blocked or missed.
+export function countLandedPartyHits(perParticipant) {
+  return perParticipant.filter(r => r.enemyHit).length
+}
+
+// 3. Boss enrage timer — independent of HP entirely, a one-time permanent escalation once the
+// fight has dragged past a configured round count, so even a party that's chipping away too
+// slowly/too cautiously (lots of blocking, few risks) still sees the fight intensify instead of
+// stalling forever under the round-limit safety valve. `alreadyTriggered` is raid.enrageTriggered
+// — this can only ever happen once per raid, never re-armed by anything (unlike the repeatable
+// phase breakpoints, there is no "un-enraging").
+export function shouldEnrageTrigger(roundNumber, enrageAfterRounds, alreadyTriggered) {
+  return !alreadyTriggered && roundNumber >= enrageAfterRounds
+}
+
+// Permanent one-time escalation, same shape/mutation convention as applyPhaseEscalation above —
+// kept as a separate function (rather than reusing that one) since enrage and phases each have
+// their own independently-configured step sizes and the two must never be conflated in a log/diff.
+export function applyEnrageEscalation(raid) {
+  raid.enemyStats.attackChancePercent = Math.min(100, raid.enemyStats.attackChancePercent + raid.raidEnrageAttackChanceStep)
+  raid.enemyStats.baseDamage += raid.raidEnrageBaseDamageStep
+}
+
+// 4. Scripted ultimate — a periodic bigger AoE hit on a fixed round cadence, telegraphed a few
+// rounds in advance (purely a warning for atmosphere/anticipation, not a lane the party can block
+// away like the wind-up telegraph above — see this file's header note on how the two differ).
+// Evaluated against the round that's *about to open* (raid.roundNumber at openRound time) so the
+// telegraph can be shown to the party before they lock in actions for it, not discovered only in
+// the round's own resolution. `everyRounds<=0` disables firing entirely (treated as "never"),
+// matching RAID_ULTIMATE_EVERY_ROUNDS_MIN/MAX in cmoonEnemy.js which never actually allow <=0 —
+// this is just defensive for a raid restored from a Redis snapshot that predates the feature.
+export function isUltimateFireRound(roundNumber, everyRounds) {
+  return !!everyRounds && everyRounds > 0 && roundNumber % everyRounds === 0
+}
+
+// True on each of the `telegraphRounds` rounds immediately BEFORE a fire round — never on the
+// fire round itself (that round fires, it doesn't also warn about itself one round early).
+export function isUltimateTelegraphRound(roundNumber, everyRounds, telegraphRounds) {
+  if (!everyRounds || everyRounds <= 0 || !telegraphRounds || telegraphRounds <= 0) return false
+  const remainder = roundNumber % everyRounds
+  if (remainder === 0) return false
+  return everyRounds - remainder <= telegraphRounds
+}
+
+// 5. Team-combo burst — when most of the party lands a hit in the very same round, that's the
+// "everyone timed it together" moment the brainstorm called for, so it pays out bonus damage on
+// top of whatever the lane exchange already dealt. Reuses the same landed-hit metric momentum
+// does (countLandedPartyHits) rather than a second, subtly different definition of "hit this
+// round" — `minHitters` is an absolute headcount (not a fraction of the party), since a raid's
+// party size can itself change round to round as people join/leave/get knocked out.
+export function shouldTeamComboTrigger(perParticipant, minHitters) {
+  return countLandedPartyHits(perParticipant) >= minHitters
+}
+
+// 6. Tier-scaled flat damage bonus has no function of its own here — raid.raidDamageBonus is a
+// plain admin-set constant, snapshotted once at raid creation and added directly into the
+// partyAtkBonus total cmoonRaidSocket.js's closeRound passes to resolveRaidRound every round,
+// exactly like raidPhaseStaggerDamageBonus/raidMomentumDamageBonus already are. Nothing to detect
+// or trigger — it's simply always-on for the whole fight once an admin sets it above 0.
+
+// 7. HP-milestone celebration bursts — purely cosmetic, no gameplay effect at all; this exists
+// only so closeRound can announce "the boss just dropped under 50%!" moments the admin never has
+// to configure numbers for (unlike the phase breakpoints above, which are deliberately tunable
+// since they also drive real escalation). Fixed, generous thresholds rather than admin-configured
+// ones — a pure celebration doesn't need per-boss tuning the way an actual difficulty lever does.
+const RAID_MILESTONE_BREAKPOINTS_PERCENT = [90, 75, 50, 25, 10]
+
+export function detectMilestonesCrossed(hpBefore, hpAfter, maxHp, alreadyFired = []) {
+  if (!maxHp) return []
+  const pctBefore = (hpBefore / maxHp) * 100
+  const pctAfter = (hpAfter / maxHp) * 100
+  return RAID_MILESTONE_BREAKPOINTS_PERCENT.filter(bp => !alreadyFired.includes(bp) && pctBefore > bp && pctAfter <= bp)
+}

@@ -720,6 +720,90 @@
                 <NuxtLink to="/admin/cMoonEnemyMaps" class="text-indigo-600 hover:underline">Manage cMoon Enemy Maps</NuxtLink>.
               </p>
             </div>
+
+            <div class="pt-2 border-t">
+              <p class="text-xs font-semibold mb-2">Epic feel — long-fight escalation (all optional, independent of each other)</p>
+
+              <div class="pt-1">
+                <label class="flex items-center gap-2">
+                  <input type="checkbox" v-model="memberForm.raidPhasesEnabled" />
+                  <span class="text-[11px] font-medium">HP-phase breakpoints</span>
+                </label>
+                <p class="text-[10px] text-gray-500 mt-1">Crossing 75% / 50% / 25% HP permanently ramps up the boss's attack chance and damage, and opens a brief party damage "stagger" window.</p>
+                <div v-if="memberForm.raidPhasesEnabled" class="grid grid-cols-2 gap-2 mt-1">
+                  <div><label class="block text-[10px] mb-0.5">Attack-chance step (0-100)</label><input v-model.number="memberForm.raidPhaseAttackChanceStep" type="number" min="0" max="100" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                  <div><label class="block text-[10px] mb-0.5">Base-damage step (0-100)</label><input v-model.number="memberForm.raidPhaseBaseDamageStep" type="number" min="0" max="100" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                  <div><label class="block text-[10px] mb-0.5">Stagger rounds (0-20)</label><input v-model.number="memberForm.raidPhaseStaggerRounds" type="number" min="0" max="20" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                  <div><label class="block text-[10px] mb-0.5">Stagger damage bonus (0-50)</label><input v-model.number="memberForm.raidPhaseStaggerDamageBonus" type="number" min="0" max="50" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                </div>
+              </div>
+
+              <div class="pt-2">
+                <label class="flex items-center gap-2">
+                  <input type="checkbox" v-model="memberForm.raidMomentumEnabled" />
+                  <span class="text-[11px] font-medium">Momentum / overdrive meter</span>
+                </label>
+                <p class="text-[10px] text-gray-500 mt-1">Cumulative landed party hits build toward a temporary damage-boost window — never resets except by charging.</p>
+                <div v-if="memberForm.raidMomentumEnabled" class="grid grid-cols-2 gap-2 mt-1">
+                  <div><label class="block text-[10px] mb-0.5">Hits to charge (1-1000)</label><input v-model.number="memberForm.raidMomentumHitsToCharge" type="number" min="1" max="1000" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                  <div><label class="block text-[10px] mb-0.5">Damage bonus (0-50)</label><input v-model.number="memberForm.raidMomentumDamageBonus" type="number" min="0" max="50" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                  <div><label class="block text-[10px] mb-0.5">Duration, rounds (1-50)</label><input v-model.number="memberForm.raidMomentumDurationRounds" type="number" min="1" max="50" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                </div>
+              </div>
+
+              <div class="pt-2">
+                <label class="flex items-center gap-2">
+                  <input type="checkbox" v-model="memberForm.raidEnrageEnabled" />
+                  <span class="text-[11px] font-medium">Boss enrage timer</span>
+                </label>
+                <p class="text-[10px] text-gray-500 mt-1">After this many rounds, the boss permanently gets meaner once — independent of its HP. Keeps a slow, cautious fight from dragging forever.</p>
+                <div v-if="memberForm.raidEnrageEnabled" class="grid grid-cols-2 gap-2 mt-1">
+                  <div><label class="block text-[10px] mb-0.5">Rounds before enrage (1-10000)</label><input v-model.number="memberForm.raidEnrageAfterRounds" type="number" min="1" max="10000" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                  <div><label class="block text-[10px] mb-0.5">Attack-chance step (0-100)</label><input v-model.number="memberForm.raidEnrageAttackChanceStep" type="number" min="0" max="100" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                  <div><label class="block text-[10px] mb-0.5">Base-damage step (0-100)</label><input v-model.number="memberForm.raidEnrageBaseDamageStep" type="number" min="0" max="100" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                </div>
+              </div>
+
+              <div class="pt-2">
+                <label class="flex items-center gap-2">
+                  <input type="checkbox" v-model="memberForm.raidUltimateEnabled" />
+                  <span class="text-[11px] font-medium">Scripted ultimate</span>
+                </label>
+                <p class="text-[10px] text-gray-500 mt-1">A periodic bigger AoE hit on the whole party, telegraphed a few rounds in advance for atmosphere — fires on a fixed round cadence regardless of HP or actions.</p>
+                <div v-if="memberForm.raidUltimateEnabled" class="grid grid-cols-2 gap-2 mt-1">
+                  <div><label class="block text-[10px] mb-0.5">Fires every N rounds (2-10000)</label><input v-model.number="memberForm.raidUltimateEveryRounds" type="number" min="2" max="10000" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                  <div><label class="block text-[10px] mb-0.5">Base damage (1-100)</label><input v-model.number="memberForm.raidUltimateBaseDamage" type="number" min="1" max="100" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                  <div><label class="block text-[10px] mb-0.5">Telegraph rounds ahead (1-10)</label><input v-model.number="memberForm.raidUltimateTelegraphRounds" type="number" min="1" max="10" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                </div>
+                <p v-if="memberForm.raidUltimateEnabled && memberForm.raidUltimateTelegraphRounds >= memberForm.raidUltimateEveryRounds" class="text-[10px] text-red-600 mt-1">Telegraph rounds must be fewer than the round interval.</p>
+              </div>
+
+              <div class="pt-2">
+                <label class="flex items-center gap-2">
+                  <input type="checkbox" v-model="memberForm.raidTeamComboEnabled" />
+                  <span class="text-[11px] font-medium">Team-combo burst</span>
+                </label>
+                <p class="text-[10px] text-gray-500 mt-1">When enough of the party lands a hit in the same round, pays out bonus damage on top — rewards everyone timing it together.</p>
+                <div v-if="memberForm.raidTeamComboEnabled" class="grid grid-cols-2 gap-2 mt-1">
+                  <div><label class="block text-[10px] mb-0.5">Min. hitters this round (2-8)</label><input v-model.number="memberForm.raidTeamComboMinHitters" type="number" min="2" max="8" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                  <div><label class="block text-[10px] mb-0.5">Bonus damage (1-100)</label><input v-model.number="memberForm.raidTeamComboBonusDamage" type="number" min="1" max="100" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                </div>
+              </div>
+
+              <div class="pt-2">
+                <label class="block text-[11px] font-medium mb-1">Flat party damage bonus (0-50)</label>
+                <input v-model.number="memberForm.raidDamageBonus" type="number" min="0" max="50" class="w-full border rounded px-2 py-1 text-xs" />
+                <p class="text-[10px] text-gray-500 mt-1">Always-on tier-scaled bonus damage for the whole party against this one boss — 0 means no bonus.</p>
+              </div>
+
+              <div class="pt-2">
+                <label class="flex items-center gap-2">
+                  <input type="checkbox" v-model="memberForm.raidMilestonesEnabled" />
+                  <span class="text-[11px] font-medium">HP-milestone celebration bursts</span>
+                </label>
+                <p class="text-[10px] text-gray-500 mt-1">Purely cosmetic — announces when the boss drops under 90/75/50/25/10% HP. No gameplay effect.</p>
+              </div>
+            </div>
           </div>
           <p v-else-if="memberForm.isRaidBoss" class="text-[11px] text-amber-600">This member is marked as a raid boss but is no longer Final Boss rank — switch it back to Final Boss to keep raid mode, or it will be turned off on save.</p>
 
@@ -2100,6 +2184,12 @@ const emptyMemberForm = () => ({
   isRaidBoss: false, raidAnnouncementText: '', raidOneTime: false, raidCooldownMinutes: 0,
   maxParticipants: 4, raidRoundLimit: 300, windUpEnabled: false, overrideMapId: '',
   catchable: false, catchRatePercent: 0,
+  raidPhasesEnabled: false, raidPhaseAttackChanceStep: 10, raidPhaseBaseDamageStep: 1, raidPhaseStaggerRounds: 2, raidPhaseStaggerDamageBonus: 1,
+  raidMomentumEnabled: false, raidMomentumHitsToCharge: 15, raidMomentumDamageBonus: 1, raidMomentumDurationRounds: 5,
+  raidEnrageEnabled: false, raidEnrageAfterRounds: 25, raidEnrageAttackChanceStep: 15, raidEnrageBaseDamageStep: 1,
+  raidUltimateEnabled: false, raidUltimateEveryRounds: 12, raidUltimateBaseDamage: 2, raidUltimateTelegraphRounds: 1,
+  raidTeamComboEnabled: false, raidTeamComboMinHitters: 3, raidTeamComboBonusDamage: 2,
+  raidDamageBonus: 0, raidMilestonesEnabled: false,
 })
 const memberForm = reactive(emptyMemberForm())
 const memberPreviewImageSrc = computed(() => memberPendingFilePreviewUrl.value || memberSavedImagePath.value || '')
@@ -2172,6 +2262,21 @@ function startEditMember(m) {
     maxParticipants: m.maxParticipants ?? 4, raidRoundLimit: m.raidRoundLimit ?? 300, windUpEnabled: !!m.windUpEnabled,
     overrideMapId: m.overrideMapId || '',
     catchable: !!m.catchable, catchRatePercent: m.catchRatePercent ?? 0,
+    raidPhasesEnabled: !!m.raidPhasesEnabled,
+    raidPhaseAttackChanceStep: m.raidPhaseAttackChanceStep ?? 10, raidPhaseBaseDamageStep: m.raidPhaseBaseDamageStep ?? 1,
+    raidPhaseStaggerRounds: m.raidPhaseStaggerRounds ?? 2, raidPhaseStaggerDamageBonus: m.raidPhaseStaggerDamageBonus ?? 1,
+    raidMomentumEnabled: !!m.raidMomentumEnabled,
+    raidMomentumHitsToCharge: m.raidMomentumHitsToCharge ?? 15, raidMomentumDamageBonus: m.raidMomentumDamageBonus ?? 1,
+    raidMomentumDurationRounds: m.raidMomentumDurationRounds ?? 5,
+    raidEnrageEnabled: !!m.raidEnrageEnabled,
+    raidEnrageAfterRounds: m.raidEnrageAfterRounds ?? 25, raidEnrageAttackChanceStep: m.raidEnrageAttackChanceStep ?? 15,
+    raidEnrageBaseDamageStep: m.raidEnrageBaseDamageStep ?? 1,
+    raidUltimateEnabled: !!m.raidUltimateEnabled,
+    raidUltimateEveryRounds: m.raidUltimateEveryRounds ?? 12, raidUltimateBaseDamage: m.raidUltimateBaseDamage ?? 2,
+    raidUltimateTelegraphRounds: m.raidUltimateTelegraphRounds ?? 1,
+    raidTeamComboEnabled: !!m.raidTeamComboEnabled,
+    raidTeamComboMinHitters: m.raidTeamComboMinHitters ?? 3, raidTeamComboBonusDamage: m.raidTeamComboBonusDamage ?? 2,
+    raidDamageBonus: m.raidDamageBonus ?? 0, raidMilestonesEnabled: !!m.raidMilestonesEnabled,
   })
   memberSavedImagePath.value = m.imagePath || ''
   for (const s of SOUND_SLOTS) memberSoundState[s.key].savedPath = m[s.field] || ''
@@ -2302,6 +2407,40 @@ async function saveMember() {
     memberFormError.value = 'Round limit must be between 50 and 10000.'
     return
   }
+  // Epic-feel escalation toggles — same "clamp + range-check every numeric field" discipline as
+  // every field above, mirroring the server's own isValidIntInRange checks in cmoonEnemy.js so a
+  // bad value is caught here instead of round-tripping to the API first.
+  const epicFeelFields = [
+    ['raidPhaseAttackChanceStep', 0, 100, 'Phase attack-chance step'],
+    ['raidPhaseBaseDamageStep', 0, 100, 'Phase base-damage step'],
+    ['raidPhaseStaggerRounds', 0, 20, 'Phase stagger rounds'],
+    ['raidPhaseStaggerDamageBonus', 0, 50, 'Phase stagger damage bonus'],
+    ['raidMomentumHitsToCharge', 1, 1000, 'Momentum hits-to-charge'],
+    ['raidMomentumDamageBonus', 0, 50, 'Momentum damage bonus'],
+    ['raidMomentumDurationRounds', 1, 50, 'Momentum duration'],
+    ['raidEnrageAfterRounds', 1, 10000, 'Enrage round threshold'],
+    ['raidEnrageAttackChanceStep', 0, 100, 'Enrage attack-chance step'],
+    ['raidEnrageBaseDamageStep', 0, 100, 'Enrage base-damage step'],
+    ['raidUltimateEveryRounds', 2, 10000, 'Ultimate round interval'],
+    ['raidUltimateBaseDamage', 1, 100, 'Ultimate base damage'],
+    ['raidUltimateTelegraphRounds', 1, 10, 'Ultimate telegraph rounds'],
+    ['raidTeamComboMinHitters', 2, 8, 'Team combo minimum hitters'],
+    ['raidTeamComboBonusDamage', 1, 100, 'Team combo bonus damage'],
+    ['raidDamageBonus', 0, 50, 'Raid damage bonus'],
+  ]
+  const epicFeelValues = {}
+  for (const [key, min, max, label] of epicFeelFields) {
+    const value = Math.trunc(Number(memberForm[key]))
+    if (!Number.isInteger(value) || value < min || value > max) {
+      memberFormError.value = `${label} must be between ${min} and ${max}.`
+      return
+    }
+    epicFeelValues[key] = value
+  }
+  if (memberForm.raidUltimateEnabled && epicFeelValues.raidUltimateTelegraphRounds >= epicFeelValues.raidUltimateEveryRounds) {
+    memberFormError.value = 'Ultimate telegraph rounds must be fewer than the round interval.'
+    return
+  }
 
   memberSaving.value = true
   try {
@@ -2337,6 +2476,13 @@ async function saveMember() {
       overrideMapId: memberForm.overrideMapId || null,
       catchable: memberForm.catchable,
       catchRatePercent: Math.trunc(Number(memberForm.catchRatePercent)) || 0,
+      raidPhasesEnabled: memberForm.raidPhasesEnabled,
+      raidMomentumEnabled: memberForm.raidMomentumEnabled,
+      raidEnrageEnabled: memberForm.raidEnrageEnabled,
+      raidUltimateEnabled: memberForm.raidUltimateEnabled,
+      raidTeamComboEnabled: memberForm.raidTeamComboEnabled,
+      raidMilestonesEnabled: memberForm.raidMilestonesEnabled,
+      ...epicFeelValues,
     }
     let id = memberForm.id
     if (id) {

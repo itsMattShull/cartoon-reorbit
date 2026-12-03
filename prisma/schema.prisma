@@ -7709,6 +7709,70 @@ model CMoonEnemyMember {
   overrideMapId        String?
   overrideMap           CMoonEnemyMap?                  @relation("CMoonEnemyMember_OverrideMap", fields: [overrideMapId], references: [id], onDelete: SetNull)
 
+  // ── Raid "epic feel" mechanics (server/utils/cmoonEnemyRaid.js) ───────────────────────────────
+  // Seven independently toggleable raid-only knobs, each off/zero by default so shipping these
+  // columns changes nothing for an existing raid boss until an admin opts it in. Every one is
+  // snapshotted onto the in-memory raid at creation (see cmoonRaidSocket.js's cmoonraid:start),
+  // same "changing this never affects a raid already FORMING/IN_PROGRESS" discipline every other
+  // raid-boss column on this model already follows. Meaningless unless isRaidBoss is also true,
+  // but — matching raidRoundLimit/windUpEnabled/overrideMapId's own stance — none of these are
+  // force-reset when isRaidBoss is toggled off.
+
+  // Phases: at 75/50/25% of maxHp remaining, the boss permanently gets meaner (attackChancePercent
+  // and baseDamage each step up once per breakpoint, so it can escalate up to 3 times over a
+  // fight) and the party gets a brief bonus-damage "stagger" window right after — the classic
+  // raid-boss "it has phases" structure, breaking one long flat grind into a few rising acts.
+  raidPhasesEnabled           Boolean @default(false)
+  raidPhaseAttackChanceStep   Int     @default(10)
+  raidPhaseBaseDamageStep     Int     @default(1)
+  raidPhaseStaggerRounds      Int     @default(2)
+  raidPhaseStaggerDamageBonus Int     @default(1)
+
+  // Momentum: every landed party hit (summed across the whole party, the whole fight) fills a
+  // shared meter; once it reaches raidMomentumHitsToCharge, the party enters a bonus-damage
+  // "overdrive" window for raidMomentumDurationRounds, then the meter empties and starts
+  // refilling — an accelerating-forward feel distinct from Phases' HP-triggered escalation.
+  raidMomentumEnabled        Boolean @default(false)
+  raidMomentumHitsToCharge   Int     @default(15)
+  raidMomentumDamageBonus    Int     @default(1)
+  raidMomentumDurationRounds Int     @default(5)
+
+  // Enrage: once, after raidEnrageAfterRounds rounds with the fight still going, the boss
+  // permanently gets meaner (same attackChancePercent/baseDamage step shape as a Phase) — a
+  // round-count-based "wrap it up" pressure valve, independent of HP, for a fight that's dragging.
+  raidEnrageEnabled          Boolean @default(false)
+  raidEnrageAfterRounds      Int     @default(25)
+  raidEnrageAttackChanceStep Int     @default(15)
+  raidEnrageBaseDamageStep   Int     @default(1)
+
+  // Ultimate: every raidUltimateEveryRounds rounds, the boss unleashes a bigger-than-normal AoE
+  // hit against the whole alive party (on top of, not instead of, its normal round action),
+  // telegraphed raidUltimateTelegraphRounds round(s) in advance so the party sees it coming.
+  raidUltimateEnabled         Boolean @default(false)
+  raidUltimateEveryRounds     Int     @default(12)
+  raidUltimateBaseDamage      Int     @default(2)
+  raidUltimateTelegraphRounds Int     @default(1)
+
+  // Team Combo: a round where at least raidTeamComboMinHitters alive participants land a hit
+  // triggers a bonus burst of flat damage straight onto the boss — rewards a party reading the
+  // boss's tell together rather than each fighting it alone in parallel.
+  raidTeamComboEnabled    Boolean @default(false)
+  raidTeamComboMinHitters Int     @default(3)
+  raidTeamComboBonusDamage Int    @default(2)
+
+  // Tier damage bonus: a flat bonus added to every party member's own landed-hit damage against
+  // THIS boss specifically (seeded once into raid.partyAtkBonus at creation, the same additive
+  // channel LOWER_OPPONENT_ATTACK/RAISE_ALLY_ATTACK already feed) — lets an admin give a genuinely
+  // "epic" high-HP boss bigger numbers on both sides (baseDamage already does this for the boss)
+  // without changing round count for a boss that doesn't need it. 0 reproduces the flat 1-point
+  // party hit every boss already deals.
+  raidDamageBonus Int @default(0)
+
+  // Milestones: purely cosmetic — broadcasts a one-time celebration event (no gameplay effect) the
+  // first time the boss's remaining HP crosses below 75/50/25/10% of maxHp, so a long fight's
+  // progress visibly reads as progress instead of a flat grind.
+  raidMilestonesEnabled Boolean @default(false)
+
   faction        CMoonEnemyFaction               @relation(fields: [factionId], references: [id], onDelete: Cascade)
   rewards        CMoonEnemyReward[]
   captureRewards CMoonEnemyCaptureReward[]
