@@ -93,6 +93,7 @@ export const ADMIN_SECTIONS = [
   S('codes/edit', 'Edit Code', 'economy', legacy('AdminLegacyCodesEdit'), { hidden: true, perm: 'codes' }),
   S('auctions', 'Auction Only', 'economy', legacy('AdminLegacyAuctions')),
   S('auctions/new', 'Add Auction', 'economy', legacy('AdminLegacyAuctionsNew'), { hidden: true, perm: 'auctions' }),
+  S('auctionAdministration', 'Auctions Administration', 'economy', nu('AdminAuctionAdministration'), { sensitive: true, desc: 'Every current and completed auction; cancels live auctions' }),
   S('dissolveQueue', 'Dissolve Queue', 'economy', legacy('AdminLegacyDissolveQueue'), { sensitive: true, desc: 'Approves account dissolves' }),
 
   // ── Games & Events ──────────────────────────────────────────

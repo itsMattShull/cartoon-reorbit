@@ -19,7 +19,7 @@ export const ADMIN_PERMISSION_KEYS = [
   'ctoons', 'ctoonsBulkUpload', 'submittedCtoons', 'ctoonSuggestions', 'starterSets', 'packs',
   'backgrounds', 'czoneSearch', 'czoneContest', 'homepage', 'announcements', 'ads', 'tutorial',
   'certificate', 'encyclopedia', 'reorbitRoundUp', 'siteTheme', 'myOrbitTiles', 'myOrbitFurniture', 'myOrbitRooms',
-  'manageSales', 'codes', 'auctions', 'dissolveQueue',
+  'manageSales', 'codes', 'auctions', 'auctionAdministration', 'dissolveQueue',
   'games', 'cMoon', 'cMoonJoinEffects', 'czoneEffects', 'cmoonChangeRequests', 'manageNavigation',
   'cMoonEnemies', 'cMoonEnemyMaps', 'cMoonPvp', 'cMoonBattleUpgrades', 'cMoonRiddles', 'cMoonHunts', 'lotto', 'dailyStreak', 'clashTournaments', 'ogGtoonTournaments',
   'scavenger', 'achievements', 'holidayEvents',
@@ -79,6 +79,7 @@ export const ADMIN_API_SEGMENT_PERMS = {
   'admin-changes': ['adminChanges'],
   'all-ctoons': ['ctoons'],
   announcements: ['announcements'],
+  'auction-administration': ['auctionAdministration'],
   'auction-creators': ['auctions'],
   'auction-only': ['auctions'],
   'auction-winners': ['auctionLogs'],
@@ -370,7 +371,7 @@ export function adminScopeDenial (scope, rawPath, method = 'GET') {
 export const STANDARD_SUB_ADMIN_WITHHELD = [
   'manageUsers', 'manageUserHp', 'initiateTrade', 'production', 'cheatingTool', 'checkCheating', 'codes',
   'auctions', 'dissolveQueue', 'globalSettings', 'myOrbitModeration', 'handicapRedeems', 'tradeReversal',
-  'tradeAuctionBans'
+  'tradeAuctionBans', 'auctionAdministration'
 ]
 
 export const ADMIN_PERMISSION_PRESETS = [

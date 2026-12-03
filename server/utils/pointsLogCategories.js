@@ -17,7 +17,8 @@ export const TRANSFER_METHODS = [
   'Auction',
   'ACCOUNT_DISSOLVE',
   'TRADE_AUDIT_REVOKE',
-  'Trade Reversal'
+  'Trade Reversal',
+  'Auction Reversal'
 ]
 
 // SQL fragment excluding TRANSFER_METHODS rows, safe to inline into
