@@ -88,6 +88,7 @@ export default defineEventHandler(async (event) => {
       select: {
         code: true,
         isPublic: true,
+        publicAfter: true,
         maxClaims: true,
         createdAt: true,
         startsAt: true,

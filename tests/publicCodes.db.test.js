@@ -113,6 +113,53 @@ run('expired, not-yet-started, used-up and hidden codes are never shown', async 
   assert.ok(!(await shown(live.expiresAt.getTime())).includes(live.code), 'the expiry instant itself counts as expired')
 })
 
+run('"Public After" holds a public code out of the marquee until that moment', async () => {
+  const now = Date.now()
+  const held = await mk({ isPublic: true, publicAfter: new Date(now + HOUR) })
+  const released = await mk({ isPublic: true, publicAfter: new Date(now - HOUR) })
+  // Public After has passed but the code itself has not started: still hidden.
+  const notStarted = await mk({ isPublic: true, publicAfter: new Date(now - HOUR), startsAt: new Date(now + HOUR) })
+  // A Public After time never publishes a code whose box is not ticked.
+  const privateCode = await mk({ isPublic: false, publicAfter: new Date(now - HOUR) })
+
+  const codes = await shown(now)
+  assert.ok(codes.includes(released.code))
+  for (const [label, row] of Object.entries({ held, notStarted, privateCode })) {
+    assert.ok(!codes.includes(row.code), `${label} code must not be shown`)
+  }
+  assert.ok((await shown(held.publicAfter.getTime())).includes(held.code), 'it appears at the Public After instant')
+  assert.ok(!(await shown(held.publicAfter.getTime() - 1)).includes(held.code), 'and not a moment before')
+})
+
+run('admins can set, change and clear Public After; leaving it out keeps the stored value', async () => {
+  const code = `P${rand()}`
+  const when = new Date(Date.now() + HOUR)
+  assert.equal((await create(body(code, { isPublic: true, publicAfter: when.toISOString() }))).status, 200)
+  const stored = async () => (await prisma.claimCode.findUnique({ where: { code } })).publicAfter
+  assert.equal((await stored()).getTime(), when.getTime())
+  assert.ok(!(await shown()).includes(code), 'held back until then')
+
+  const list = await api.call('get', `/api/admin/codes?code=${code}`, { userId: admin.id })
+  assert.equal(new Date(list.body.items[0].publicAfter).getTime(), when.getTime())
+
+  // An edit that does not mention the field must not release the code early.
+  assert.equal((await edit(body(code))).status, 200)
+  assert.equal((await stored()).getTime(), when.getTime())
+
+  const later = new Date(Date.now() + 2 * HOUR)
+  assert.equal((await edit(body(code, { publicAfter: later.toISOString() }))).status, 200)
+  assert.equal((await stored()).getTime(), later.getTime())
+  assert.ok(await prisma.adminChangeLog.findFirst({ where: { area: `ClaimCode:${code}`, key: 'publicAfter' } }), 'the change is logged')
+
+  assert.equal((await edit(body(code, { publicAfter: null }))).status, 200)
+  assert.equal(await stored(), null)
+  assert.ok((await shown()).includes(code), 'cleared, so it shows straight away')
+
+  assert.equal((await edit(body(code, { publicAfter: 'not a date' }))).status, 400)
+  assert.equal((await create(body(`P${rand()}`, { publicAfter: 'not a date' }))).status, 400)
+  assert.equal((await prisma.claimCode.findUnique({ where: { code: (await mk({})).code } })).publicAfter, null, 'no Public After by default')
+})
+
 run('codes come back oldest first, with nothing but the code and its expiry', async () => {
   const base = Date.now() - 10 * HOUR
   const second = await mk({ isPublic: true, createdAt: new Date(base + 2000) })
@@ -150,5 +197,8 @@ test('isCodeCurrent: the pure rule', () => {
   assert.equal(isCodeCurrent({ ...ok, expiresAt: new Date(now + 1) }, now), true)
   assert.equal(isCodeCurrent({ ...ok, startsAt: new Date(now + 1) }, now), false)
   assert.equal(isCodeCurrent({ ...ok, startsAt: new Date(now) }, now), true)
+  assert.equal(isCodeCurrent({ ...ok, publicAfter: new Date(now + 1) }, now), false)
+  assert.equal(isCodeCurrent({ ...ok, publicAfter: new Date(now) }, now), true)
+  assert.equal(isCodeCurrent({ ...ok, publicAfter: null }, now), true)
   assert.equal(isCodeCurrent(null, now), false)
 })

@@ -98,7 +98,8 @@
                   <tr v-for="c in codes" :key="c.code" class="hover:bg-gray-50">
                     <td class="px-2 py-1.5 max-w-[22ch] truncate" :title="c.code">
                       {{ c.code }}
-                      <span v-if="c.isPublic" class="ml-1 px-1 py-0.5 rounded bg-green-100 text-green-800 text-[10px] font-semibold" title="Shown in the site-wide marquee">Public</span>
+                      <span v-if="c.isPublic && publicPending(c)" class="ml-1 px-1 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold" :title="'Joins the site-wide marquee after ' + formatCST(c.publicAfter)">Public later</span>
+                      <span v-else-if="c.isPublic" class="ml-1 px-1 py-0.5 rounded bg-green-100 text-green-800 text-[10px] font-semibold" title="Shown in the site-wide marquee">Public</span>
                     </td>
                     <td class="px-2 py-1.5">
                       <span v-if="c.startsAt">
@@ -143,7 +144,8 @@
                 <div class="text-[11px] space-y-0.5">
                   <p>
                     <strong>Code:</strong> {{ c.code }}
-                    <span v-if="c.isPublic" class="ml-1 px-1 py-0.5 rounded bg-green-100 text-green-800 text-[10px] font-semibold">Public</span>
+                    <span v-if="c.isPublic && publicPending(c)" class="ml-1 px-1 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold">Public after {{ formatCST(c.publicAfter) }}</span>
+                    <span v-else-if="c.isPublic" class="ml-1 px-1 py-0.5 rounded bg-green-100 text-green-800 text-[10px] font-semibold">Public</span>
                   </p>
                   <p>
                     <strong>Available At:</strong>
@@ -621,6 +623,11 @@ function prevClaimedPage() {
   if (claimedPage.value <= 1) return
   claimedPage.value -= 1
   fetchClaimedCodes()
+}
+
+// A public code whose "Public After" time has not arrived yet: flagged public, but not in the marquee.
+function publicPending(c) {
+  return !!c.publicAfter && new Date(c.publicAfter).getTime() > Date.now()
 }
 
 function formatCST(iso) {

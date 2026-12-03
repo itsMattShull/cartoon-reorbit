@@ -27,6 +27,17 @@ function cstLocalToISO(localStr) {
   return new Date(approxUTC.getTime() + diffMs).toISOString()
 }
 
+// Shift a datetime-local string ("YYYY-MM-DDTHH:mm") back by whole days, keeping the same
+// time of day. Works on the wall-clock value only, so no time zone is involved.
+// Returns '' for an empty or unreadable input.
+function localDaysBefore(localStr, days) {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(String(localStr || ''))) return ''
+  const d = new Date(String(localStr).slice(0, 16) + ':00Z')
+  if (isNaN(d.getTime())) return ''
+  d.setUTCDate(d.getUTCDate() - days)
+  return d.toISOString().slice(0, 16)
+}
+
 export function useCentralTime() {
-  return { isoToCSTLocal, cstLocalToISO }
+  return { isoToCSTLocal, cstLocalToISO, localDaysBefore }
 }
