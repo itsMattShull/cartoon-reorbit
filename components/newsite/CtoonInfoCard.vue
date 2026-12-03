@@ -125,6 +125,11 @@
                 <div class="ctic-value">{{ formatValue(ctoon.highestMint) }}</div>
                 <div class="ctic-sub">Total: {{ totalQuantityLabel }}</div>
               </div>
+              <div v-if="ctoon.recyclonRecycledCount" class="ctic-tile">
+                <div class="ctic-label">In Circulation</div>
+                <div class="ctic-value">{{ formatValue(ctoon.circulatingCount) }}</div>
+                <div class="ctic-sub">{{ formatValue(ctoon.recyclonRecycledCount) }} recycled to Henry Orbit's Recyclon</div>
+              </div>
               <div v-if="ctoon.isHolidayItem" class="ctic-tile">
                 <div class="ctic-label">Opened</div>
                 <div class="ctic-value">{{ formatValue(ctoon.openedCount) }}</div>
@@ -259,6 +264,31 @@
                   </span>
                 </button>
                 <p v-if="lockError" class="ctic-lock-error" role="alert">{{ lockError }}</p>
+
+                <div v-if="userCtoon.isOwner && userCtoon.userCtoonId && userCtoon.canRecycle" class="ctic-recycle-row">
+                  <button
+                    v-if="!recycleConfirming"
+                    type="button" class="ctic-lock-row" :disabled="recyclePending"
+                    @click="recycleConfirming = true"
+                  >
+                    <span class="ctic-lock-text">Recycle to Henry Orbit's Recyclon</span>
+                  </button>
+                  <template v-else>
+                    <p class="ctic-recycle-confirm-text">
+                      Recycle this copy? It leaves your collection permanently and goes to the
+                      ReOrbit Recyclon account.
+                    </p>
+                    <div class="ctic-recycle-confirm-actions">
+                      <button type="button" class="ctic-recycle-confirm-btn" :disabled="recyclePending" @click="recycleCopy">
+                        {{ recyclePending ? 'Recycling…' : 'Yes, recycle it' }}
+                      </button>
+                      <button type="button" class="ctic-recycle-cancel-btn" :disabled="recyclePending" @click="recycleConfirming = false">Cancel</button>
+                    </div>
+                  </template>
+                  <p v-if="recycleError" class="ctic-lock-error" role="alert">{{ recycleError }}</p>
+                  <p v-if="recycleSuccess" class="ctic-recycle-success-text" role="status">Recycled! ♻️</p>
+                </div>
+
                 <div class="ctic-grid">
                   <div class="ctic-tile">
                     <div class="ctic-label">Times Traded</div>
@@ -740,6 +770,38 @@ async function toggleLock() {
     lockError.value = err?.data?.statusMessage || err?.statusMessage || 'Could not update this lock.'
   } finally {
     lockPending.value = false
+  }
+}
+
+// ── Recycle to Henry Orbit's Recyclon ────────────────────────────
+// userCtoon.canRecycle is a best-effort hint only — /api/czone/recyclon/recycle is the sole
+// authority (see that endpoint's own comment on why: active auctions/pending trades/tournament
+// freezes aren't re-queried for every card open).
+const recycleConfirming = ref(false)
+const recyclePending = ref(false)
+const recycleError = ref('')
+const recycleSuccess = ref(false)
+
+async function recycleCopy() {
+  const uc = userCtoon.value
+  if (!uc?.userCtoonId || recyclePending.value) return
+  recyclePending.value = true
+  recycleError.value = ''
+  try {
+    const res = await $fetch('/api/czone/recyclon/recycle', {
+      method: 'POST',
+      body: { userCtoonId: uc.userCtoonId }
+    })
+    recycleConfirming.value = false
+    recycleSuccess.value = true
+    if (res?.soundPath) {
+      try { new Audio(res.soundPath).play().catch(() => {}) } catch {}
+    }
+    setTimeout(() => { close() }, 1200)
+  } catch (err) {
+    recycleError.value = err?.data?.statusMessage || err?.statusMessage || 'Could not recycle this cToon.'
+  } finally {
+    recyclePending.value = false
   }
 }
 
@@ -1596,6 +1658,30 @@ function formatDate(value) {
 .ctic-lock-row:disabled { opacity: 0.6; cursor: progress; }
 .ctic-lock-text { flex: 1; }
 .ctic-lock-error { font-size: 0.72rem; color: #fca5a5; margin: 0 0 8px; }
+
+.ctic-recycle-row { margin: 0 0 8px; }
+.ctic-recycle-confirm-text { font-size: 0.72rem; color: rgba(255,255,255,0.75); margin: 6px 0; }
+.ctic-recycle-confirm-actions { display: flex; gap: 8px; margin-bottom: 8px; }
+.ctic-recycle-confirm-btn, .ctic-recycle-cancel-btn {
+  flex: 1;
+  min-height: 36px;
+  border-radius: 6px;
+  font-size: 0.76rem;
+  font-family: inherit;
+  cursor: pointer;
+}
+.ctic-recycle-confirm-btn {
+  background: rgba(220,38,38,0.2);
+  border: 1px solid #dc2626;
+  color: #fca5a5;
+}
+.ctic-recycle-confirm-btn:disabled, .ctic-recycle-cancel-btn:disabled { opacity: 0.6; cursor: progress; }
+.ctic-recycle-cancel-btn {
+  background: rgba(255,255,255,0.06);
+  border: 1px solid rgba(255,255,255,0.18);
+  color: rgba(255,255,255,0.75);
+}
+.ctic-recycle-success-text { font-size: 0.78rem; color: #86efac; margin: 0 0 8px; }
 
 .ctic-name-lock { color: #eab308; margin-right: 6px; font-size: 1rem; display: inline-flex; vertical-align: -2px; }
 .ctic-mint-title {

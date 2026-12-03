@@ -5,6 +5,7 @@ import { isSyntheticUserCtoonId, encodeUserCtoonId } from '@/server/utils/userCt
 import { getActiveSale } from '@/server/utils/activeSaleCache'
 import { isLockedCopy } from '@/server/utils/lockRules'
 import { OG_GTOON_DISPLAY_SELECT, ogGtoonDisplay } from '~/server/utils/ogGtoonDisplay'
+import { getCirculatingCount, isRecycleEligible } from '@/server/utils/recyclonRecycle'
 
 function asString(value) {
   return typeof value === 'string' && value.trim() ? value.trim() : null
@@ -180,12 +181,16 @@ export default defineEventHandler(async (event) => {
     // which would otherwise be readable one copy at a time for the whole game.
     // So ownership is what gates it, not knowledge of the token.
     const isOwner = userCtoon.userId === me.id
+    // Best-effort hint only — recycle.post.js is the sole authority (it also checks active
+    // auctions, pending trades and tournament-deck freezes, which this endpoint doesn't query
+    // for every card open since they're rare and the endpoint itself will surface the error).
+    const canRecycle = isOwner && !userCtoon.burnedAt && !isLockedCopy(userCtoon) && isRecycleEligible(ctoon)
     userStats = {
       id: encodeUserCtoonId(userCtoon.userId, userCtoon.ctoonId, userCtoon.mintNumber),
       // The real row id, for the locks routes — they take a UUID rather than
       // the token, which cannot address a specific copy of an unlimited edition.
       // Owner-only for the same reason as isLocked.
-      ...(isOwner ? { userCtoonId: userCtoon.id, isLocked: isLockedCopy(userCtoon) } : {}),
+      ...(isOwner ? { userCtoonId: userCtoon.id, isLocked: isLockedCopy(userCtoon), canRecycle } : {}),
       isOwner,
       mintNumber: userCtoon.mintNumber ?? null,
       tradedCount: tradeCount,
@@ -209,6 +214,11 @@ export default defineEventHandler(async (event) => {
       releaseDate: ctoon.releaseDate,
       highestMint,
       quantity: effectiveQuantity,
+      // "In circulation" — totalMinted minus whatever's been recycled to Henry Orbit's Recyclon.
+      // Never derived by lowering totalMinted itself (see Ctoon.recyclonRecycledCount's own schema
+      // comment): this is purely a display number, real minting/cMart logic is untouched.
+      circulatingCount: getCirculatingCount(ctoon),
+      recyclonRecycledCount: ctoon.recyclonRecycledCount ?? 0,
       inCmart: ctoon.inCmart,
       price: ctoon.price,
       soundPath: ctoon.soundPath ?? null,

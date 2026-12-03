@@ -43,6 +43,9 @@
             Trade List ({{ tradeListCountDisplay }})
           </OrangeButton>
         </template>
+        <OrangeButton v-if="viewedOwner?.isReOrbitRecyclon" class="cz-wl-btn" :disabled="emptyPending" @click="emptyRecyclon">
+          {{ emptyPending ? 'Emptying…' : 'Empty' }}
+        </OrangeButton>
         <template v-for="(zone, i) in cz.zones" :key="i">
           <button
             v-if="!zoneLoading && (cz.buildMode || zone.toons.length > 0)"
@@ -1754,7 +1757,7 @@ async function loadZone(username, { keepActiveZone = false } = {}) {
     cz.value.activeZone    = sameZone && cz.value.zones?.[previousZone]
       ? previousZone
       : cz.value.mainZoneIndex
-    viewedOwner.value     = { username: data.ownerName, avatar: data.avatar, lastActivity: data.lastActivity ?? null, cMoon: data.cMoon ?? null, cMoonRankName: data.cMoonRankName ?? null, border: data.border ?? null, glow: data.glow ?? null }
+    viewedOwner.value     = { username: data.ownerName, avatar: data.avatar, lastActivity: data.lastActivity ?? null, cMoon: data.cMoon ?? null, cMoonRankName: data.cMoonRankName ?? null, border: data.border ?? null, glow: data.glow ?? null, isReOrbitRecyclon: !!data.isReOrbitRecyclon }
     applyHighlightFromQuery()
     isFavorited.value      = !!data.isFavorited
     loadCzoneSearchItems()
@@ -2135,6 +2138,22 @@ function eagerLoadMissingDimensions() {
       img.onerror = () => { outstanding-- }
       img.src = toon.assetPath
     }
+  }
+}
+
+// ── ReOrbit Recyclon: Empty ──────────────────────────────────────
+const emptyPending = ref(false)
+async function emptyRecyclon() {
+  if (emptyPending.value) return
+  emptyPending.value = true
+  try {
+    await $fetch('/api/czone/recyclon/empty', { method: 'POST' })
+    showSearchToast('Emptied! ♻️')
+    await loadZone(viewedUsername.value, { keepActiveZone: true })
+  } catch (err) {
+    showSearchToast(err?.data?.statusMessage || err?.statusMessage || 'Could not empty.', 'error')
+  } finally {
+    emptyPending.value = false
   }
 }
 

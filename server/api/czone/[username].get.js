@@ -6,6 +6,7 @@ import { prisma } from '@/server/prisma'
 import { getGlobalConfig, isCMoonCaptain, displayRankName } from '@/server/utils/cmoon'
 import { resolveBorderStyle, resolveGlowStyle } from '@/server/utils/czoneEffect'
 import { ogGtoonDisplay } from '~/server/utils/ogGtoonDisplay'
+import { getRecyclonUsername } from '@/server/utils/recyclonRecycle'
 
 function normalizeZones(layoutData, background, targetCount) {
   let zones = []
@@ -295,6 +296,9 @@ export default defineEventHandler(async (event) => {
     ownerId: user.id,
     avatar: user.avatar,
     ownerName: user.username,
+    // Lets the client show the Empty button without hardcoding the (admin-overridable via
+    // RECYCLON_USERNAME) account name itself.
+    isReOrbitRecyclon: user.username === getRecyclonUsername(),
     isBooster: user.isBooster,
     isFavorited,
     lastActivity: user.lastActivity ?? null,
