@@ -26,7 +26,14 @@ import {
   SPECIAL_ACTION, HIT_STREAK_THRESHOLD, shouldForcePityReward, forcePickOneReward, grantSummaryIsEmpty,
   isAttack, isBlock, pickEffectiveSpecialAttack, SPECIAL_ATTACK_SELECT, applySoloCleanseSelfHeal,
   pickEnemySpecialAttack, enemySpecialAttackRequiredHitStreak, rollCatchAttempt,
+  pickEffectiveElement, resolveElementalMultiplierPercent, detectElementShiftsCrossed,
 } from '@/server/utils/cmoonEnemyBattle'
+
+// Selected on both the enemy's own element and the player's chosenElement below — just
+// otherElementId/kind/value, the only shape resolveElementalMultiplierPercent ever reads (never
+// the full CMoonElementMatchup row, same "plain data in, plain data out" stance this whole file's
+// DB-free combat math takes).
+const ELEMENT_MATCHUPS_SELECT = { select: { otherElementId: true, kind: true, value: true } }
 
 // `user: { chosenSpecialAttack }` — this player's own special-attack choice (see
 // User.chosenSpecialAttackId), re-validated against CMoonSpecialAttack.playerChoice by
@@ -48,10 +55,34 @@ const BATTLE_INCLUDE = {
       // cmoonEnemyBattle.js) — when any exist, they ALWAYS win over the faction's shared
       // specialAttack above, "regardless of their faction's special attack."
       specialAttacks: { include: { specialAttack: true }, orderBy: { sortOrder: 'asc' } },
+      // This enemy's own cMoon Element (see CMoonElement/CMoonEnemyMember.elementId's own schema
+      // comments) — null unless an admin assigned one, in which case resolveElementalMultiplierPercent
+      // below reads its matchupsFrom to see if it's STRONG_AGAINST the player's own element.
+      element: { select: { id: true, matchupsFrom: ELEMENT_MATCHUPS_SELECT } },
+      // This member's own mid-fight element-shift rules (see CMoonEnemyElementShift's own schema
+      // comment) — detectElementShiftsCrossed below walks these every round to see if this
+      // battle's own currentElementId should move. Ordered so detectElementShiftsCrossed's own
+      // "last crossed row wins ties" rule is admin-controlled via sortOrder.
+      elementShifts: {
+        orderBy: { sortOrder: 'asc' },
+        include: { toElement: { select: { id: true, name: true, color: true, matchupsFrom: ELEMENT_MATCHUPS_SELECT } } },
+      },
     },
   },
   cMoon: { include: { specialAttack: true } },
-  user: { select: { chosenSpecialAttack: { select: SPECIAL_ATTACK_SELECT } } },
+  user: {
+    select: {
+      chosenSpecialAttack: { select: SPECIAL_ATTACK_SELECT },
+      // `playerChoice` selected here (not just assumed from the FK) so pickEffectiveElement can
+      // re-validate it live, same stance chosenSpecialAttack's own playerChoice re-check takes.
+      chosenElement: { select: { id: true, playerChoice: true, matchupsFrom: ELEMENT_MATCHUPS_SELECT } },
+    },
+  },
+  // This battle's own mid-fight element override, if a shift has already fired on an earlier
+  // round (see CMoonEnemyBattle.currentElementId's own schema comment) — null on a fight where
+  // nothing has shifted yet. Preferred over enemyMember.element everywhere this battle's own
+  // elemental math/display reads "the enemy's element" below.
+  currentElement: { select: { id: true, name: true, color: true, matchupsFrom: ELEMENT_MATCHUPS_SELECT } },
 }
 
 export default defineEventHandler(async (event) => {
@@ -163,6 +194,10 @@ export default defineEventHandler(async (event) => {
   let enemyHp = isSharedPool
     ? (await db.cMoonEnemyMember.findUnique({ where: { id: battle.enemyMemberId }, select: { currentHp: true } })).currentHp
     : battle.enemyHpRemaining
+  // Snapshotted BEFORE anything this round does to the enemy's HP — detectElementShiftsCrossed
+  // below needs the before/after pair for THIS round alone, same "before" snapshot
+  // cmoonRaidSocket.js's own closeRound takes (enemyHpBeforeRound) for the identical reason.
+  const enemyHpBeforeRound = enemyHp
 
   // Flat damage against the enemy, honoring SHARED_POOL's atomic concurrency rules — same
   // GREATEST-clamped conditional UPDATE a normal landed hit already used, reused here so a
@@ -266,6 +301,26 @@ export default defineEventHandler(async (event) => {
   // isBlock treat that as "neither attacks nor blocks", so this call can never ALSO score a lane
   // hit for the player on a special-attack round (no double-counting against totalEnemyDamage
   // below), while the enemy still rolls (and lands, if not paralyzed) normally. ───────────────
+  // Resolved ONCE per round from this battle's already-fetched enemyMember.element/
+  // user.chosenElement (see BATTLE_INCLUDE above) — not re-fetched, this battle's enemy and the
+  // player's own choice can't change mid-round. pickEffectiveElement re-validates playerChoice
+  // live, same stance pickEffectiveSpecialAttack already takes above.
+  const effectiveElement = pickEffectiveElement(battle.user?.chosenElement)
+  // The enemy's EFFECTIVE element for this round's own math — battle.currentElement (a
+  // CMoonEnemyElementShift that already fired on an earlier round) always wins over the member's
+  // own base element, same "override wins outright" stance CMoonEnemyMember.overrideMapId
+  // already takes for maps. Falls back to the member's own element when nothing has shifted yet.
+  const effectiveEnemyElementId = battle.currentElementId || battle.enemyMember.elementId
+  const effectiveEnemyElementMatchups = battle.currentElement?.matchupsFrom || battle.enemyMember.element?.matchupsFrom
+  const enemyToPlayerElementalPercent = resolveElementalMultiplierPercent({
+    attackerElementId: effectiveEnemyElementId, attackerMatchups: effectiveEnemyElementMatchups,
+    defenderElementId: effectiveElement?.id, defenderMatchups: effectiveElement?.matchupsFrom,
+  })
+  const playerToEnemyElementalPercent = resolveElementalMultiplierPercent({
+    attackerElementId: effectiveElement?.id, attackerMatchups: effectiveElement?.matchupsFrom,
+    defenderElementId: effectiveEnemyElementId, defenderMatchups: effectiveEnemyElementMatchups,
+  })
+
   const {
     roundEntry: roundCore, newPlayerHp, enemyHit, enemyBlocked, enemyDamage,
     newPlayerParalyzedTurns, newEnemyParalyzedTurns, newPlayerStamina,
@@ -273,6 +328,7 @@ export default defineEventHandler(async (event) => {
     playerAction, enemyMember: battle.enemyMember, playerHpRemaining: playerHp, playerMaxHp: battle.playerMaxHp,
     playerAtkBonus, enemyAtkBonus, playerParalyzedTurns, enemyParalyzedTurns,
     playerStamina, playerMaxStamina: battle.playerMaxStamina, blockCounterDamage,
+    enemyToPlayerElementalPercent, playerToEnemyElementalPercent,
   })
   playerHp = newPlayerHp
   playerParalyzedTurns = newPlayerParalyzedTurns
@@ -357,9 +413,39 @@ export default defineEventHandler(async (event) => {
   }
 
   const newEnemyHp = enemyHp
+
+  // ── Mid-fight element shift (CMoonEnemyElementShift) — evaluated AFTER this round's own HP
+  // change is final, same ordering as cmoonRaidSocket.js's own phase-breakpoint detection, so a
+  // shift that fires THIS round only starts affecting the elemental math (above) on the NEXT one,
+  // never retroactively changing a round that already resolved.
+  //
+  // SHARED_POOL ONLY: deliberately SKIPPED. currentElementId/firedElementShiftIds live on this
+  // per-player CMoonEnemyBattle row, but a SHARED_POOL member's own HP pool is read fresh every
+  // round (enemyHp above, straight off CMoonEnemyMember.currentHp) and shared across every
+  // player's own INDEPENDENT battle row against it. Letting each row detect-and-fire on its own
+  // would let different players watching the very same community boss see it shift to different
+  // elements at different moments — unlike every other per-row status field this battle already
+  // tracks independently (enemyAtkBonus, enemyParalyzedTurns, enemyHitStreak), a mismatched
+  // ELEMENT is directly visible on the shared ID-card badge, so this one mechanic stays off for
+  // this mode rather than shipping a visibly inconsistent shared fight. A SHARED_POOL member's
+  // own STATIC elementId (admin-assigned, never shifted) still applies and still displays
+  // identically for everyone, exactly as it did before this feature existed.
+  const { firedIds: elementShiftFiredIds, shift: elementShift } = isSharedPool
+    ? { firedIds: [], shift: null }
+    : detectElementShiftsCrossed(
+        battle.enemyMember.elementShifts || [],
+        { roundNumber: submittedRound, hpBefore: enemyHpBeforeRound, hpAfter: newEnemyHp, maxHp: battle.enemyMember.maxHp },
+        battle.firedElementShiftIds || [],
+      )
+  const firedElementShiftIds = elementShiftFiredIds.length
+    ? [...(battle.firedElementShiftIds || []), ...elementShiftFiredIds]
+    : (battle.firedElementShiftIds || [])
+  const currentElementId = elementShift ? elementShift.toElementId : battle.currentElementId
+
   const roundEntry = {
     round: submittedRound, ...roundCore,
     ...(specialEvents.length ? { specials: specialEvents } : {}),
+    ...(elementShift ? { elementShifted: { toElementName: elementShift.toElement?.name || null, toElementColor: elementShift.toElement?.color || null } } : {}),
   }
   const roundLog = [...(Array.isArray(battle.roundLog) ? battle.roundLog : []), roundEntry]
   const statMods = {
@@ -377,7 +463,7 @@ export default defineEventHandler(async (event) => {
   // an ordinary WIN. Falling through instead lands on that exact check: CATCH_ATTEMPT deals no
   // damage, so totalDamageDealt stays whatever it already was and this resolves as UNCREDITED.
   if (captured && !(isSharedPool && newEnemyHp <= 0)) {
-    const result = await resolveCapture(battle, roundLog, submittedRound, playerHp, newEnemyHp, totalDamageDealt, playerStamina)
+    const result = await resolveCapture(battle, roundLog, submittedRound, playerHp, newEnemyHp, totalDamageDealt, playerStamina, currentElementId, firedElementShiftIds)
     // The ONE global, universal-regardless-of-faction capture music track (see
     // GlobalGameConfig.cMoonEnemyCaptureMusicPath's own schema comment) — fetched here rather
     // than folded into serializeBattleForClient since it's only ever relevant at the exact
@@ -396,21 +482,21 @@ export default defineEventHandler(async (event) => {
     // UNCREDITED instead, with no reward/points/achievement/leaderboard credit — the team
     // already got full credit via whichever OTHER player's own battle actually landed the kill.
     if (totalDamageDealt > 0) {
-      const { battle: resultBattle, isFirstWinAgainstThisEnemy } = await resolveWin(battle, roundLog, submittedRound, playerHp, totalDamageDealt, playerStamina)
+      const { battle: resultBattle, isFirstWinAgainstThisEnemy } = await resolveWin(battle, roundLog, submittedRound, playerHp, totalDamageDealt, playerStamina, currentElementId, firedElementShiftIds)
       return { round: roundEntry, battle: serializeBattleForClient(resultBattle), isFirstWinAgainstThisEnemy }
     }
-    const uncredited = await resolveUncredited(battle, roundLog, submittedRound, playerHp, playerStamina)
+    const uncredited = await resolveUncredited(battle, roundLog, submittedRound, playerHp, playerStamina, currentElementId, firedElementShiftIds)
     return { round: roundEntry, battle: serializeBattleForClient(uncredited), isFirstWinAgainstThisEnemy: false }
   }
   if (playerHp <= 0) {
-    const result = await resolveLoss(battle, roundLog, submittedRound, newEnemyHp, totalDamageDealt, playerStamina)
+    const result = await resolveLoss(battle, roundLog, submittedRound, newEnemyHp, totalDamageDealt, playerStamina, currentElementId, firedElementShiftIds)
     return { round: roundEntry, battle: serializeBattleForClient(result) }
   }
   // Neither side reached 0 this round — under a pathological RNG streak (see this constant's own
   // comment) a battle could otherwise run indefinitely, one round per request, so cap it here the
   // same way an idle timeout does: no penalty, just ended.
   if (submittedRound + 1 >= MAX_ROUNDS_SAFETY) {
-    const result = await resolveAbandoned(battle, roundLog, submittedRound, playerHp, newEnemyHp, totalDamageDealt, playerStamina)
+    const result = await resolveAbandoned(battle, roundLog, submittedRound, playerHp, newEnemyHp, totalDamageDealt, playerStamina, currentElementId, firedElementShiftIds)
     return { round: roundEntry, battle: serializeBattleForClient(result) }
   }
 
@@ -418,7 +504,7 @@ export default defineEventHandler(async (event) => {
     where: { id: battleId },
     data: {
       roundNumber: submittedRound + 1, playerHpRemaining: playerHp, enemyHpRemaining: newEnemyHp, roundLog,
-      damageDealt: totalDamageDealt,
+      damageDealt: totalDamageDealt, currentElementId, firedElementShiftIds,
       ...statMods,
     },
     include: BATTLE_INCLUDE,
@@ -457,7 +543,7 @@ export async function filterForcePityCandidates(tx, userId, rewardRows) {
   return candidates
 }
 
-async function resolveWin(battle, roundLog, submittedRound, playerHpRemaining, damageDealt, playerStamina) {
+async function resolveWin(battle, roundLog, submittedRound, playerHpRemaining, damageDealt, playerStamina, currentElementId, firedElementShiftIds) {
   // Whether this player has ever beaten THIS SPECIFIC enemy member before — read before the
   // transaction below creates this win's own row, so it's naturally excluded from the count (no
   // off-by-one guard needed). Display-only (a "First victory!" toast — see
@@ -560,7 +646,7 @@ async function resolveWin(battle, roundLog, submittedRound, playerHpRemaining, d
       where: { id: battle.id },
       data: {
         status: 'RESOLVED', outcome: 'WIN', roundNumber: submittedRound + 1,
-        playerHpRemaining, enemyHpRemaining: 0, damageDealt, playerStamina,
+        playerHpRemaining, enemyHpRemaining: 0, damageDealt, playerStamina, currentElementId, firedElementShiftIds,
         roundLog, pointsAwarded, rewardsGranted, endedAt: new Date(), activeUserId: null,
       },
       include: BATTLE_INCLUDE,
@@ -596,7 +682,7 @@ async function resolveWin(battle, roundLog, submittedRound, playerHpRemaining, d
 // own comment) through the exact same rollEnemyRewards/buildGrantableReward/grantRewardInTx
 // pipeline resolveWin already uses, tagged 'CMOON_ENEMY_CAPTURE' so a captured-pack grant is
 // never mistaken for one earned by defeating the enemy.
-async function resolveCapture(battle, roundLog, submittedRound, playerHpRemaining, enemyHpRemaining, damageDealt, playerStamina) {
+async function resolveCapture(battle, roundLog, submittedRound, playerHpRemaining, enemyHpRemaining, damageDealt, playerStamina, currentElementId, firedElementShiftIds) {
   const captureRewardRows = await db.cMoonEnemyCaptureReward.findMany({
     where: { enemyMemberId: battle.enemyMemberId },
     include: { ctoon: { select: { quantity: true, name: true } } },
@@ -619,7 +705,7 @@ async function resolveCapture(battle, roundLog, submittedRound, playerHpRemainin
       where: { id: battle.id },
       data: {
         status: 'RESOLVED', outcome: 'CAPTURED', roundNumber: submittedRound + 1,
-        playerHpRemaining, enemyHpRemaining, damageDealt, playerStamina,
+        playerHpRemaining, enemyHpRemaining, damageDealt, playerStamina, currentElementId, firedElementShiftIds,
         roundLog, rewardsGranted, endedAt: new Date(), activeUserId: null,
       },
       include: BATTLE_INCLUDE,
@@ -633,7 +719,7 @@ async function resolveCapture(battle, roundLog, submittedRound, playerHpRemainin
   return txResult.updated
 }
 
-async function resolveLoss(battle, roundLog, submittedRound, enemyHpRemaining, damageDealt, playerStamina) {
+async function resolveLoss(battle, roundLog, submittedRound, enemyHpRemaining, damageDealt, playerStamina, currentElementId, firedElementShiftIds) {
   return db.$transaction(async (tx) => {
     // No cMoon to credit a loss to for a null-cMoonId battle — see resolveWin's pointsAwarded comment.
     if (battle.cMoonId) {
@@ -643,7 +729,7 @@ async function resolveLoss(battle, roundLog, submittedRound, enemyHpRemaining, d
       where: { id: battle.id },
       data: {
         status: 'RESOLVED', outcome: 'LOSS', roundNumber: submittedRound + 1,
-        playerHpRemaining: 0, enemyHpRemaining, damageDealt, playerStamina,
+        playerHpRemaining: 0, enemyHpRemaining, damageDealt, playerStamina, currentElementId, firedElementShiftIds,
         roundLog, endedAt: new Date(), activeUserId: null,
       },
       include: BATTLE_INCLUDE,
@@ -654,12 +740,12 @@ async function resolveLoss(battle, roundLog, submittedRound, enemyHpRemaining, d
 // MAX_ROUNDS_SAFETY was reached with neither side at 0 — ends the battle the same way the idle
 // timeout does (ABANDONED: no CMoon.battleLosses increment, no penalty — see that enum value's
 // own schema comment), just triggered by round count instead of elapsed time.
-async function resolveAbandoned(battle, roundLog, submittedRound, playerHpRemaining, enemyHpRemaining, damageDealt, playerStamina) {
+async function resolveAbandoned(battle, roundLog, submittedRound, playerHpRemaining, enemyHpRemaining, damageDealt, playerStamina, currentElementId, firedElementShiftIds) {
   return db.cMoonEnemyBattle.update({
     where: { id: battle.id },
     data: {
       status: 'RESOLVED', outcome: 'ABANDONED', roundNumber: submittedRound + 1,
-      playerHpRemaining, enemyHpRemaining, damageDealt, playerStamina,
+      playerHpRemaining, enemyHpRemaining, damageDealt, playerStamina, currentElementId, firedElementShiftIds,
       roundLog, endedAt: new Date(), activeUserId: null,
     },
     include: BATTLE_INCLUDE,
@@ -677,12 +763,12 @@ async function resolveAbandoned(battle, roundLog, submittedRound, playerHpRemain
 // - Not ABANDONED: that outcome's existing client copy ("the fight timed out") would be a flat
 //   lie here — nothing timed out, the enemy is genuinely dead.
 // Same "ends clean, no penalty, no further side effects" shape as resolveAbandoned otherwise.
-async function resolveUncredited(battle, roundLog, submittedRound, playerHpRemaining, playerStamina) {
+async function resolveUncredited(battle, roundLog, submittedRound, playerHpRemaining, playerStamina, currentElementId, firedElementShiftIds) {
   return db.cMoonEnemyBattle.update({
     where: { id: battle.id },
     data: {
       status: 'RESOLVED', outcome: 'UNCREDITED', roundNumber: submittedRound + 1,
-      playerHpRemaining, enemyHpRemaining: 0, damageDealt: 0, playerStamina,
+      playerHpRemaining, enemyHpRemaining: 0, damageDealt: 0, playerStamina, currentElementId, firedElementShiftIds,
       roundLog, endedAt: new Date(), activeUserId: null,
     },
     include: BATTLE_INCLUDE,

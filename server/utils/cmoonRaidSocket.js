@@ -84,7 +84,14 @@ import {
   buildGrantableReward, isValidPlayerSubmittedAction, rollEnemyAction, rollEnemyRewards,
   SPECIAL_ACTION, PARALYZED_ACTION, HIT_STREAK_THRESHOLD, mergeTauntPools,
   pickEffectiveSpecialAttack, SPECIAL_ATTACK_SELECT, pickWeightedSpecialAttack,
+  pickEffectiveElement, resolveElementalMultiplierPercent, detectElementShiftsCrossed,
 } from './cmoonEnemyBattle.js'
+
+// Selected on both the boss's own element (cmoonraid:start) and each participant's own
+// chosenElement (loadParticipantProfile) — just otherElementId/kind/value, the only shape
+// resolveElementalMultiplierPercent ever reads, same "plain data in, plain data out" stance this
+// whole combat-math pipeline already takes.
+const ELEMENT_MATCHUPS_SELECT = { select: { otherElementId: true, kind: true, value: true } }
 import { resolveMemberSoundPaths, RAID_ROUND_LIMIT_MIN, RAID_ROUND_LIMIT_MAX } from './cmoonEnemy.js'
 import { resolveMapForRaid } from './cmoonEnemyMap.js'
 import { markEnemyOfferAccepted } from './cmoonEnemyAnalytics.js'
@@ -94,6 +101,8 @@ import {
   checkRaidBossAvailability, applyRaidSpecialAttack, applyReflectDamage, applySiphonHealth, participantCMoonId, raidCMoonIds, raidPartyLabel,
   splitRaidPoints, rankTierLevel, publicParticipantTeam, buildRaidLobby, rollWindUpMove,
   effectiveHitStreakThreshold,
+  detectPhaseBreakpointsCrossed, applyPhaseEscalation, countLandedPartyHits, shouldEnrageTrigger, applyEnrageEscalation,
+  isUltimateFireRound, isUltimateTelegraphRound, shouldTeamComboTrigger, detectMilestonesCrossed,
 } from './cmoonEnemyRaid.js'
 import * as raidRedis from './cmoonRaidRedisState.js'
 import { buildRaidBattleReport } from './cmoonRaidBattleReport.js'
@@ -324,6 +333,11 @@ function publicRaidView(raid) {
     startedAt: raid.startedAt,
     enemyName: raid.enemyName,
     enemyImagePath: raid.enemyImagePath,
+    // The boss's own cMoon Element badge (see CMoonElement's own schema comment) — name/color
+    // only, for the ID-card display; null for a boss with none assigned, same as every other
+    // optional cosmetic field here.
+    enemyElementName: raid.enemyStats.elementName || null,
+    enemyElementColor: raid.enemyStats.elementColor || null,
     // Snapshotted once at creation (see the `raid` object's own shape comment below) — six
     // optional battle sounds (already resolved against the faction's own defaults, see
     // resolveMemberSoundPaths) plus the faction's looping battle music, so the raid page can give
@@ -410,6 +424,28 @@ function publicRaidView(raid) {
     // it client-side" (see CMoonEnemyMap.fogOfWarEnabled's own schema comment); the telegraph's
     // bonus payoff logic in closeRound is unaffected, only its visibility here.
     currentWindUp: (raid.currentWindUp && !raid.mapFogOfWarEnabled) ? { message: raid.currentWindUp.message, direction: raid.currentWindUp.direction } : null,
+    // Raid "epic feel" state (see cmoonEnemyRaid.js's own header comment on all seven mechanics) —
+    // only ever sent for the mechanics an admin actually turned on for this boss, same "an
+    // inactive toggle costs nothing extra, not even in the payload" spirit windUpMoves takes above.
+    // Lets a client that just loaded/reconnected mid-raid render the right meters/banners
+    // immediately, rather than waiting for the next round's own broadcast to populate them.
+    phases: raid.raidPhasesEnabled ? {
+      firedCount: raid.phasesFired.length,
+      staggerActive: raid.phaseStaggerTurnsRemaining > 0,
+      staggerTurnsRemaining: raid.phaseStaggerTurnsRemaining,
+    } : null,
+    momentum: raid.raidMomentumEnabled ? {
+      hitsAccumulated: raid.momentumHitsAccumulated,
+      hitsToCharge: raid.raidMomentumHitsToCharge,
+      active: raid.momentumTurnsRemaining > 0,
+      turnsRemaining: raid.momentumTurnsRemaining,
+    } : null,
+    enrageActive: raid.raidEnrageEnabled ? !!raid.enrageTriggered : false,
+    // Only the TELEGRAPH is ever surfaced in advance (same "this is SUPPOSED to be visible before
+    // it resolves" exception currentWindUp's own comment above already carves out) — whether it
+    // fires THIS round shows up for real in that round's own roundResolved broadcast instead, same
+    // as every other round-scoped event (teamCombo, momentumCharged, enrageTriggered, etc.).
+    ultimateTelegraphActive: raid.raidUltimateEnabled ? !!raid.ultimateTelegraphActive : false,
     // The map resolved for this raid (see resolveMapForRaid in server/utils/cmoonEnemyMap.js),
     // snapshotted once at creation — null only for a raid that predates this feature. The
     // client's own CMoonEnemyMapBackground/CMoonEnemyMapInfoModal read this; fogOfWarEnabled is
@@ -558,15 +594,18 @@ async function loadParticipantProfile(userId, cMoonId) {
       where: { id: cMoonId },
       select: { id: true, name: true, color: true, avatarPath: true, specialAttack: true, isPrestigeCMoon: true },
     }),
-    // Also selects chosenSpecialAttack here (merged into the SAME User row lookup rather than a
-    // second findUnique via resolveEffectiveSpecialAttack in cmoon.js) — one query per
-    // participant on every raid join/start instead of two.
+    // Also selects chosenSpecialAttack/chosenElement here (merged into the SAME User row lookup
+    // rather than separate findUniques) — one query per participant on every raid join/start
+    // instead of two or three.
     db.user.findUnique({
       where: { id: userId },
       select: {
         currentCMoonRank: { select: { name: true, cMoonId: true, tierId: true, tier: { select: { name: true } } } },
         chosenSpecialAttack: { select: SPECIAL_ATTACK_SELECT },
         prestigeLevel: true,
+        // `playerChoice` selected so pickEffectiveElement can re-validate it live below, same
+        // stance chosenSpecialAttack's own playerChoice re-check already takes.
+        chosenElement: { select: { id: true, playerChoice: true, matchupsFrom: ELEMENT_MATCHUPS_SELECT } },
       },
     }),
     loadRankTiers().catch(() => []),
@@ -583,6 +622,12 @@ async function loadParticipantProfile(userId, cMoonId) {
   // assigned special, exactly like the solo battle now resolves it (see pickEffectiveSpecialAttack
   // in server/utils/cmoonEnemyBattle.js). Snapshotted once here, same as the rest of this profile.
   const specialAttack = pickEffectiveSpecialAttack(user?.chosenSpecialAttack, cMoon.specialAttack)
+  // This participant's own effective cMoon Element — their own chosen one if it's still
+  // playerChoice-enabled, else none at all (see pickEffectiveElement's own comment on why there
+  // is no cMoon-level fallback the way specialAttack has one). Snapshotted once here, same as
+  // the rest of this profile, so a mid-raid change to the player's own choice never retroactively
+  // changes an already-joined raid's math.
+  const effectiveElement = pickEffectiveElement(user?.chosenElement)
   return {
     cMoonId: cMoon.id,
     cMoonName: cMoon.name,
@@ -603,6 +648,8 @@ async function loadParticipantProfile(userId, cMoonId) {
     rankTierLevel: rank ? rankTierLevel(tiers, rank.tierId) : 0,
     rankTierCount: tiers.length,
     specialAttack: specialAttack || null,
+    elementId: effectiveElement?.id || null,
+    elementMatchups: effectiveElement?.matchupsFrom || [],
   }
 }
 
@@ -663,6 +710,11 @@ function addParticipant(raid, { userId, username, isInitiator, maxHp, profile = 
     cMoonIsPrestige: false, prestigeLevel: 0,
     rankName: null, rankTierName: null, rankTierLevel: 0, rankTierCount: 0,
     specialAttack: null,
+    // This participant's own effective cMoon Element (see loadParticipantProfile's own comment) —
+    // null/[] here is the correct default for a profile that somehow carries neither (never
+    // expected once this feature ships, same defensive-default stance every other field above
+    // already takes).
+    elementId: null, elementMatchups: [],
     ...(profile || {}),
   })
   raidByUser.set(userId, raid.id)
@@ -708,6 +760,12 @@ function openRound(io, raid) {
     raid.currentEnemyAction = rollEnemyAction(raid.enemyStats.attackChancePercent)
     raid.currentWindUp = null
   }
+  // Ultimate telegraph/fire (see cmoonEnemyRaid.js's own header comment on mechanic #4) —
+  // evaluated against the round that's ABOUT TO OPEN, not the one that just closed, so the
+  // warning banner is visible to the party while they're still choosing actions for it, and the
+  // AoE itself (applied in closeRound) lands on the exact round this flagged as the fire round.
+  raid.ultimateTelegraphActive = !!raid.raidUltimateEnabled && isUltimateTelegraphRound(raid.roundNumber, raid.raidUltimateEveryRounds, raid.raidUltimateTelegraphRounds)
+  raid.ultimateFiresThisRound = !!raid.raidUltimateEnabled && isUltimateFireRound(raid.roundNumber, raid.raidUltimateEveryRounds)
   raid.roundDeadlineAt = Date.now() + ROUND_TIMEOUT_SECONDS * 1000
   for (const p of raid.participants.values()) {
     if (!p.knockedOutAt) p.pendingAction = null
@@ -972,6 +1030,11 @@ async function closeRound(io, raid) {
   if (raid.status !== 'IN_PROGRESS' || raid.resolving) return
   raid.resolving = true
   try {
+    // Snapshot BEFORE anything this round touches raid.enemyHpRemaining — phase breakpoints (#1)
+    // and milestones (#7) are evaluated against the boss's TOTAL drop across the whole round
+    // (specials, lane exchange, map ticks, the ultimate's own hit if any), not any one mechanism
+    // in isolation, so this is read once here and compared against the final value at step 4.6.
+    const enemyHpBeforeRound = raid.enemyHpRemaining
     const alive = aliveParticipants(raid)
     // A straggler who never acted before the deadline is auto-filled with a uniform-random
     // action (see this file's own header comment) so they can never freeze the round forever.
@@ -1028,6 +1091,12 @@ async function closeRound(io, raid) {
     // same closeRound call, so a plain local is enough. Excludes a cast that missed its own
     // accuracy roll (event.missed) — a shield that failed to go off protects nobody.
     const partyShielded = specialEvents.some(s => s.effectType === 'SHIELD_PARTY' && s.side === 'PLAYER' && !s.missed)
+    // Same "read back out of this round's own specialEvents" mechanism as partyShielded just
+    // above, and the same non-stacking "first processed wins" rule REFLECT_DAMAGE/SIPHON_HEALTH
+    // already follow (see TAUNT's own schema comment) — `.find` naturally honors that since
+    // specialEvents is pushed in step 1's own participant join-order loop. A cast that missed its
+    // own accuracy roll protects nobody, same exclusion partyShielded's own filter uses.
+    const tauntedUserId = specialEvents.find(s => s.effectType === 'TAUNT' && s.side === 'PLAYER' && !s.missed)?.userId || null
 
     // ── 2. This round's lane exchange — every alive participant's OWN action (SPECIAL_ACTION
     // counts as neither attacking nor blocking, same as solo — see isAttack/isBlock in
@@ -1042,19 +1111,42 @@ async function closeRound(io, raid) {
     const { enemyAction, perParticipant, enemyDamageDealt } = resolveRaidRound({
       enemyAction: effectiveEnemyAction,
       enemyMember: raid.enemyStats,
+      // playerToEnemyElementalPercent/enemyToPlayerElementalPercent (see resolveRaidRound's own
+      // comment) are resolved HERE, per participant, rather than once for the whole round — the
+      // boss has exactly one element (raid.enemyStats), but different party members can have
+      // chosen entirely different ones, so the same boss attack can land harder on one
+      // participant than another in the very same round.
       participants: alive.map(p => ({
         userId: p.userId,
         action: partyParalyzedThisRound ? PARALYZED_ACTION : p.pendingAction,
         hpRemaining: p.hpRemaining, maxHp: p.maxHp,
+        playerToEnemyElementalPercent: resolveElementalMultiplierPercent({
+          attackerElementId: p.elementId, attackerMatchups: p.elementMatchups,
+          defenderElementId: raid.enemyStats.elementId, defenderMatchups: raid.enemyStats.elementMatchups,
+        }),
+        enemyToPlayerElementalPercent: resolveElementalMultiplierPercent({
+          attackerElementId: raid.enemyStats.elementId, attackerMatchups: raid.enemyStats.elementMatchups,
+          defenderElementId: p.elementId, defenderMatchups: p.elementMatchups,
+        }),
       })),
       // Effective bonus = the permanent component (LOWER_OPPONENT_ATTACK only, stacking) plus
       // whichever attack-raise buff is currently active (RAISE_ALLY_ATTACK, non-stacking, cleared
       // once its own turns-remaining counter below hits 0) — see raid.partyAtkRaiseAmount's own
       // shape comment for why these are tracked separately rather than folded into
       // partyAtkBonus/enemyAtkBonus directly.
-      partyAtkBonus: raid.partyAtkBonus + (raid.partyAtkRaiseTurnsRemaining > 0 ? raid.partyAtkRaiseAmount : 0),
+      // Three more additive-only contributions layer on here, same "named from each side's own
+      // perspective" convention as the two above — never conflated with partyAtkRaiseAmount's own
+      // non-stacking pair, since all three of these have entirely independent lifecycles:
+      // raidDamageBonus (#6) is a flat admin-set constant for the whole fight; the stagger bonus
+      // (#1) and momentum bonus (#2) are each gated on their own turns-remaining counter, set by
+      // this same function in a PRIOR round (see step 4.6 below) and decremented just below.
+      partyAtkBonus: raid.partyAtkBonus + (raid.partyAtkRaiseTurnsRemaining > 0 ? raid.partyAtkRaiseAmount : 0)
+        + (raid.raidDamageBonus || 0)
+        + (raid.phaseStaggerTurnsRemaining > 0 ? raid.raidPhaseStaggerDamageBonus : 0)
+        + (raid.momentumTurnsRemaining > 0 ? raid.raidMomentumDamageBonus : 0),
       enemyAtkBonus: raid.enemyAtkBonus + (raid.enemyAtkRaiseTurnsRemaining > 0 ? raid.enemyAtkRaiseAmount : 0),
       partyShielded,
+      tauntedUserId,
     })
 
     const roundInfo = { enemyAction, perParticipant, enemyDamageDealt }
@@ -1138,6 +1230,29 @@ async function closeRound(io, raid) {
       if (raid.enemyPoisonTurnsRemaining <= 0) raid.enemyPoisonAmount = 0
     }
     raid.enemyHpRemaining = Math.max(0, raid.enemyHpRemaining - enemyDamageDealt)
+    // 5. Team-combo burst — evaluated off the SAME perParticipant rows the lane exchange just
+    // produced, so "landed a hit" means exactly what it means for momentum's own tally below:
+    // this round's resolveRaidRound result, nothing from an earlier round. Paid out directly here
+    // (added to the shared pool alongside enemyDamageDealt) rather than folded into partyAtkBonus
+    // — unlike the stagger/momentum bonuses, this is a one-shot burst for a round that already
+    // happened, not a buff that needs to carry into future rounds.
+    let teamComboTriggered = false
+    if (raid.raidTeamComboEnabled && shouldTeamComboTrigger(perParticipant, raid.raidTeamComboMinHitters)) {
+      raid.enemyHpRemaining = Math.max(0, raid.enemyHpRemaining - raid.raidTeamComboBonusDamage)
+      teamComboTriggered = true
+    }
+    // 2. Momentum/overdrive meter — accumulates every round regardless of whether it's currently
+    // active (a charge banked while already charged simply refreshes the window below, it's never
+    // wasted), using the same "landed a hit on the boss" tally team combo just used.
+    let momentumCharged = false
+    if (raid.raidMomentumEnabled) {
+      raid.momentumHitsAccumulated += countLandedPartyHits(perParticipant)
+      if (raid.momentumHitsAccumulated >= raid.raidMomentumHitsToCharge) {
+        raid.momentumHitsAccumulated = 0
+        raid.momentumTurnsRemaining = raid.raidMomentumDurationRounds
+        momentumCharged = true
+      }
+    }
     if (raid.enemyParalyzedTurns > 0) raid.enemyParalyzedTurns -= 1
     if (raid.partyParalyzedTurns > 0) raid.partyParalyzedTurns -= 1
     // Same "decrements the round it was just consulted in" semantics as the paralyze counters
@@ -1152,6 +1267,11 @@ async function closeRound(io, raid) {
       raid.enemyAtkRaiseTurnsRemaining -= 1
       if (raid.enemyAtkRaiseTurnsRemaining <= 0) raid.enemyAtkRaiseAmount = 0
     }
+    // Same "decrements the round it was just consulted in" semantics as the two counters above —
+    // both were already read (if >0) into THIS round's partyAtkBonus back at step 2, so decrementing
+    // here, same as them, never shortchanges the round that just used the bonus.
+    if (raid.phaseStaggerTurnsRemaining > 0) raid.phaseStaggerTurnsRemaining -= 1
+    if (raid.momentumTurnsRemaining > 0 && !momentumCharged) raid.momentumTurnsRemaining -= 1
 
     // ── 2.5. Resolve any player-cast Reflect Damage / Siphon Health queued in step 1 — now that
     // this round's real outcome (`roundInfo`, built above right after step 2) is known. Must run
@@ -1241,6 +1361,72 @@ async function closeRound(io, raid) {
       if (raid.mapHealAffectsPlayers || raid.mapHealAffectsEnemies) mapTicks.push({ type: 'HEAL', amount: raid.mapHealAmount })
     }
 
+    // ── 4.6. Raid "epic feel" mechanics (see cmoonEnemyRaid.js's own header comment on all seven)
+    // — deliberately the LAST HP-mutating step this round, same ordering discipline as the map
+    // tick just above: the ultimate's own hit (#4) must land before phase (#1) and milestone (#7)
+    // detection reads the round's FINAL HP, and enrage (#3) is independent of HP entirely so its
+    // own position here is only "after everything else is settled, before the log is built." ───
+    let ultimateFired = null
+    if (raid.ultimateFiresThisRound) {
+      for (const p of aliveParticipants(raid)) {
+        p.hpRemaining = Math.max(0, p.hpRemaining - raid.raidUltimateBaseDamage)
+        if (p.hpRemaining <= 0) p.knockedOutAt = Date.now()
+      }
+      ultimateFired = { amount: raid.raidUltimateBaseDamage }
+    }
+    raid.ultimateTelegraphActive = false
+    raid.ultimateFiresThisRound = false
+
+    let enrageTriggeredNow = false
+    if (raid.raidEnrageEnabled && shouldEnrageTrigger(raid.roundNumber, raid.raidEnrageAfterRounds, raid.enrageTriggered)) {
+      applyEnrageEscalation(raid)
+      raid.enrageTriggered = true
+      enrageTriggeredNow = true
+    }
+
+    let phasesCrossedNow = []
+    if (raid.raidPhasesEnabled) {
+      phasesCrossedNow = detectPhaseBreakpointsCrossed(enemyHpBeforeRound, raid.enemyHpRemaining, raid.enemyStats.maxHp, raid.phasesFired)
+      for (const bp of phasesCrossedNow) {
+        raid.phasesFired.push(bp)
+        applyPhaseEscalation(raid)
+      }
+      // Set ONCE even if this round crossed more than one breakpoint — the stagger window isn't
+      // additive per breakpoint, it's simply "active for raidPhaseStaggerRounds starting now."
+      if (phasesCrossedNow.length) raid.phaseStaggerTurnsRemaining = raid.raidPhaseStaggerRounds
+    }
+
+    let milestonesCrossedNow = []
+    if (raid.raidMilestonesEnabled) {
+      milestonesCrossedNow = detectMilestonesCrossed(enemyHpBeforeRound, raid.enemyHpRemaining, raid.enemyStats.maxHp, raid.milestonesFired)
+      for (const bp of milestonesCrossedNow) raid.milestonesFired.push(bp)
+    }
+
+    // Mid-fight element shift (CMoonEnemyElementShift) — see detectElementShiftsCrossed's own
+    // comment. Unlike the 7 toggleable mechanics above, there's no separate enable flag: an empty
+    // raid.elementShifts list (no rows configured) is itself the off state, same as every other
+    // admin-authored row list (special attacks, wind-up moves). Mutates raid.enemyStats IN PLACE
+    // — same convention applyPhaseEscalation already uses — so every other place this raid's own
+    // elemental math/display reads raid.enemyStats.elementId/elementName/elementColor/
+    // elementMatchups (the participants map above, publicRaidView) picks up the change for free,
+    // starting NEXT round (this round's own damage already used whatever the element was before).
+    let elementShiftedNow = null
+    if (raid.elementShifts?.length) {
+      const { firedIds, shift } = detectElementShiftsCrossed(
+        raid.elementShifts,
+        { roundNumber: raid.roundNumber, hpBefore: enemyHpBeforeRound, hpAfter: raid.enemyHpRemaining, maxHp: raid.enemyStats.maxHp },
+        raid.firedElementShiftIds,
+      )
+      if (firedIds.length) raid.firedElementShiftIds.push(...firedIds)
+      if (shift) {
+        raid.enemyStats.elementId = shift.toElement.id
+        raid.enemyStats.elementName = shift.toElement.name
+        raid.enemyStats.elementColor = shift.toElement.color
+        raid.enemyStats.elementMatchups = shift.toElement.matchupsFrom || []
+        elementShiftedNow = { toElementName: shift.toElement.name, toElementColor: shift.toElement.color }
+      }
+    }
+
     raid.roundLog.push({
       round: raid.roundNumber, enemyAction, enemyDamageDealt,
       enemyHpRemaining: raid.enemyHpRemaining,
@@ -1249,6 +1435,13 @@ async function closeRound(io, raid) {
       ...(specialEvents.length ? { specials: specialEvents } : {}),
       ...(windUpBonus ? { windUpBonus } : {}),
       ...(mapTicks.length ? { mapTicks } : {}),
+      ...(teamComboTriggered ? { teamCombo: { bonusDamage: raid.raidTeamComboBonusDamage } } : {}),
+      ...(momentumCharged ? { momentumCharged: true } : {}),
+      ...(ultimateFired ? { ultimateFired } : {}),
+      ...(enrageTriggeredNow ? { enrageTriggered: true } : {}),
+      ...(phasesCrossedNow.length ? { phasesCrossed: phasesCrossedNow } : {}),
+      ...(milestonesCrossedNow.length ? { milestonesCrossed: milestonesCrossedNow } : {}),
+      ...(elementShiftedNow ? { elementShifted: elementShiftedNow } : {}),
     })
 
     // AFK kicks happen AFTER this round's own log/broadcast data is built (above) but BEFORE the
@@ -1262,7 +1455,13 @@ async function closeRound(io, raid) {
     const nextRoundNumber = raid.roundNumber + 1
 
     broadcast(io, raid, EV('roundResolved'), {
-      round: { roundNumber: raid.roundNumber, enemyAction, enemyDamageDealt, participants: perParticipant, specials: specialEvents, windUpBonus, mapTicks },
+      round: {
+        roundNumber: raid.roundNumber, enemyAction, enemyDamageDealt, participants: perParticipant, specials: specialEvents, windUpBonus, mapTicks,
+        teamCombo: teamComboTriggered ? { bonusDamage: raid.raidTeamComboBonusDamage } : null,
+        momentumCharged, ultimateFired, enrageTriggered: enrageTriggeredNow,
+        phasesCrossed: phasesCrossedNow, milestonesCrossed: milestonesCrossedNow,
+        elementShifted: elementShiftedNow,
+      },
     })
     // Skipped for a PRIVATE raid — see postRaidRecap's own comment; a live round-by-round feed to
     // the cMoon's public Discord channel would defeat "never announced anywhere but its own URL"
@@ -1569,7 +1768,12 @@ export async function restoreCMoonRaids() {
     raid.participants = new Map(raid.participants.map(p => ([
       p.userId, {
         hitStreak: 0, specialCharged: false, isCaptain: false, poisonAmount: 0, poisonTurnsRemaining: 0,
-        consecutiveAfkRounds: 0, ...p,
+        consecutiveAfkRounds: 0,
+        // Predates the Element feature -> null/[] is the correct backfill (an old snapshot's
+        // participant never had a chosen element in the first place) — same defensive-default
+        // reasoning every other field in this object already follows.
+        elementId: null, elementMatchups: [],
+        ...p,
         // A snapshot from before cross-cMoon raids has no per-participant special; every member
         // was then on the initiator's cMoon, so theirs IS raid.cMoonSpecialAttack.
         specialAttack: 'specialAttack' in p ? p.specialAttack : (raid.cMoonSpecialAttack ?? null),
@@ -1658,6 +1862,43 @@ export async function restoreCMoonRaids() {
     raid.mapHealAffectsPlayers ??= true
     raid.mapHealAffectsEnemies ??= true
     raid.mapFogOfWarEnabled ??= false
+    // Raid "epic feel" toggle fields — predates this feature entirely for a raid snapshotted
+    // before it shipped, so every config defaults to off/zero (no escalation, no bonus, nothing
+    // fires) and every runtime counter starts exactly where a freshly-created raid's own would.
+    raid.raidPhasesEnabled ??= false
+    raid.raidPhaseAttackChanceStep ??= 10
+    raid.raidPhaseBaseDamageStep ??= 1
+    raid.raidPhaseStaggerRounds ??= 2
+    raid.raidPhaseStaggerDamageBonus ??= 1
+    raid.phasesFired ??= []
+    raid.phaseStaggerTurnsRemaining ??= 0
+    raid.raidMomentumEnabled ??= false
+    raid.raidMomentumHitsToCharge ??= 15
+    raid.raidMomentumDamageBonus ??= 1
+    raid.raidMomentumDurationRounds ??= 5
+    raid.momentumHitsAccumulated ??= 0
+    raid.momentumTurnsRemaining ??= 0
+    raid.raidEnrageEnabled ??= false
+    raid.raidEnrageAfterRounds ??= 25
+    raid.raidEnrageAttackChanceStep ??= 15
+    raid.raidEnrageBaseDamageStep ??= 1
+    raid.enrageTriggered ??= false
+    raid.raidUltimateEnabled ??= false
+    raid.raidUltimateEveryRounds ??= 12
+    raid.raidUltimateBaseDamage ??= 2
+    raid.raidUltimateTelegraphRounds ??= 1
+    raid.ultimateTelegraphActive ??= false
+    raid.ultimateFiresThisRound ??= false
+    raid.raidTeamComboEnabled ??= false
+    raid.raidTeamComboMinHitters ??= 3
+    raid.raidTeamComboBonusDamage ??= 2
+    raid.raidDamageBonus ??= 0
+    raid.raidMilestonesEnabled ??= false
+    raid.milestonesFired ??= []
+    // A raid predating this feature (or a restored snapshot taken before an admin added any rows)
+    // simply has nothing configured — same "empty list is the off state" stance as windUpMoves.
+    raid.elementShifts ??= []
+    raid.firedElementShiftIds ??= []
     // Predates this toggle -> solo queueing was unconditionally allowed back then, so true (not
     // false) is the correct backfill, same "preserve old behavior" reasoning as isPrivate ??= false
     // above preserving "never private" for an old snapshot.
@@ -1719,6 +1960,18 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
           // This member's OWN special-attack overrides — when any exist, they ALWAYS win over the
           // faction's shared specialAttack above (see pickRaidEnemySpecialAttack).
           specialAttacks: { include: { specialAttack: true }, orderBy: { sortOrder: 'asc' } },
+          // This boss's own cMoon Element (see CMoonEnemyMember.elementId's own schema comment) —
+          // null unless an admin assigned one.
+          element: { select: { id: true, name: true, color: true, matchupsFrom: ELEMENT_MATCHUPS_SELECT } },
+          // This boss's own mid-fight element-shift rules (see CMoonEnemyElementShift's own schema
+          // comment) — snapshotted onto raid.elementShifts below, which closeRound's own
+          // detectElementShiftsCrossed call walks every round to see if raid.enemyStats.elementId
+          // should move. Ordered so that function's own "last crossed row wins ties" rule is
+          // admin-controlled via sortOrder.
+          elementShifts: {
+            orderBy: { sortOrder: 'asc' },
+            include: { toElement: { select: { id: true, name: true, color: true, matchupsFrom: ELEMENT_MATCHUPS_SELECT } } },
+          },
         },
       })
       if (!enemyMember || !enemyMember.active || !enemyMember.faction.active) {
@@ -1803,7 +2056,22 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
           // Display-only for the lobby ("requires N prior wins"); the real gate is re-checked
           // against the database in loadEligibility on every join.
           minPriorDefeats: enemyMember.minPriorDefeats || 0,
+          // This boss's own cMoon Element — name/color are display-only (the ID card badge,
+          // see publicRaidView), elementId/elementMatchups feed closeRound's own
+          // resolveElementalMultiplierPercent call every round. null/[] (an undefined elementId
+          // behaves identically — resolveElementalMultiplierPercent treats either as "no
+          // element") for a boss with none assigned, same as before this feature existed.
+          elementId: enemyMember.element?.id || null,
+          elementName: enemyMember.element?.name || null,
+          elementColor: enemyMember.element?.color || null,
+          elementMatchups: enemyMember.element?.matchupsFrom || [],
         },
+        // This boss's own mid-fight element-shift rules, snapshotted at creation (see
+        // CMoonEnemyElementShift's own schema comment) — closeRound's own detectElementShiftsCrossed
+        // call walks these every round; firedElementShiftIds is the fire-once backstop, same
+        // "don't flicker on a later heal-back" reasoning phasesFired already relies on below.
+        elementShifts: enemyMember.elementShifts || [],
+        firedElementShiftIds: [],
         status: 'FORMING', enemyHpRemaining: enemyMember.maxHp, roundNumber: 1,
         currentEnemyAction: null, roundDeadlineAt: null,
         joinDeadlineAt: Date.now() + raidJoinWindowMs,
@@ -1904,6 +2172,42 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
         mapHealAffectsPlayers: resolvedMap ? !!resolvedMap.healAffectsPlayers : true,
         mapHealAffectsEnemies: resolvedMap ? !!resolvedMap.healAffectsEnemies : true,
         mapFogOfWarEnabled: !!resolvedMap?.fogOfWarEnabled,
+        // ── Raid "epic feel" toggles (see cmoonEnemyRaid.js's own header comment on all seven
+        // mechanics, and CMoonEnemyMember's own raid* columns for each config's schema comment) —
+        // every admin-tunable knob is snapshotted here, once, same "an admin edit mid-raid never
+        // retroactively changes a raid already FORMING/IN_PROGRESS" discipline as every other
+        // config value above. Runtime state (phasesFired, momentum/stagger counters, etc.) starts
+        // fresh for every new raid — never carried over from a previous fight against this boss.
+        raidPhasesEnabled: !!enemyMember.raidPhasesEnabled,
+        raidPhaseAttackChanceStep: enemyMember.raidPhaseAttackChanceStep,
+        raidPhaseBaseDamageStep: enemyMember.raidPhaseBaseDamageStep,
+        raidPhaseStaggerRounds: enemyMember.raidPhaseStaggerRounds,
+        raidPhaseStaggerDamageBonus: enemyMember.raidPhaseStaggerDamageBonus,
+        phasesFired: [],
+        phaseStaggerTurnsRemaining: 0,
+        raidMomentumEnabled: !!enemyMember.raidMomentumEnabled,
+        raidMomentumHitsToCharge: enemyMember.raidMomentumHitsToCharge,
+        raidMomentumDamageBonus: enemyMember.raidMomentumDamageBonus,
+        raidMomentumDurationRounds: enemyMember.raidMomentumDurationRounds,
+        momentumHitsAccumulated: 0,
+        momentumTurnsRemaining: 0,
+        raidEnrageEnabled: !!enemyMember.raidEnrageEnabled,
+        raidEnrageAfterRounds: enemyMember.raidEnrageAfterRounds,
+        raidEnrageAttackChanceStep: enemyMember.raidEnrageAttackChanceStep,
+        raidEnrageBaseDamageStep: enemyMember.raidEnrageBaseDamageStep,
+        enrageTriggered: false,
+        raidUltimateEnabled: !!enemyMember.raidUltimateEnabled,
+        raidUltimateEveryRounds: enemyMember.raidUltimateEveryRounds,
+        raidUltimateBaseDamage: enemyMember.raidUltimateBaseDamage,
+        raidUltimateTelegraphRounds: enemyMember.raidUltimateTelegraphRounds,
+        ultimateTelegraphActive: false,
+        ultimateFiresThisRound: false,
+        raidTeamComboEnabled: !!enemyMember.raidTeamComboEnabled,
+        raidTeamComboMinHitters: enemyMember.raidTeamComboMinHitters,
+        raidTeamComboBonusDamage: enemyMember.raidTeamComboBonusDamage,
+        raidDamageBonus: enemyMember.raidDamageBonus || 0,
+        raidMilestonesEnabled: !!enemyMember.raidMilestonesEnabled,
+        milestonesFired: [],
       }
       addParticipant(raid, { userId: me.id, username: elig.user.username, isInitiator: true, maxHp: initiatorMaxHp, profile: initiatorProfile })
       raids.set(raidId, raid)

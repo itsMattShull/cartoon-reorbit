@@ -133,7 +133,7 @@
 
 import {
   resolveBattleRound, rollHitDamage, isKnownAction, isBlock, PLAYER_MAX_HP, HEAL_ON_SUCCESSFUL_BLOCK,
-  HIT_STREAK_THRESHOLD,
+  HIT_STREAK_THRESHOLD, NORMAL_HIT_DAMAGE,
 } from './cmoonEnemyBattle.js'
 
 // FORMING -> auto-starts combat, whoever has joined by then. Only the hardcoded fallback now —
@@ -273,15 +273,33 @@ export function nextRaidBossSlotAt({ bosses, personalSoloWinCount, riddleSolvedB
 // plain miss) but `playerDamage` and the resulting `newHp` are left untouched. A successful BLOCK
 // still heals normally even while shielded — the two are unrelated (shield protects against a HIT,
 // a block is a separate action the player themselves chose) and stacking them is harmless.
+// `tauntedUserId` (see TAUNT's own schema/applyRaidSpecialAttack comment) is the same "incoming
+// damage never applies" protection, just scoped to everyone EXCEPT the named participant instead
+// of the whole party — the taunter's own roll is untouched either way, win or lose, exactly as if
+// neither flag were set. The two never conflict in practice (closeRound computes each
+// independently off this round's own specialEvents, and a round shielded by SHIELD_PARTY already
+// protects the taunter too), but if both happen to be active, SHIELD_PARTY takes effect for
+// everyone regardless of tauntedUserId, which is the correct belt-and-suspenders outcome either
+// way.
 // `enemyMember.attackAccuracyPercent` (see that column's own schema comment) can also make the
 // boss's one shared action whiff against a given participant even when they didn't block it —
 // see resolveBattleRound's own comment for why that's distinct from a block (`playerBlocked`
 // stays false on a miss) and each participant's own independent roll.
-export function resolveRaidRound({ enemyAction, enemyMember, participants, partyAtkBonus = 0, enemyAtkBonus = 0, partyShielded = false }) {
+export function resolveRaidRound({ enemyAction, enemyMember, participants, partyAtkBonus = 0, enemyAtkBonus = 0, partyShielded = false, tauntedUserId = null }) {
   if (!isKnownAction(enemyAction)) throw new Error(`Invalid enemy action: ${enemyAction}`)
 
   let enemyDamageDealt = 0
-  const perParticipant = participants.map(({ userId, action, hpRemaining, maxHp }) => {
+  // `playerToEnemyElementalPercent`/`enemyToPlayerElementalPercent` on each participant (see
+  // resolveRound's own identically-named params in cmoonEnemyBattle.js) are resolved PER
+  // PARTICIPANT by the caller (cmoonRaidSocket.js's closeRound) rather than once for the whole
+  // round — unlike the boss, which has exactly one element, different party members can have
+  // chosen entirely different ones, so the same boss attack can be elementally super-effective
+  // against one participant and ordinary against another in the SAME round. Both default to 100
+  // (no change) via the destructure below, same as resolveRound's own defaults.
+  const perParticipant = participants.map(({
+    userId, action, hpRemaining, maxHp,
+    playerToEnemyElementalPercent = 100, enemyToPlayerElementalPercent = 100,
+  }) => {
     if (!isKnownAction(action)) throw new Error(`Invalid action for ${userId}: ${action}`)
     // enemyMember.attackAccuracyPercent (see that column's own schema comment) is rolled
     // INDEPENDENTLY per participant here — the boss's one shared action this round can land on
@@ -291,16 +309,19 @@ export function resolveRaidRound({ enemyAction, enemyMember, participants, party
     // critChanceFromPercent is the enemy's own attack landing critically against A player;
     // critChanceAgainstPercent is a player's attack landing critically against the enemy — same
     // naming as the solo battle, see CMoonEnemyMember's own schema comment on these columns.
-    const { damage: playerDamageBase, isCrit: playerCrit } = rollHitDamage(playerHit, enemyMember.critChanceFromPercent, enemyMember.baseDamage)
-    const { damage: enemyDamageBase, isCrit: enemyCrit } = rollHitDamage(enemyHit, enemyMember.critChanceAgainstPercent)
+    const { damage: playerDamageBase, isCrit: playerCrit } = rollHitDamage(playerHit, enemyMember.critChanceFromPercent, enemyMember.baseDamage, enemyToPlayerElementalPercent)
+    const { damage: enemyDamageBase, isCrit: enemyCrit } = rollHitDamage(enemyHit, enemyMember.critChanceAgainstPercent, NORMAL_HIT_DAMAGE, playerToEnemyElementalPercent)
+    // See this function's own header comment on why tauntedUserId joins partyShielded here —
+    // everyone but the named taunter is protected exactly as if the whole party were shielded.
+    const protectedFromHit = partyShielded || (tauntedUserId != null && userId !== tauntedUserId)
     // Named from each side's own perspective, same convention as the solo battle: enemyAtkBonus
     // changes what the ENEMY deals (to this participant); partyAtkBonus changes what the PARTY
     // (this participant included) deals back.
-    const playerDamage = (playerHit && !partyShielded) ? Math.max(0, playerDamageBase + enemyAtkBonus) : 0
+    const playerDamage = (playerHit && !protectedFromHit) ? Math.max(0, playerDamageBase + enemyAtkBonus) : 0
     const enemyDamage = enemyHit ? Math.max(0, enemyDamageBase + partyAtkBonus) : 0
 
     let newHp = hpRemaining
-    if (playerHit && !partyShielded) newHp = Math.max(0, newHp - playerDamage)
+    if (playerHit && !protectedFromHit) newHp = Math.max(0, newHp - playerDamage)
     // `maxHp || PLAYER_MAX_HP`: a defensive fallback only, never expected to trigger in normal
     // operation — a raid restored from Redis across a deploy boundary that predates this
     // participant field existing would otherwise clamp against `undefined` here and produce NaN.
@@ -532,18 +553,20 @@ export function applyRaidSpecialAttack(raid, alive, attack, caster, specialEvent
       if (targets.length === 1) event.targetUserId = targets[0].userId
     }
   }
-  // SHIELD_PARTY has no branch here at all when caster.side === 'PLAYER' — the cast above already
-  // pushed/announced the event, and that's everything applyRaidSpecialAttack itself needs to do.
-  // The actual effect (negating this round's incoming damage) is read back out of `specialEvents`
-  // by closeRound itself (see its own `partyShielded` comment) — not applied here, because this
-  // function runs BEFORE resolveRaidRound's lane exchange (step 2) even for a step-1 player cast,
-  // so there's nothing yet to negate at the moment this function would otherwise act. A boss-cast
-  // SHIELD_PARTY (caster.side === 'ENEMY') is a deliberate no-op beyond its announcement: by the
-  // time the boss's own auto-fire runs (step 3), this round's lane-exchange damage TO the enemy
-  // already happened in step 2 — there's no sensible "shield the boss" moment left for it to
-  // protect, so assigning this effect to a faction's own special simply announces and does nothing
-  // further, the same "fires and announces, no mechanical effect" fallback this file's header
-  // comment already documents for solo battles.
+  // SHIELD_PARTY and TAUNT have no branch here at all when caster.side === 'PLAYER' — the cast
+  // above already pushed/announced the event, and that's everything applyRaidSpecialAttack itself
+  // needs to do. The actual effect (negating this round's incoming damage, for everyone or just
+  // for whoever ISN'T the taunter) is read back out of `specialEvents` by closeRound itself (see
+  // its own `partyShielded`/`tauntedUserId` comments) — not applied here, because this function
+  // runs BEFORE resolveRaidRound's lane exchange (step 2) even for a step-1 player cast, so
+  // there's nothing yet to negate/redirect at the moment this function would otherwise act. A
+  // boss-cast SHIELD_PARTY or TAUNT (caster.side === 'ENEMY') is a deliberate no-op beyond its
+  // announcement: SHIELD_PARTY has no sensible "shield the boss" moment left by the time the
+  // boss's own auto-fire runs (step 3, after step 2's lane-exchange damage TO the enemy already
+  // happened), and a boss has no teammates for TAUNT to protect in the first place — assigning
+  // either effect to a faction's own special simply announces and does nothing further, the same
+  // "fires and announces, no mechanical effect" fallback this file's header comment already
+  // documents for solo battles.
 }
 
 // Applies one already-cast REFLECT_DAMAGE's numeric effect, given this round's REAL outcome
@@ -787,4 +810,118 @@ export function rollWindUpMove(moves) {
     if (chance > 0 && Math.random() * 100 < chance) return move
   }
   return null
+}
+
+// ── Raid "epic feel" escalation mechanics ──────────────────────────────────────────────────────
+// Seven independently-toggleable per-boss knobs (CMoonEnemyMember's own raid* columns, see their
+// schema comments) that make a long multi-round fight against a high-HP raid boss feel like it's
+// building toward something instead of just grinding a number down. closeRound in
+// cmoonRaidSocket.js is the only caller of everything below, and it alone owns deciding WHEN each
+// one runs and writing the result into raid.roundLog/the broadcast payload — these functions only
+// ever decide WHETHER something fires and, where it's simplest to colocate it, mutate the exact
+// field(s) that single mechanic owns on `raid` (same "exported function takes `raid`, mutates it
+// in place" convention applyRaidSpecialAttack above already uses).
+
+// 1. HP-phase breakpoints — crossing 75/50/25% of the boss's max HP permanently escalates it
+// (see applyPhaseEscalation) and opens a brief party-damage "stagger" window. Always evaluated
+// against the hp values from BEFORE and AFTER everything that happened this round (lane exchange,
+// specials, map ticks, the ultimate's own hit, if any) — a single round's combined damage can
+// cross more than one breakpoint at once in a raid with several participants all landing hits, so
+// this returns every breakpoint newly crossed, highest first, rather than just the first one.
+// `alreadyFired` is raid.phasesFired — a breakpoint already recorded there never fires twice even
+// if the boss is topped back up (HEAL_SELF, a map heal tick) and driven back down across it again.
+const RAID_PHASE_BREAKPOINTS_PERCENT = [75, 50, 25]
+
+export function detectPhaseBreakpointsCrossed(hpBefore, hpAfter, maxHp, alreadyFired = []) {
+  if (!maxHp) return []
+  const pctBefore = (hpBefore / maxHp) * 100
+  const pctAfter = (hpAfter / maxHp) * 100
+  return RAID_PHASE_BREAKPOINTS_PERCENT.filter(bp => !alreadyFired.includes(bp) && pctBefore > bp && pctAfter <= bp)
+}
+
+// Permanently ratchets the boss's own stats up by one phase step. Mutates raid.enemyStats IN
+// PLACE so openRound's existing `rollEnemyAction(raid.enemyStats.attackChancePercent)` call (and
+// resolveRaidRound's own use of enemyMember.baseDamage) pick up the escalation automatically, with
+// no other code change needed anywhere a boss's stats are read. Called once per breakpoint
+// crossed — detectPhaseBreakpointsCrossed above can return more than one for the same round.
+export function applyPhaseEscalation(raid) {
+  raid.enemyStats.attackChancePercent = Math.min(100, raid.enemyStats.attackChancePercent + raid.raidPhaseAttackChanceStep)
+  raid.enemyStats.baseDamage += raid.raidPhaseBaseDamageStep
+}
+
+// 2. Momentum/overdrive meter — the party's own cumulative landed-hit count (across rounds, never
+// reset except by charging) builds toward a temporary damage-boost window. Counts only hits that
+// actually landed on the boss this round (`enemyHit`), the same metric resolveRaidRound's own
+// perParticipant rows already carry — never a hit that was blocked or missed.
+export function countLandedPartyHits(perParticipant) {
+  return perParticipant.filter(r => r.enemyHit).length
+}
+
+// 3. Boss enrage timer — independent of HP entirely, a one-time permanent escalation once the
+// fight has dragged past a configured round count, so even a party that's chipping away too
+// slowly/too cautiously (lots of blocking, few risks) still sees the fight intensify instead of
+// stalling forever under the round-limit safety valve. `alreadyTriggered` is raid.enrageTriggered
+// — this can only ever happen once per raid, never re-armed by anything (unlike the repeatable
+// phase breakpoints, there is no "un-enraging").
+export function shouldEnrageTrigger(roundNumber, enrageAfterRounds, alreadyTriggered) {
+  return !alreadyTriggered && roundNumber >= enrageAfterRounds
+}
+
+// Permanent one-time escalation, same shape/mutation convention as applyPhaseEscalation above —
+// kept as a separate function (rather than reusing that one) since enrage and phases each have
+// their own independently-configured step sizes and the two must never be conflated in a log/diff.
+export function applyEnrageEscalation(raid) {
+  raid.enemyStats.attackChancePercent = Math.min(100, raid.enemyStats.attackChancePercent + raid.raidEnrageAttackChanceStep)
+  raid.enemyStats.baseDamage += raid.raidEnrageBaseDamageStep
+}
+
+// 4. Scripted ultimate — a periodic bigger AoE hit on a fixed round cadence, telegraphed a few
+// rounds in advance (purely a warning for atmosphere/anticipation, not a lane the party can block
+// away like the wind-up telegraph above — see this file's header note on how the two differ).
+// Evaluated against the round that's *about to open* (raid.roundNumber at openRound time) so the
+// telegraph can be shown to the party before they lock in actions for it, not discovered only in
+// the round's own resolution. `everyRounds<=0` disables firing entirely (treated as "never"),
+// matching RAID_ULTIMATE_EVERY_ROUNDS_MIN/MAX in cmoonEnemy.js which never actually allow <=0 —
+// this is just defensive for a raid restored from a Redis snapshot that predates the feature.
+export function isUltimateFireRound(roundNumber, everyRounds) {
+  return !!everyRounds && everyRounds > 0 && roundNumber % everyRounds === 0
+}
+
+// True on each of the `telegraphRounds` rounds immediately BEFORE a fire round — never on the
+// fire round itself (that round fires, it doesn't also warn about itself one round early).
+export function isUltimateTelegraphRound(roundNumber, everyRounds, telegraphRounds) {
+  if (!everyRounds || everyRounds <= 0 || !telegraphRounds || telegraphRounds <= 0) return false
+  const remainder = roundNumber % everyRounds
+  if (remainder === 0) return false
+  return everyRounds - remainder <= telegraphRounds
+}
+
+// 5. Team-combo burst — when most of the party lands a hit in the very same round, that's the
+// "everyone timed it together" moment the brainstorm called for, so it pays out bonus damage on
+// top of whatever the lane exchange already dealt. Reuses the same landed-hit metric momentum
+// does (countLandedPartyHits) rather than a second, subtly different definition of "hit this
+// round" — `minHitters` is an absolute headcount (not a fraction of the party), since a raid's
+// party size can itself change round to round as people join/leave/get knocked out.
+export function shouldTeamComboTrigger(perParticipant, minHitters) {
+  return countLandedPartyHits(perParticipant) >= minHitters
+}
+
+// 6. Tier-scaled flat damage bonus has no function of its own here — raid.raidDamageBonus is a
+// plain admin-set constant, snapshotted once at raid creation and added directly into the
+// partyAtkBonus total cmoonRaidSocket.js's closeRound passes to resolveRaidRound every round,
+// exactly like raidPhaseStaggerDamageBonus/raidMomentumDamageBonus already are. Nothing to detect
+// or trigger — it's simply always-on for the whole fight once an admin sets it above 0.
+
+// 7. HP-milestone celebration bursts — purely cosmetic, no gameplay effect at all; this exists
+// only so closeRound can announce "the boss just dropped under 50%!" moments the admin never has
+// to configure numbers for (unlike the phase breakpoints above, which are deliberately tunable
+// since they also drive real escalation). Fixed, generous thresholds rather than admin-configured
+// ones — a pure celebration doesn't need per-boss tuning the way an actual difficulty lever does.
+const RAID_MILESTONE_BREAKPOINTS_PERCENT = [90, 75, 50, 25, 10]
+
+export function detectMilestonesCrossed(hpBefore, hpAfter, maxHp, alreadyFired = []) {
+  if (!maxHp) return []
+  const pctBefore = (hpBefore / maxHp) * 100
+  const pctAfter = (hpAfter / maxHp) * 100
+  return RAID_MILESTONE_BREAKPOINTS_PERCENT.filter(bp => !alreadyFired.includes(bp) && pctBefore > bp && pctAfter <= bp)
 }

@@ -31,6 +31,7 @@
           <h2 id="cbp-title" class="cbp-title">
             {{ enemy?.name || 'An enemy appears!' }}
             <span v-if="enemy?.rank" class="cbp-rank-badge" :class="'cbp-rank-' + enemy.rank">{{ RANK_LABELS[enemy.rank] }}</span>
+            <span v-if="enemy?.elementName" class="cbp-element-badge" :style="{ backgroundColor: enemy.elementColor || '#555' }">{{ enemy.elementName }}</span>
           </h2>
           <p class="cbp-sub">
             {{ enemy?.faction?.name ? `${enemy.faction.name} · ` : '' }}
@@ -72,6 +73,8 @@
             :enemy-name="battle?.enemy?.name"
             :enemy-rank="battle?.enemy?.rank"
             :enemy-image-path="battle?.enemy?.imagePath"
+            :element-name="battle?.enemy?.elementName"
+            :element-color="battle?.enemy?.elementColor"
             :enemy-max-hp="battle?.enemy?.maxHp"
             :enemy-hp-remaining="battle?.enemyHpRemaining"
             :player-hp-remaining="battle?.playerHpRemaining ?? 0"
@@ -118,6 +121,13 @@
                 <template v-else>
                   {{ s.side === 'PLAYER' ? 'You' : battle?.enemy?.name || 'The enemy' }} unleashed <strong>{{ s.name }}</strong>!
                 </template>
+              </p>
+              <p v-if="lastRound?.elementShifted" class="cbp-special-flash cbp-special-flash-enemy">
+                🌀 {{ battle?.enemy?.name || 'The enemy' }}'s element shifts to
+                <span
+                  class="cbp-element-badge"
+                  :style="{ backgroundColor: lastRound.elementShifted.toElementColor || '#555' }"
+                >{{ lastRound.elementShifted.toElementName }}</span>!
               </p>
               <p v-if="comboCallout" class="cbp-combo-callout">{{ comboCallout }}</p>
               <p v-if="brokeFreeBanner" class="cbp-broke-free-banner">{{ brokeFreeBanner }}</p>
@@ -271,7 +281,7 @@ function specialEffectDescription(attack) {
     // cMoon/faction's special is one shared pool used in both contexts, so one of these CAN end up
     // equipped here. It still fires and announces, just with no mechanical effect — this tooltip
     // says so plainly rather than showing nothing.
-    case 'POISON_OPPONENT': case 'SHIELD_PARTY':
+    case 'POISON_OPPONENT': case 'SHIELD_PARTY': case 'TAUNT':
       return 'This effect only works in a co-op raid — in a solo fight it fires and announces, but does nothing.'
     // REVIVE_ALLY is the same raid-only shape as the two above, just also wired into PvP (see
     // cmoonPvp.js) — a solo fight has no teammates to revive either way.
@@ -1045,6 +1055,21 @@ watch(() => route.path, maybeCheck)
 .cbp-rank-ENFORCER { background: #1d4ed8; color: #dbeafe; }
 .cbp-rank-UNDERBOSS { background: #7e22ce; color: #f3e8ff; }
 .cbp-rank-FINAL_BOSS { background: #b91c1c; color: #fee2e2; }
+
+/* Element badge on the OFFER screen — mirrors CMoonBattleCard.vue's own .cbc-element-badge
+   (the FIGHT/RESULT screens render through that shared component instead). */
+.cbp-element-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 10px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  vertical-align: middle;
+  color: #fff;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.35);
+}
 
 /* ── Special attack button ────────────────────────────────────────────────────────────────
    Dormant (flat, muted) until charged, then lights up gold/epic. --cbp-special-fill (set inline

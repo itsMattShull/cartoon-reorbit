@@ -50,6 +50,15 @@ export default defineEventHandler(async (event) => {
       // When non-empty, these ALWAYS win over the faction's shared specialAttack (see
       // pickEnemySpecialAttack in cmoonEnemyBattle.js).
       specialAttacks: { orderBy: { sortOrder: 'asc' }, include: { specialAttack: { select: { id: true, name: true } } } },
+      // This member's own cMoon Element — name/color only, the picker/ID-card list needs nothing
+      // else (see CMoonEnemyMember.elementId's own schema comment).
+      element: { select: { id: true, name: true, color: true } },
+      // This member's own mid-fight element-shift rules — same "include the full rows" shape as
+      // rewards/windUpMoves above, since the only way to remove one is its own DELETE endpoint.
+      elementShifts: {
+        orderBy: { sortOrder: 'asc' },
+        include: { toElement: { select: { id: true, name: true, color: true } } },
+      },
     },
   })
 
@@ -71,6 +80,9 @@ export default defineEventHandler(async (event) => {
       critChanceFromPercent: m.critChanceFromPercent,
       attackAccuracyPercent: m.attackAccuracyPercent,
       baseDamage: m.baseDamage,
+      elementId: m.elementId,
+      elementName: m.element?.name || null,
+      elementColor: m.element?.color || null,
       attackChancePercent: m.attackChancePercent,
       pityThreshold: m.pityThreshold,
       firstWinBonusPoints: m.firstWinBonusPoints,
@@ -142,6 +154,9 @@ export default defineEventHandler(async (event) => {
       specialAttacks: m.specialAttacks.map(s => ({
         id: s.id, specialAttackId: s.specialAttackId, usePercent: s.usePercent,
         specialAttack: s.specialAttack,
+      })),
+      elementShifts: m.elementShifts.map(s => ({
+        id: s.id, trigger: s.trigger, value: s.value, toElementId: s.toElementId, toElement: s.toElement, sortOrder: s.sortOrder,
       })),
     })),
   }

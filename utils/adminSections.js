@@ -111,6 +111,7 @@ export const ADMIN_SECTIONS = [
   S('cMoonHunts', 'cMoon Scavenger Hunts', 'games', nu('AdminCMoonHunts')),
   S('lotto', 'Manage Lotto', 'games', legacy('AdminLegacyLotto')),
   S('dailyStreak', 'Manage Daily Streak', 'games', nu('AdminDailyStreak')),
+  S('reorbitRecyclon', "Manage Henry Orbit's Recyclon", 'games', nu('AdminReOrbitRecyclon')),
   S('clashTournaments', 'Clash Tournaments', 'games', legacy('AdminLegacyClashTournaments')),
   S('ogGtoonTournaments', 'OG gToons Tournaments', 'games', nu('AdminOgGtoonTournaments'), { desc: 'Create tournaments, set prizes, decide pairings' }),
   S('scavenger', 'Scavenger Hunt', 'games', legacy('AdminLegacyScavenger')),

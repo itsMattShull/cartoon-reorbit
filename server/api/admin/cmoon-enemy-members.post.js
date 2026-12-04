@@ -27,10 +27,11 @@ export default defineEventHandler(async (event) => {
       data: { ...parsed.data, currentHp: parsed.data.maxHp },
     })
   } catch (err) {
-    // Faction existed at the check above but was deleted by another admin request before this
-    // write landed.
+    // The faction existed at the check above, but IT (or one of the optional FKs this endpoint
+    // never pre-checks — overrideMapId, elementId) was deleted by another admin request before
+    // this write landed.
     if (err?.code === 'P2003') {
-      throw createError({ statusCode: 404, statusMessage: 'Enemy faction was deleted by another request — pick again' })
+      throw createError({ statusCode: 404, statusMessage: 'One of the referenced rows (faction, map, or element) was deleted by another request — reload and try again' })
     }
     throw err
   }

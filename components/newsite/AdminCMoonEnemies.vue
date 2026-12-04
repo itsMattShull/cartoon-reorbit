@@ -155,7 +155,7 @@
                 <option v-for="t in SPECIAL_ATTACK_EFFECT_TYPES" :key="t" :value="t">{{ SPECIAL_ATTACK_EFFECT_LABELS[t] }}</option>
               </select>
             </div>
-            <div v-if="specialAttackForm.effectType !== 'CATCH_ATTEMPT'" class="w-28 flex-shrink-0">
+            <div v-if="specialAttackForm.effectType !== 'CATCH_ATTEMPT' && specialAttackForm.effectType !== 'TAUNT'" class="w-28 flex-shrink-0">
               <label class="block text-xs font-medium mb-1">Amount (1-999)</label>
               <input v-model.number="specialAttackForm.amount" type="number" min="1" max="999" class="w-full border rounded px-2 py-1" />
             </div>
@@ -310,6 +310,122 @@
               :disabled="specialAttackSaving" @click="saveSpecialAttack"
             >{{ specialAttackSaving ? 'Saving…' : (specialAttackForm.id ? 'Save changes' : 'Create attack') }}</button>
             <button type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md border hover:bg-gray-50" @click="resetSpecialAttackForm">Cancel</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ── Elements ─────────────────────────────────────────────── -->
+      <section class="space-y-2">
+        <h2 class="font-semibold text-sm">Manage Elements</h2>
+        <p class="text-gray-600">
+          A typing system (Fire/Water/Grass-style) for combat. Each element can be configured as
+          weak to and/or strong against any other element, each with its own damage percent
+          (100 = no change) — set either side, both, or neither per pairing; both stack together
+          when both are set. Assign an element to an enemy below to show its badge on that
+          enemy's own ID card and give it real combat effect; toggle Player Choice on so players
+          can pick it for themselves in their own settings.
+        </p>
+        <div class="space-y-2">
+          <div v-for="el in elements" :key="el.id" class="bg-white rounded border p-3 space-y-2">
+            <div class="flex items-center gap-3 flex-wrap">
+              <span class="inline-block w-4 h-4 rounded-full border flex-shrink-0" :style="{ backgroundColor: el.color }"></span>
+              <div class="min-w-0 flex-1">
+                <div class="font-semibold break-words">{{ el.name }}</div>
+                <div class="text-[11px] text-gray-600">
+                  {{ el.color }}
+                  <span v-if="el.playerChoice"> · player choice</span>
+                  <span v-if="el.playerUsageCount || el.enemyMemberUsageCount">
+                    · used by {{ el.playerUsageCount }} player(s), {{ el.enemyMemberUsageCount }} enemy member(s)
+                  </span>
+                </div>
+              </div>
+              <div class="flex items-center gap-3 flex-shrink-0">
+                <button type="button" class="text-indigo-600 hover:underline" @click="startEditElement(el)">Edit</button>
+                <button
+                  type="button" class="text-red-600 hover:underline disabled:opacity-40 disabled:cursor-not-allowed"
+                  :disabled="deletingElementId === el.id" @click="removeElement(el)"
+                >{{ deletingElementId === el.id ? 'Deleting…' : 'Delete' }}</button>
+              </div>
+            </div>
+
+            <div v-if="el.matchups.length" class="text-[11px] text-gray-700 space-y-1 pl-7">
+              <div v-for="m in el.matchups" :key="m.id" class="flex items-center gap-2">
+                <span>{{ m.kind === 'WEAK_TO' ? 'Weak to' : 'Strong against' }}</span>
+                <span class="inline-block w-2.5 h-2.5 rounded-full border flex-shrink-0" :style="{ backgroundColor: m.otherElementColor }"></span>
+                <span class="font-medium">{{ m.otherElementName }}</span>
+                <span>— {{ m.value }}%</span>
+                <button
+                  type="button" class="text-red-600 hover:underline disabled:opacity-40"
+                  :disabled="deletingMatchupId === m.id" @click="removeMatchup(m.id)"
+                >{{ deletingMatchupId === m.id ? 'Removing…' : 'Remove' }}</button>
+              </div>
+            </div>
+
+            <div class="flex items-end gap-2 flex-wrap pl-7">
+              <div class="w-36 flex-shrink-0">
+                <label class="block text-[10px] font-medium mb-1">Kind</label>
+                <select v-model="draftFor(el.id).kind" class="w-full border rounded px-2 py-1 text-xs">
+                  <option value="WEAK_TO">Weak to</option>
+                  <option value="STRONG_AGAINST">Strong against</option>
+                </select>
+              </div>
+              <div class="flex-1 min-w-[140px]">
+                <label class="block text-[10px] font-medium mb-1">Other element</label>
+                <select v-model="draftFor(el.id).otherElementId" class="w-full border rounded px-2 py-1 text-xs">
+                  <option value="" disabled>Pick one…</option>
+                  <option v-for="other in elements.filter(o => o.id !== el.id)" :key="other.id" :value="other.id">{{ other.name }}</option>
+                </select>
+              </div>
+              <div class="w-24 flex-shrink-0">
+                <label class="block text-[10px] font-medium mb-1">Value %</label>
+                <input v-model.number="draftFor(el.id).value" type="number" min="1" max="500" class="w-full border rounded px-2 py-1 text-xs" />
+              </div>
+              <button
+                type="button" class="px-2 py-1 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+                :disabled="matchupSavingByElement[el.id]" @click="addMatchup(el.id)"
+              >{{ matchupSavingByElement[el.id] ? 'Adding…' : 'Add matchup' }}</button>
+            </div>
+            <p v-if="matchupErrorByElement[el.id]" class="text-red-600 text-[11px] pl-7">{{ matchupErrorByElement[el.id] }}</p>
+          </div>
+          <p v-if="!loading && !elements.length" class="text-gray-500">No elements yet.</p>
+        </div>
+
+        <div class="bg-white border rounded p-3 space-y-3">
+          <h3 class="font-semibold text-sm">{{ elementForm.id ? 'Edit element' : 'New element' }}</h3>
+          <p v-if="elementFormError" class="text-red-600">{{ elementFormError }}</p>
+
+          <div class="flex gap-2 flex-wrap">
+            <div class="flex-1 min-w-[160px]">
+              <label class="block text-xs font-medium mb-1">Name</label>
+              <input v-model="elementForm.name" maxlength="40" class="w-full border rounded px-2 py-1" placeholder="e.g. Fire" />
+            </div>
+            <div class="w-28 flex-shrink-0">
+              <label class="block text-xs font-medium mb-1">Color</label>
+              <input v-model="elementForm.color" type="color" class="w-full border rounded px-2 py-1 h-[34px]" />
+            </div>
+            <div class="w-28 flex-shrink-0">
+              <label class="block text-xs font-medium mb-1">Sort order</label>
+              <input v-model.number="elementForm.sortOrder" type="number" class="w-full border rounded px-2 py-1" />
+            </div>
+          </div>
+
+          <label class="flex items-start gap-2">
+            <input type="checkbox" v-model="elementForm.playerChoice" class="mt-0.5" />
+            <span>
+              <span class="text-xs font-medium">Player Choice</span>
+              <p class="text-[10px] text-gray-500 mt-0.5">
+                Lets a player pick this element for themselves in their own settings page — the picker there only
+                offers elements with this on.
+              </p>
+            </span>
+          </label>
+
+          <div class="flex items-center gap-3 flex-wrap pt-1">
+            <button
+              type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+              :disabled="elementSaving" @click="saveElement"
+            >{{ elementSaving ? 'Saving…' : (elementForm.id ? 'Save changes' : 'Create element') }}</button>
+            <button type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md border hover:bg-gray-50" @click="resetElementForm">Cancel</button>
           </div>
         </div>
       </section>
@@ -720,6 +836,90 @@
                 <NuxtLink to="/admin/cMoonEnemyMaps" class="text-indigo-600 hover:underline">Manage cMoon Enemy Maps</NuxtLink>.
               </p>
             </div>
+
+            <div class="pt-2 border-t">
+              <p class="text-xs font-semibold mb-2">Epic feel — long-fight escalation (all optional, independent of each other)</p>
+
+              <div class="pt-1">
+                <label class="flex items-center gap-2">
+                  <input type="checkbox" v-model="memberForm.raidPhasesEnabled" />
+                  <span class="text-[11px] font-medium">HP-phase breakpoints</span>
+                </label>
+                <p class="text-[10px] text-gray-500 mt-1">Crossing 75% / 50% / 25% HP permanently ramps up the boss's attack chance and damage, and opens a brief party damage "stagger" window.</p>
+                <div v-if="memberForm.raidPhasesEnabled" class="grid grid-cols-2 gap-2 mt-1">
+                  <div><label class="block text-[10px] mb-0.5">Attack-chance step (0-100)</label><input v-model.number="memberForm.raidPhaseAttackChanceStep" type="number" min="0" max="100" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                  <div><label class="block text-[10px] mb-0.5">Base-damage step (0-100)</label><input v-model.number="memberForm.raidPhaseBaseDamageStep" type="number" min="0" max="100" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                  <div><label class="block text-[10px] mb-0.5">Stagger rounds (0-20)</label><input v-model.number="memberForm.raidPhaseStaggerRounds" type="number" min="0" max="20" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                  <div><label class="block text-[10px] mb-0.5">Stagger damage bonus (0-50)</label><input v-model.number="memberForm.raidPhaseStaggerDamageBonus" type="number" min="0" max="50" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                </div>
+              </div>
+
+              <div class="pt-2">
+                <label class="flex items-center gap-2">
+                  <input type="checkbox" v-model="memberForm.raidMomentumEnabled" />
+                  <span class="text-[11px] font-medium">Momentum / overdrive meter</span>
+                </label>
+                <p class="text-[10px] text-gray-500 mt-1">Cumulative landed party hits build toward a temporary damage-boost window — never resets except by charging.</p>
+                <div v-if="memberForm.raidMomentumEnabled" class="grid grid-cols-2 gap-2 mt-1">
+                  <div><label class="block text-[10px] mb-0.5">Hits to charge (1-1000)</label><input v-model.number="memberForm.raidMomentumHitsToCharge" type="number" min="1" max="1000" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                  <div><label class="block text-[10px] mb-0.5">Damage bonus (0-50)</label><input v-model.number="memberForm.raidMomentumDamageBonus" type="number" min="0" max="50" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                  <div><label class="block text-[10px] mb-0.5">Duration, rounds (1-50)</label><input v-model.number="memberForm.raidMomentumDurationRounds" type="number" min="1" max="50" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                </div>
+              </div>
+
+              <div class="pt-2">
+                <label class="flex items-center gap-2">
+                  <input type="checkbox" v-model="memberForm.raidEnrageEnabled" />
+                  <span class="text-[11px] font-medium">Boss enrage timer</span>
+                </label>
+                <p class="text-[10px] text-gray-500 mt-1">After this many rounds, the boss permanently gets meaner once — independent of its HP. Keeps a slow, cautious fight from dragging forever.</p>
+                <div v-if="memberForm.raidEnrageEnabled" class="grid grid-cols-2 gap-2 mt-1">
+                  <div><label class="block text-[10px] mb-0.5">Rounds before enrage (1-10000)</label><input v-model.number="memberForm.raidEnrageAfterRounds" type="number" min="1" max="10000" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                  <div><label class="block text-[10px] mb-0.5">Attack-chance step (0-100)</label><input v-model.number="memberForm.raidEnrageAttackChanceStep" type="number" min="0" max="100" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                  <div><label class="block text-[10px] mb-0.5">Base-damage step (0-100)</label><input v-model.number="memberForm.raidEnrageBaseDamageStep" type="number" min="0" max="100" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                </div>
+              </div>
+
+              <div class="pt-2">
+                <label class="flex items-center gap-2">
+                  <input type="checkbox" v-model="memberForm.raidUltimateEnabled" />
+                  <span class="text-[11px] font-medium">Scripted ultimate</span>
+                </label>
+                <p class="text-[10px] text-gray-500 mt-1">A periodic bigger AoE hit on the whole party, telegraphed a few rounds in advance for atmosphere — fires on a fixed round cadence regardless of HP or actions.</p>
+                <div v-if="memberForm.raidUltimateEnabled" class="grid grid-cols-2 gap-2 mt-1">
+                  <div><label class="block text-[10px] mb-0.5">Fires every N rounds (2-10000)</label><input v-model.number="memberForm.raidUltimateEveryRounds" type="number" min="2" max="10000" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                  <div><label class="block text-[10px] mb-0.5">Base damage (1-100)</label><input v-model.number="memberForm.raidUltimateBaseDamage" type="number" min="1" max="100" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                  <div><label class="block text-[10px] mb-0.5">Telegraph rounds ahead (1-10)</label><input v-model.number="memberForm.raidUltimateTelegraphRounds" type="number" min="1" max="10" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                </div>
+                <p v-if="memberForm.raidUltimateEnabled && memberForm.raidUltimateTelegraphRounds >= memberForm.raidUltimateEveryRounds" class="text-[10px] text-red-600 mt-1">Telegraph rounds must be fewer than the round interval.</p>
+              </div>
+
+              <div class="pt-2">
+                <label class="flex items-center gap-2">
+                  <input type="checkbox" v-model="memberForm.raidTeamComboEnabled" />
+                  <span class="text-[11px] font-medium">Team-combo burst</span>
+                </label>
+                <p class="text-[10px] text-gray-500 mt-1">When enough of the party lands a hit in the same round, pays out bonus damage on top — rewards everyone timing it together.</p>
+                <div v-if="memberForm.raidTeamComboEnabled" class="grid grid-cols-2 gap-2 mt-1">
+                  <div><label class="block text-[10px] mb-0.5">Min. hitters this round (2-8)</label><input v-model.number="memberForm.raidTeamComboMinHitters" type="number" min="2" max="8" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                  <div><label class="block text-[10px] mb-0.5">Bonus damage (1-100)</label><input v-model.number="memberForm.raidTeamComboBonusDamage" type="number" min="1" max="100" class="w-full border rounded px-2 py-1 text-xs" /></div>
+                </div>
+              </div>
+
+              <div class="pt-2">
+                <label class="block text-[11px] font-medium mb-1">Flat party damage bonus (0-50)</label>
+                <input v-model.number="memberForm.raidDamageBonus" type="number" min="0" max="50" class="w-full border rounded px-2 py-1 text-xs" />
+                <p class="text-[10px] text-gray-500 mt-1">Always-on tier-scaled bonus damage for the whole party against this one boss — 0 means no bonus.</p>
+              </div>
+
+              <div class="pt-2">
+                <label class="flex items-center gap-2">
+                  <input type="checkbox" v-model="memberForm.raidMilestonesEnabled" />
+                  <span class="text-[11px] font-medium">HP-milestone celebration bursts</span>
+                </label>
+                <p class="text-[10px] text-gray-500 mt-1">Purely cosmetic — announces when the boss drops under 90/75/50/25/10% HP. No gameplay effect.</p>
+              </div>
+            </div>
           </div>
           <p v-else-if="memberForm.isRaidBoss" class="text-[11px] text-amber-600">This member is marked as a raid boss but is no longer Final Boss rank — switch it back to Final Boss to keep raid mode, or it will be turned off on save.</p>
 
@@ -822,6 +1022,26 @@
                 Flat damage this enemy's own landed normal attack deals to the player — a critical hit always
                 deals exactly double this. 1 (default) matches every enemy's damage before this existed. Never
                 affects the player's own damage against this enemy, which stays fixed.
+              </p>
+            </div>
+          </div>
+
+          <div class="flex gap-2 items-end">
+            <div class="w-52 flex-shrink-0">
+              <label class="block text-xs font-medium mb-1">Element</label>
+              <div class="flex items-center gap-2">
+                <span
+                  v-if="memberForm.elementId" class="inline-block w-4 h-4 rounded-full border flex-shrink-0"
+                  :style="{ backgroundColor: elements.find(e => e.id === memberForm.elementId)?.color || '#ccc' }"
+                ></span>
+                <select v-model="memberForm.elementId" class="w-full border rounded px-2 py-1">
+                  <option value="">None</option>
+                  <option v-for="el in elements" :key="el.id" :value="el.id">{{ el.name }}</option>
+                </select>
+              </div>
+              <p class="text-[10px] text-gray-500 mt-1">
+                Shown as a badge on this enemy's own ID card and used for elemental damage bonuses/penalties
+                against whichever element the player has chosen (see Manage Elements above).
               </p>
             </div>
           </div>
@@ -1128,6 +1348,74 @@
             </div>
           </div>
 
+          <!-- Element shifts (CMoonEnemyElementShift) — give THIS member one or more rules that
+               swap its element mid-fight at a given round number or HP percent, to spice up a
+               long fight. Only for an already-created member, same "add one, remove one" shape
+               as the special-attack overrides block above. Works for a solo enemy or a raid boss
+               alike. -->
+          <div v-if="memberForm.id" class="pt-2 border-t space-y-2">
+            <h4 class="font-semibold text-xs">Element shifts</h4>
+            <p class="text-[10px] text-gray-500">
+              Each row swaps this enemy's element once the fight reaches a given round number, or once its
+              HP first drops to a given percent. A shift never un-fires — once it triggers, the new element
+              stays for the rest of that fight. If more than one row crosses in the same round, the row with
+              the HIGHEST priority wins.
+            </p>
+            <p v-if="memberForm.battleMode === 'SHARED_POOL'" class="text-[10px] text-amber-600">
+              This member is Shared pool — rows configured here never fire, since different players would
+              see the shared boss shift at different moments. Switch to Per player, or assign a static
+              element above instead (which does display for everyone).
+            </p>
+            <div v-if="editingMemberElementShifts.length" class="space-y-1">
+              <div v-for="s in editingMemberElementShifts" :key="s.id" class="flex items-center gap-2 text-[11px] bg-gray-50 rounded px-2 py-1">
+                <span class="flex-1 min-w-0 break-words">
+                  {{ s.trigger === 'ROUND' ? `At round ${s.value}` : `At ${s.value}% HP` }} → shift to
+                  <span class="inline-block w-2.5 h-2.5 rounded-full border flex-shrink-0 align-middle" :style="{ backgroundColor: s.toElement?.color }"></span>
+                  {{ s.toElement?.name || 'Unknown element' }}
+                  <span class="text-gray-400">(priority {{ s.sortOrder }})</span>
+                </span>
+                <button type="button" class="text-red-600 hover:underline flex-shrink-0" :disabled="deletingMemberElementShiftId === s.id" @click="removeMemberElementShift(s)">
+                  {{ deletingMemberElementShiftId === s.id ? 'Removing…' : 'Remove' }}
+                </button>
+              </div>
+            </div>
+            <p v-else class="text-gray-500">No element shifts yet — this enemy's element never changes mid-fight.</p>
+
+            <p v-if="memberElementShiftFormError" class="text-red-600">{{ memberElementShiftFormError }}</p>
+            <div class="flex gap-2 flex-wrap items-end">
+              <div class="w-40 flex-shrink-0">
+                <label class="block text-[11px] font-medium mb-1">Trigger</label>
+                <select v-model="memberElementShiftForm.trigger" class="w-full border rounded px-2 py-1">
+                  <option value="ROUND">At round number</option>
+                  <option value="HP_PERCENT">At HP %</option>
+                </select>
+              </div>
+              <div class="w-32 flex-shrink-0">
+                <label class="block text-[11px] font-medium mb-1">{{ memberElementShiftForm.trigger === 'ROUND' ? 'Round (1-500)' : 'HP % (1-99)' }}</label>
+                <input
+                  v-model.number="memberElementShiftForm.value" type="number"
+                  :min="1" :max="memberElementShiftForm.trigger === 'ROUND' ? 500 : 99"
+                  class="w-full border rounded px-2 py-1"
+                />
+              </div>
+              <div class="flex-1 min-w-[160px]">
+                <label class="block text-[11px] font-medium mb-1">Shift to element</label>
+                <select v-model="memberElementShiftForm.toElementId" class="w-full border rounded px-2 py-1">
+                  <option value="">Select…</option>
+                  <option v-for="el in elements" :key="el.id" :value="el.id">{{ el.name }}</option>
+                </select>
+              </div>
+              <div class="w-32 flex-shrink-0">
+                <label class="block text-[11px] font-medium mb-1" title="When two rows cross in the same round, the one with the HIGHER priority wins.">Priority (tie-break)</label>
+                <input v-model.number="memberElementShiftForm.sortOrder" type="number" class="w-full border rounded px-2 py-1" />
+              </div>
+              <button
+                type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+                :disabled="memberElementShiftSaving" @click="addMemberElementShift"
+              >{{ memberElementShiftSaving ? 'Adding…' : 'Add shift' }}</button>
+            </div>
+          </div>
+
           <!-- Member taunts (CMoonEnemyMemberTaunt) — this member's own unique taunt pool, merged
                with its faction's shared pool at battle time (see mergeTauntPools). Only for an
                already-created member, same shape as the faction taunts block above. -->
@@ -1222,6 +1510,7 @@ const packsCatalog = ref([])
 const joinEffects = ref([])
 const specialAttacks = ref([])
 const enemyMaps = ref([])
+const elements = ref([])
 const loading = ref(false)
 const loadError = ref('')
 
@@ -1229,7 +1518,7 @@ const loadError = ref('')
 // since that file is server-only, same as RANKS/RANK_LABELS below.
 const SPECIAL_ATTACK_EFFECT_TYPES = [
   'DAMAGE_OPPONENT', 'HEAL_SELF', 'PARALYZE_OPPONENT', 'LOWER_OPPONENT_ATTACK', 'RAISE_ALLY_ATTACK',
-  'REFLECT_DAMAGE', 'SIPHON_HEALTH', 'POISON_OPPONENT', 'CLEANSE_SELF', 'SHIELD_PARTY', 'REVIVE_ALLY', 'CATCH_ATTEMPT',
+  'REFLECT_DAMAGE', 'SIPHON_HEALTH', 'POISON_OPPONENT', 'CLEANSE_SELF', 'SHIELD_PARTY', 'REVIVE_ALLY', 'TAUNT', 'CATCH_ATTEMPT',
 ]
 const SPECIAL_ATTACK_EFFECT_LABELS = {
   DAMAGE_OPPONENT: 'Damage opponent',
@@ -1243,6 +1532,7 @@ const SPECIAL_ATTACK_EFFECT_LABELS = {
   CLEANSE_SELF: 'Cleanse self (+allies in raids)',
   SHIELD_PARTY: 'Shield party (raids only)',
   REVIVE_ALLY: 'Revive ally (raids + PvP only)',
+  TAUNT: 'Taunt (raids only)',
   CATCH_ATTEMPT: 'Throw Pokeball (solo only)',
 }
 const SPECIAL_ATTACK_EFFECT_HELP = {
@@ -1257,6 +1547,7 @@ const SPECIAL_ATTACK_EFFECT_HELP = {
   CLEANSE_SELF: "Cures the caster's own active Paralyze, plus Poison in a raid (self only, unless \"Also heals allies\" below is on — solo has no poison to clear either way). The player/boss can be paralyzed or poisoned again right after — this is a one-time cure, not temporary immunity. Works in BOTH solo and raids; \"Also heals allies\" only matters in a raid (no allies to extend to solo).",
   SHIELD_PARTY: "Negates ALL damage the party would otherwise take this round — the normal attack exchange AND any boss special that would deal damage, cast by any party member. Only works when cast by a PLAYER in a RAID; assigning this to an enemy faction's own special just makes it fire and announce with no effect, since by the time the boss could cast it the round's damage already happened.",
   REVIVE_ALLY: "Revives a currently knocked-out ally with Amount HP (capped at their own max HP) — one random one by default, or every knocked-out ally at once with \"Revive EVERY knocked-out ally\" below. Only has an effect in a RAID or PvP match — a solo fight has no teammates, so the attack just fires and announces. Has no sensible boss-side meaning either (the boss has no teammates, and its own death ends the raid outright); assigning it to an enemy faction's own special just fires and announces with no effect.",
+  TAUNT: "The boss's shared attack this round lands ONLY on the caster — every other party member takes zero damage from it. Costs the caster their own action that round, same as any other special. Amount is unused for this effect; Accuracy percent still applies (a taunt that misses protects nobody). Only has an effect in a RAID — a solo fight has nobody else to protect, so the attack just fires and announces. Has no sensible boss-side meaning either (the boss has no teammates); assigning it to an enemy faction's own special just fires and announces with no effect.",
   CATCH_ATTEMPT: "Deals no damage. Gives a chance to CAPTURE the target enemy instead of fighting it — only works in a SOLO battle, and only against an enemy toggled \"Catchable\" with a nonzero catch rate (set on that enemy's own member page, not here). Amount and Accuracy percent are both ignored — the only roll that matters is the target's own catch rate. Fires and announces with no effect in a raid or PvP, same as the raid-only effects above do in solo.",
 }
 
@@ -1400,7 +1691,7 @@ async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    const [factionsData, membersData, backgroundsData, avatarsData, ctoonsData, joinEffectsData, cmoonsData, specialAttacksData, packsData, enemyMapsData] = await Promise.all([
+    const [factionsData, membersData, backgroundsData, avatarsData, ctoonsData, joinEffectsData, cmoonsData, specialAttacksData, packsData, enemyMapsData, elementsData] = await Promise.all([
       $fetch('/api/admin/cmoon-enemy-factions'),
       $fetch('/api/admin/cmoon-enemy-members'),
       $fetch('/api/admin/backgrounds'),
@@ -1411,6 +1702,7 @@ async function load() {
       $fetch('/api/admin/cmoon-special-attacks'),
       $fetch('/api/admin/packs', { query: { limit: 200 } }),
       $fetch('/api/admin/cmoon-enemy-maps'),
+      $fetch('/api/admin/cmoon-elements'),
     ])
     factions.value = factionsData?.factions || []
     members.value = membersData?.members || []
@@ -1429,6 +1721,7 @@ async function load() {
     captureMusicPath.value = cmoonsData?.cMoonEnemyCaptureMusicPath || ''
     specialAttacks.value = specialAttacksData?.attacks || []
     enemyMaps.value = enemyMapsData?.maps || []
+    elements.value = elementsData?.elements || []
   } catch (e) {
     loadError.value = e?.data?.statusMessage || 'Failed to load cMoon enemies'
   } finally {
@@ -1611,6 +1904,125 @@ async function removeSpecialAttack(a) {
     loadError.value = e?.data?.statusMessage || 'Failed to delete special attack'
   } finally {
     deletingSpecialAttackId.value = ''
+  }
+}
+
+// ── Elements (typing catalog — weak-to/strong-against matchups, assigned by id on the enemy
+// member form below and chosen by players in their own settings) ─────────────────────────────
+const elementSaving = ref(false)
+const elementFormError = ref('')
+const deletingElementId = ref('')
+// Keyed per element id (same reasoning as matchupDrafts below) — an in-flight add or a
+// validation error on one element's own mini-form must never disable the button or show an
+// error message on every OTHER element's card too.
+const matchupSavingByElement = reactive({})
+const matchupErrorByElement = reactive({})
+const deletingMatchupId = ref('')
+
+const emptyElementForm = () => ({ id: '', name: '', color: '#e67e22', playerChoice: false, sortOrder: 0 })
+const elementForm = reactive(emptyElementForm())
+
+// A fresh "add a matchup" row, keyed per element id so each element card's own inline add-matchup
+// mini-form has an independent draft — typing into one card must never leak into, or be submitted
+// from, another card's inputs.
+const emptyMatchupDraft = () => ({ otherElementId: '', kind: 'WEAK_TO', value: 150 })
+const matchupDrafts = reactive({})
+function draftFor(elementId) {
+  if (!matchupDrafts[elementId]) matchupDrafts[elementId] = emptyMatchupDraft()
+  return matchupDrafts[elementId]
+}
+
+function resetElementForm() {
+  elementFormError.value = ''
+  Object.assign(elementForm, emptyElementForm())
+}
+
+function startEditElement(el) {
+  resetElementForm()
+  elementForm.id = el.id
+  elementForm.name = el.name
+  elementForm.color = el.color
+  elementForm.playerChoice = !!el.playerChoice
+  elementForm.sortOrder = el.sortOrder ?? 0
+}
+
+async function saveElement() {
+  elementFormError.value = ''
+  if (!elementForm.name.trim()) { elementFormError.value = 'Name is required.'; return }
+  if (!/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(elementForm.color.trim())) {
+    elementFormError.value = 'Color must be a hex value like #e67e22.'
+    return
+  }
+  const sortOrder = Math.trunc(Number(elementForm.sortOrder)) || 0
+
+  elementSaving.value = true
+  try {
+    const body = { name: elementForm.name.trim(), color: elementForm.color.trim(), playerChoice: elementForm.playerChoice, sortOrder }
+    if (elementForm.id) {
+      await $fetch(`/api/admin/cmoon-elements/${elementForm.id}`, { method: 'PUT', body })
+    } else {
+      const res = await $fetch('/api/admin/cmoon-elements', { method: 'POST', body })
+      elementForm.id = res.id
+    }
+    resetElementForm()
+    await load()
+  } catch (e) {
+    elementFormError.value = e?.data?.statusMessage || 'Failed to save element'
+  } finally {
+    elementSaving.value = false
+  }
+}
+
+async function removeElement(el) {
+  const usage = []
+  if (el.playerUsageCount) usage.push(`${el.playerUsageCount} player(s)`)
+  if (el.enemyMemberUsageCount) usage.push(`${el.enemyMemberUsageCount} enemy member(s)`)
+  const usageNote = usage.length ? ` ${usage.join(' and ')} currently have it chosen/assigned — they'll simply lose it.` : ''
+  if (!confirm(`Delete element "${el.name}"? This can't be undone.${usageNote}`)) return
+  deletingElementId.value = el.id
+  try {
+    await $fetch(`/api/admin/cmoon-elements/${el.id}`, { method: 'DELETE' })
+    if (elementForm.id === el.id) resetElementForm()
+    await load()
+  } catch (e) {
+    loadError.value = e?.data?.statusMessage || 'Failed to delete element'
+  } finally {
+    deletingElementId.value = ''
+  }
+}
+
+async function addMatchup(elementId) {
+  matchupErrorByElement[elementId] = ''
+  const draft = draftFor(elementId)
+  const value = Math.trunc(Number(draft.value))
+  if (!draft.otherElementId) { matchupErrorByElement[elementId] = 'Pick the other element.'; return }
+  if (!Number.isInteger(value) || value < 1 || value > 500) {
+    matchupErrorByElement[elementId] = 'Value must be between 1 and 500.'
+    return
+  }
+  matchupSavingByElement[elementId] = true
+  try {
+    await $fetch(`/api/admin/cmoon-elements/${elementId}/matchups`, {
+      method: 'POST', body: { otherElementId: draft.otherElementId, kind: draft.kind, value },
+    })
+    Object.assign(draft, emptyMatchupDraft())
+    await load()
+  } catch (e) {
+    matchupErrorByElement[elementId] = e?.data?.statusMessage || 'Failed to add matchup'
+  } finally {
+    matchupSavingByElement[elementId] = false
+  }
+}
+
+async function removeMatchup(matchupId) {
+  deletingMatchupId.value = matchupId
+  try {
+    await $fetch(`/api/admin/cmoon-element-matchups/${matchupId}`, { method: 'DELETE' })
+    await load()
+  } catch (e) {
+    loadError.value = e?.data?.statusMessage || 'Failed to remove matchup'
+  } finally {
+    deletingMatchupId.value = ''
   }
 }
 
@@ -2009,6 +2421,7 @@ const editingMemberRewards = ref([])
 const editingMemberCaptureRewards = ref([])
 const editingMemberWindUpMoves = ref([])
 const editingMemberSpecialAttacks = ref([])
+const editingMemberElementShifts = ref([])
 const memberPendingFile = ref(null)
 const memberPendingFilePreviewUrl = ref(null)
 const memberUploadingImage = ref(false)
@@ -2094,12 +2507,18 @@ const emptyMemberForm = () => ({
   id: '', factionId: '', name: '', maxHp: 5, battleMode: 'PER_PLAYER', rank: 'GOON', minPriorDefeats: 0,
   occurrencePercent: 50,
   cMoonPointsReward: 10, critChanceAgainstPercent: 0, critChanceFromPercent: 0,
-  attackAccuracyPercent: 100, baseDamage: 1,
+  attackAccuracyPercent: 100, baseDamage: 1, elementId: '',
   attackChancePercent: 50, pityThreshold: 0, firstWinBonusPoints: 0,
   active: true, sortOrder: 0,
   isRaidBoss: false, raidAnnouncementText: '', raidOneTime: false, raidCooldownMinutes: 0,
   maxParticipants: 4, raidRoundLimit: 300, windUpEnabled: false, overrideMapId: '',
   catchable: false, catchRatePercent: 0,
+  raidPhasesEnabled: false, raidPhaseAttackChanceStep: 10, raidPhaseBaseDamageStep: 1, raidPhaseStaggerRounds: 2, raidPhaseStaggerDamageBonus: 1,
+  raidMomentumEnabled: false, raidMomentumHitsToCharge: 15, raidMomentumDamageBonus: 1, raidMomentumDurationRounds: 5,
+  raidEnrageEnabled: false, raidEnrageAfterRounds: 25, raidEnrageAttackChanceStep: 15, raidEnrageBaseDamageStep: 1,
+  raidUltimateEnabled: false, raidUltimateEveryRounds: 12, raidUltimateBaseDamage: 2, raidUltimateTelegraphRounds: 1,
+  raidTeamComboEnabled: false, raidTeamComboMinHitters: 3, raidTeamComboBonusDamage: 2,
+  raidDamageBonus: 0, raidMilestonesEnabled: false,
 })
 const memberForm = reactive(emptyMemberForm())
 const memberPreviewImageSrc = computed(() => memberPendingFilePreviewUrl.value || memberSavedImagePath.value || '')
@@ -2121,9 +2540,11 @@ function resetMemberForm() {
   editingMemberCaptureRewards.value = []
   editingMemberWindUpMoves.value = []
   editingMemberSpecialAttacks.value = []
+  editingMemberElementShifts.value = []
   resetRewardForm()
   resetWindUpMoveForm()
   resetMemberSpecialAttackForm()
+  resetMemberElementShiftForm()
   autoBalanceResult.value = null
   autoBalanceError.value = ''
   Object.assign(memberForm, emptyMemberForm())
@@ -2163,7 +2584,7 @@ function startEditMember(m) {
     cMoonPointsReward: m.cMoonPointsReward, critChanceAgainstPercent: m.critChanceAgainstPercent ?? 0,
     critChanceFromPercent: m.critChanceFromPercent ?? 0,
     attackAccuracyPercent: m.attackAccuracyPercent ?? 100,
-    baseDamage: m.baseDamage ?? 1,
+    baseDamage: m.baseDamage ?? 1, elementId: m.elementId || '',
     attackChancePercent: m.attackChancePercent ?? 50, pityThreshold: m.pityThreshold ?? 0,
     firstWinBonusPoints: m.firstWinBonusPoints ?? 0,
     active: !!m.active, sortOrder: m.sortOrder,
@@ -2172,6 +2593,21 @@ function startEditMember(m) {
     maxParticipants: m.maxParticipants ?? 4, raidRoundLimit: m.raidRoundLimit ?? 300, windUpEnabled: !!m.windUpEnabled,
     overrideMapId: m.overrideMapId || '',
     catchable: !!m.catchable, catchRatePercent: m.catchRatePercent ?? 0,
+    raidPhasesEnabled: !!m.raidPhasesEnabled,
+    raidPhaseAttackChanceStep: m.raidPhaseAttackChanceStep ?? 10, raidPhaseBaseDamageStep: m.raidPhaseBaseDamageStep ?? 1,
+    raidPhaseStaggerRounds: m.raidPhaseStaggerRounds ?? 2, raidPhaseStaggerDamageBonus: m.raidPhaseStaggerDamageBonus ?? 1,
+    raidMomentumEnabled: !!m.raidMomentumEnabled,
+    raidMomentumHitsToCharge: m.raidMomentumHitsToCharge ?? 15, raidMomentumDamageBonus: m.raidMomentumDamageBonus ?? 1,
+    raidMomentumDurationRounds: m.raidMomentumDurationRounds ?? 5,
+    raidEnrageEnabled: !!m.raidEnrageEnabled,
+    raidEnrageAfterRounds: m.raidEnrageAfterRounds ?? 25, raidEnrageAttackChanceStep: m.raidEnrageAttackChanceStep ?? 15,
+    raidEnrageBaseDamageStep: m.raidEnrageBaseDamageStep ?? 1,
+    raidUltimateEnabled: !!m.raidUltimateEnabled,
+    raidUltimateEveryRounds: m.raidUltimateEveryRounds ?? 12, raidUltimateBaseDamage: m.raidUltimateBaseDamage ?? 2,
+    raidUltimateTelegraphRounds: m.raidUltimateTelegraphRounds ?? 1,
+    raidTeamComboEnabled: !!m.raidTeamComboEnabled,
+    raidTeamComboMinHitters: m.raidTeamComboMinHitters ?? 3, raidTeamComboBonusDamage: m.raidTeamComboBonusDamage ?? 2,
+    raidDamageBonus: m.raidDamageBonus ?? 0, raidMilestonesEnabled: !!m.raidMilestonesEnabled,
   })
   memberSavedImagePath.value = m.imagePath || ''
   for (const s of SOUND_SLOTS) memberSoundState[s.key].savedPath = m[s.field] || ''
@@ -2180,6 +2616,7 @@ function startEditMember(m) {
   editingMemberCaptureRewards.value = m.captureRewards || []
   editingMemberWindUpMoves.value = m.windUpMoves || []
   editingMemberSpecialAttacks.value = m.specialAttacks || []
+  editingMemberElementShifts.value = m.elementShifts || []
 }
 
 function onMemberFile(ev) {
@@ -2302,6 +2739,40 @@ async function saveMember() {
     memberFormError.value = 'Round limit must be between 50 and 10000.'
     return
   }
+  // Epic-feel escalation toggles — same "clamp + range-check every numeric field" discipline as
+  // every field above, mirroring the server's own isValidIntInRange checks in cmoonEnemy.js so a
+  // bad value is caught here instead of round-tripping to the API first.
+  const epicFeelFields = [
+    ['raidPhaseAttackChanceStep', 0, 100, 'Phase attack-chance step'],
+    ['raidPhaseBaseDamageStep', 0, 100, 'Phase base-damage step'],
+    ['raidPhaseStaggerRounds', 0, 20, 'Phase stagger rounds'],
+    ['raidPhaseStaggerDamageBonus', 0, 50, 'Phase stagger damage bonus'],
+    ['raidMomentumHitsToCharge', 1, 1000, 'Momentum hits-to-charge'],
+    ['raidMomentumDamageBonus', 0, 50, 'Momentum damage bonus'],
+    ['raidMomentumDurationRounds', 1, 50, 'Momentum duration'],
+    ['raidEnrageAfterRounds', 1, 10000, 'Enrage round threshold'],
+    ['raidEnrageAttackChanceStep', 0, 100, 'Enrage attack-chance step'],
+    ['raidEnrageBaseDamageStep', 0, 100, 'Enrage base-damage step'],
+    ['raidUltimateEveryRounds', 2, 10000, 'Ultimate round interval'],
+    ['raidUltimateBaseDamage', 1, 100, 'Ultimate base damage'],
+    ['raidUltimateTelegraphRounds', 1, 10, 'Ultimate telegraph rounds'],
+    ['raidTeamComboMinHitters', 2, 8, 'Team combo minimum hitters'],
+    ['raidTeamComboBonusDamage', 1, 100, 'Team combo bonus damage'],
+    ['raidDamageBonus', 0, 50, 'Raid damage bonus'],
+  ]
+  const epicFeelValues = {}
+  for (const [key, min, max, label] of epicFeelFields) {
+    const value = Math.trunc(Number(memberForm[key]))
+    if (!Number.isInteger(value) || value < min || value > max) {
+      memberFormError.value = `${label} must be between ${min} and ${max}.`
+      return
+    }
+    epicFeelValues[key] = value
+  }
+  if (memberForm.raidUltimateEnabled && epicFeelValues.raidUltimateTelegraphRounds >= epicFeelValues.raidUltimateEveryRounds) {
+    memberFormError.value = 'Ultimate telegraph rounds must be fewer than the round interval.'
+    return
+  }
 
   memberSaving.value = true
   try {
@@ -2318,6 +2789,7 @@ async function saveMember() {
       critChanceFromPercent,
       attackAccuracyPercent,
       baseDamage,
+      elementId: memberForm.elementId || null,
       attackChancePercent,
       pityThreshold,
       firstWinBonusPoints,
@@ -2337,6 +2809,13 @@ async function saveMember() {
       overrideMapId: memberForm.overrideMapId || null,
       catchable: memberForm.catchable,
       catchRatePercent: Math.trunc(Number(memberForm.catchRatePercent)) || 0,
+      raidPhasesEnabled: memberForm.raidPhasesEnabled,
+      raidMomentumEnabled: memberForm.raidMomentumEnabled,
+      raidEnrageEnabled: memberForm.raidEnrageEnabled,
+      raidUltimateEnabled: memberForm.raidUltimateEnabled,
+      raidTeamComboEnabled: memberForm.raidTeamComboEnabled,
+      raidMilestonesEnabled: memberForm.raidMilestonesEnabled,
+      ...epicFeelValues,
     }
     let id = memberForm.id
     if (id) {
@@ -2638,6 +3117,64 @@ async function removeMemberSpecialAttack(s) {
     loadError.value = e?.data?.statusMessage || 'Failed to remove override'
   } finally {
     deletingMemberSpecialAttackId.value = ''
+  }
+}
+
+// ── Element shifts (CMoonEnemyElementShift) — give THIS member one or more rules that swap its
+// element mid-fight at a configured round number or HP percent (see that model's own schema
+// comment). Only for an already-created member, same "add one, remove one" shape as the
+// special-attack overrides block above. ───────────────────────────────────────────────────────
+const memberElementShiftSaving = ref(false)
+const memberElementShiftFormError = ref('')
+const deletingMemberElementShiftId = ref('')
+
+const emptyMemberElementShiftForm = () => ({ trigger: 'ROUND', value: 5, toElementId: '', sortOrder: 0 })
+const memberElementShiftForm = reactive(emptyMemberElementShiftForm())
+
+function resetMemberElementShiftForm() {
+  memberElementShiftFormError.value = ''
+  Object.assign(memberElementShiftForm, emptyMemberElementShiftForm())
+}
+
+async function addMemberElementShift() {
+  memberElementShiftFormError.value = ''
+  if (!memberElementShiftForm.toElementId) { memberElementShiftFormError.value = 'Pick a target element.'; return }
+  const value = Math.trunc(Number(memberElementShiftForm.value))
+  const [min, max] = memberElementShiftForm.trigger === 'ROUND' ? [1, 500] : [1, 99]
+  if (!Number.isInteger(value) || value < min || value > max) {
+    memberElementShiftFormError.value = `Value must be between ${min} and ${max} for this trigger.`
+    return
+  }
+  memberElementShiftSaving.value = true
+  try {
+    const sortOrder = Math.trunc(Number(memberElementShiftForm.sortOrder)) || 0
+    await $fetch(`/api/admin/cmoon-enemy-members/${memberForm.id}/element-shifts`, {
+      method: 'POST',
+      body: { trigger: memberElementShiftForm.trigger, value, toElementId: memberElementShiftForm.toElementId, sortOrder },
+    })
+    resetMemberElementShiftForm()
+    await load()
+    const fresh = members.value.find(m => m.id === memberForm.id)
+    if (fresh) editingMemberElementShifts.value = fresh.elementShifts || []
+  } catch (e) {
+    memberElementShiftFormError.value = e?.data?.statusMessage || 'Failed to add element shift'
+  } finally {
+    memberElementShiftSaving.value = false
+  }
+}
+
+async function removeMemberElementShift(s) {
+  if (!confirm('Remove this element shift?')) return
+  deletingMemberElementShiftId.value = s.id
+  try {
+    await $fetch(`/api/admin/cmoon-enemy-element-shifts/${s.id}`, { method: 'DELETE' })
+    await load()
+    const fresh = members.value.find(m => m.id === memberForm.id)
+    if (fresh) editingMemberElementShifts.value = fresh.elementShifts || []
+  } catch (e) {
+    loadError.value = e?.data?.statusMessage || 'Failed to remove element shift'
+  } finally {
+    deletingMemberElementShiftId.value = ''
   }
 }
 

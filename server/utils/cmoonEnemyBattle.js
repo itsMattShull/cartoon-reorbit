@@ -69,6 +69,16 @@ export function pickEffectiveSpecialAttack(chosenSpecialAttack, cMoonSpecialAtta
   return cMoonSpecialAttack || null
 }
 
+// This player's effective cMoon Element — their own chosen one (see User.chosenElementId), but
+// ONLY while it still has CMoonElement.playerChoice = true, re-checked live here rather than ever
+// trusted from the stale FK alone, same "re-validate at resolution" stance pickEffectiveSpecialAttack
+// takes just above. UNLIKE that function, there is no second argument/fallback: an element is a
+// purely individual choice with no cMoon-level default to fall back to, so a revoked or never-made
+// choice simply resolves to null (no elemental bonus or penalty either way).
+export function pickEffectiveElement(chosenElement) {
+  return chosenElement?.playerChoice ? chosenElement : null
+}
+
 // Weighted random pick among a list of { ...CMoonSpecialAttack fields, usePercent } — same
 // "relative weight, not a percent out of 100, never required to sum to 100" semantics as
 // CMoonEnemyMember.occurrencePercent (see pickWeightedEnemy in cmoonEnemy.js, which this mirrors
@@ -281,11 +291,80 @@ export function resolveBattleRound(playerAction, enemyAction, enemyAccuracyPerce
 // always flat 1/2 — only the enemy's own attack, via CMoonEnemyMember.baseDamage, is ever
 // configurable) — a crit always deals exactly double whatever base is passed in, preserving the
 // same "crit = 2x normal" ratio either way.
-export function rollHitDamage(hit, critChancePercent, baseDamage = NORMAL_HIT_DAMAGE) {
+// `elementalMultiplierPercent` (see resolveElementalMultiplierPercent just below) is applied to
+// the final damage AFTER the crit doubling, not to baseDamage before it — a crit against a
+// type-weak target still doubles the already-boosted hit, same "crit = 2x of whatever this hit
+// would otherwise deal" ratio every other modifier on this value already preserves. Defaults to
+// 100 (no change), so every pre-existing call site that never passes it is completely unaffected
+// — this param only does anything once a caller has actually resolved a real elemental matchup.
+export function rollHitDamage(hit, critChancePercent, baseDamage = NORMAL_HIT_DAMAGE, elementalMultiplierPercent = 100) {
   if (!hit) return { damage: 0, isCrit: false }
   const chance = Number(critChancePercent) || 0
   const isCrit = chance > 0 && Math.random() * 100 < chance
-  return { damage: isCrit ? baseDamage * 2 : baseDamage, isCrit }
+  const rawDamage = isCrit ? baseDamage * 2 : baseDamage
+  const multiplier = Number(elementalMultiplierPercent) || 100
+  const damage = multiplier === 100 ? rawDamage : Math.max(0, Math.round(rawDamage * multiplier / 100))
+  return { damage, isCrit }
+}
+
+// One admin-authored matchup row, FROM `matchups`' own element's point of view — see
+// CMoonElementMatchup's own schema comment. `matchups` is that element's own matchupsFrom array
+// (plain {otherElementId, kind, value} objects — never the full Prisma row), already fetched and
+// cached by the caller (this file stays DB-free, same stance as every other function here).
+function findMatchupPercent(matchups, otherElementId, kind) {
+  if (!otherElementId || !Array.isArray(matchups)) return 100
+  const row = matchups.find(m => m.otherElementId === otherElementId && m.kind === kind)
+  return row ? Number(row.value) || 100 : 100
+}
+
+// Combines an attack's elemental advantage/disadvantage into one percent, composing TWO
+// independent matchup facts (see CMoonElementMatchup's own schema comment on why they're
+// deliberately not auto-symmetric): the attacker's own STRONG_AGAINST row targeting the
+// defender's element, and the defender's own WEAK_TO row targeting the attacker's element. Either,
+// both, or neither may exist — each missing one contributes 100 (no change) rather than being
+// treated as an error, so an admin who only ever sets ONE side of a pairing still gets a sensible
+// result, and setting BOTH sides deliberately stacks (150% × 150% = 225%) rather than being
+// capped at whichever is larger. Returns 100 (no-op) if either side has no element at all — a
+// participant or enemy with no elementId can never trigger an elemental bonus or penalty.
+export function resolveElementalMultiplierPercent({ attackerElementId, attackerMatchups, defenderElementId, defenderMatchups }) {
+  if (!attackerElementId || !defenderElementId) return 100
+  const strongPercent = findMatchupPercent(attackerMatchups, defenderElementId, 'STRONG_AGAINST')
+  const weakPercent = findMatchupPercent(defenderMatchups, attackerElementId, 'WEAK_TO')
+  return Math.round((strongPercent * weakPercent) / 100)
+}
+
+// Mid-fight element shifts (CMoonEnemyElementShift) — shared by solo battles (action.post.js) and
+// raids (cmoonRaidSocket.js's closeRound) alike, unlike the raid-only "epic feel" mechanics in
+// cmoonEnemyRaid.js, since both fight types already track round number and HP and both already
+// support assigning an element at all. `shifts` is this member's own elementShifts rows, each
+// `{ id, trigger: 'ROUND'|'HP_PERCENT', value, toElementId, toElement }` (toElement carrying
+// whatever the caller needs to apply it — see each caller's own comment). `alreadyFiredIds` is
+// that fight's own firedElementShiftIds (CMoonEnemyBattle.firedElementShiftIds for solo, raid.
+// firedElementShiftIds for a raid) — a shift already in there never fires again, same "don't
+// flicker on a later heal-back" reasoning the raid phase breakpoints (detectPhaseBreakpointsCrossed
+// in cmoonEnemyRaid.js) already rely on for HP_PERCENT; ROUND is monotonic on its own (roundNumber
+// only ever increases) but is still tracked the same way for one shared, simpler rule.
+//
+// A ROUND row fires once roundNumber reaches/passes its value (same "crossed, never re-arms"
+// shape as the raid enrage timer). An HP_PERCENT row fires once HP crosses DOWNWARD through its
+// value between hpBefore and hpAfter (same crossing test as detectPhaseBreakpointsCrossed).
+// More than one row can cross in the very same round (two HP_PERCENT thresholds a single big hit
+// blew past, or a ROUND and an HP_PERCENT row landing together) — every one of them is reported in
+// `firedIds` so none dangles to fire out of context later, but only ONE element can actually be
+// active at a time, so `shift` is whichever crossed row sorts LAST in the given (admin-ordered)
+// list, letting sortOrder double as a tie-break priority.
+export function detectElementShiftsCrossed(shifts, { roundNumber, hpBefore, hpAfter, maxHp }, alreadyFiredIds = []) {
+  if (!Array.isArray(shifts) || !shifts.length) return { firedIds: [], shift: null }
+  const pctBefore = maxHp ? (hpBefore / maxHp) * 100 : 0
+  const pctAfter = maxHp ? (hpAfter / maxHp) * 100 : 0
+  const crossed = shifts.filter(s => {
+    if (alreadyFiredIds.includes(s.id)) return false
+    if (s.trigger === 'ROUND') return roundNumber >= s.value
+    if (s.trigger === 'HP_PERCENT') return pctBefore > s.value && pctAfter <= s.value
+    return false
+  })
+  if (!crossed.length) return { firedIds: [], shift: null }
+  return { firedIds: crossed.map(s => s.id), shift: crossed[crossed.length - 1] }
 }
 
 // Composes resolveBattleRound + rollHitDamage (x2) + the player's own HP transition into one
@@ -317,6 +396,14 @@ export function resolveRound({
   playerAction, enemyMember, playerHpRemaining, playerMaxHp,
   playerAtkBonus = 0, enemyAtkBonus = 0, playerParalyzedTurns = 0, enemyParalyzedTurns = 0,
   playerStamina = 0, playerMaxStamina = 0, blockCounterDamage = 0,
+  // Each side's own elemental multiplier (see resolveElementalMultiplierPercent's own comment) —
+  // resolved by the caller (action.post.js), which alone has DB access to the player's chosen
+  // element and this enemy's own elementId. Named from each side's own perspective, same
+  // convention playerAtkBonus/enemyAtkBonus already use: enemyToPlayerElementalPercent applies to
+  // the enemy's attack landing ON the player, playerToEnemyElementalPercent to the player's
+  // attack landing ON the enemy. Both default to 100 (no change) so a battle whose enemy or
+  // player has no element assigned is completely unaffected.
+  enemyToPlayerElementalPercent = 100, playerToEnemyElementalPercent = 100,
 }) {
   const rolledEnemyAction = rollEnemyAction(enemyMember.attackChancePercent)
   const effectivePlayerAction = playerParalyzedTurns > 0 ? PARALYZED_ACTION : playerAction
@@ -325,8 +412,8 @@ export function resolveRound({
   // critChanceFromPercent is this enemy's own attacks landing critically against the player;
   // critChanceAgainstPercent is the player's attacks landing critically against this enemy — see
   // those columns' own schema comments.
-  const { damage: playerDamageBase, isCrit: playerCrit } = rollHitDamage(playerHit, enemyMember.critChanceFromPercent, enemyMember.baseDamage)
-  const { damage: enemyDamageBase, isCrit: enemyCrit } = rollHitDamage(enemyHit, enemyMember.critChanceAgainstPercent)
+  const { damage: playerDamageBase, isCrit: playerCrit } = rollHitDamage(playerHit, enemyMember.critChanceFromPercent, enemyMember.baseDamage, enemyToPlayerElementalPercent)
+  const { damage: enemyDamageBase, isCrit: enemyCrit } = rollHitDamage(enemyHit, enemyMember.critChanceAgainstPercent, NORMAL_HIT_DAMAGE, playerToEnemyElementalPercent)
   // The ENEMY's own attack bonus/penalty applies to damage it deals (landing on the player); the
   // PLAYER's own applies to damage the player deals (landing on the enemy) — named from each
   // side's own schema comment.
@@ -494,7 +581,11 @@ export function mergeTauntPools(memberTaunts, factionTaunts) {
 // whether to fight can see "N more empty wins until a guaranteed drop" before committing — every
 // other caller (a resumed/in-progress battle, the admin preview tool) omits it, which is also
 // correct: the streak can't change mid-fight, so there's nothing new to show there anyway.
-export function serializeEnemyForClient(member, pityEmptyWinStreak = null) {
+// `displayElement`, when given, overrides member.element for the ID-card badge ONLY — see
+// CMoonEnemyBattle.currentElementId's own schema comment. Null means "nothing has shifted yet,
+// show the member's own base element" (serializeBattleForClient passes battle.currentElement
+// here, which is exactly that: null until a configured shift actually fires).
+export function serializeEnemyForClient(member, pityEmptyWinStreak = null, displayElement = null) {
   const hp = member.battleMode === 'SHARED_POOL' ? member.currentHp : member.maxHp
   const fx = member.faction?.appearEffect
   // A member's own null sound slot falls back to its faction's matching default — see
@@ -527,6 +618,13 @@ export function serializeEnemyForClient(member, pityEmptyWinStreak = null) {
     // points but every reward table's own drop chance does NOT take; catchRatePercent itself
     // stays server-side only.
     catchable: !!member.catchable,
+    // This enemy's own cMoon Element badge (see CMoonElement's own schema comment) — name/color
+    // only, for the ID-card display; null for a member with none assigned. The caller must have
+    // included `member.element` for this to resolve (every current caller does, see
+    // BATTLE_INCLUDE in action.post.js and the equivalent includes in consider.post.js/
+    // start.post.js/[id].get.js/preview.post.js).
+    elementName: displayElement?.name ?? member.element?.name ?? null,
+    elementColor: displayElement?.color ?? member.element?.color ?? null,
     // Null hides the UI entirely — pity disabled for this member, or the caller didn't pass a
     // streak (see this function's own comment on who does). Never sent for a raid boss (pity is
     // solo-only — see CMoonEnemyMember.pityThreshold's own schema comment).
@@ -582,7 +680,7 @@ export function serializeBattleForClient(battle) {
     enemyHpRemaining: battle.enemyHpRemaining,
     pointsAwarded: battle.pointsAwarded || 0,
     rewardsGranted: battle.rewardsGranted || null,
-    enemy: serializeEnemyForClient(battle.enemyMember),
+    enemy: serializeEnemyForClient(battle.enemyMember, null, battle.currentElement),
     // Meter/charge state for the special-attack button — see
     // CMoonEnemyBattle.playerHitStreak/playerSpecialCharged's own schema comment.
     playerHitStreak: battle.playerHitStreak || 0,

@@ -167,6 +167,19 @@
               <button class="btn-team" @click="openSpecialAttackModal">Choose cMoon Special Attack</button>
             </div>
 
+            <!-- cMoon Element — a separate, individual choice, not tied to a cMoon default. -->
+            <div class="settings-row">
+              <div>
+                <h2 class="settings-row-title">cMoon Element</h2>
+                <p class="settings-row-desc">
+                  Pick an element for yourself for cMoon Enemy Battles (solo or raid) — it affects your damage
+                  against, and the damage you take from, enemies that have one assigned. Only elements an admin
+                  has opted into player choice are offered.
+                </p>
+              </div>
+              <button class="btn-team" @click="openElementModal">Choose cMoon Element</button>
+            </div>
+
             <!-- cMoon Prestige — hidden entirely unless the feature is on AND the player is
                  currently on a cMoon (nothing to reset/leave otherwise). Mirrors Request Team
                  Change's own "only show when currentCMoonId exists" stance. -->
@@ -279,6 +292,46 @@
               <button class="btn-cancel" @click="closeUsernameModal">Cancel</button>
               <button class="btn-save-purple" :disabled="savingUsername" @click="saveUsername">
                 {{ savingUsername ? 'Saving...' : 'Save' }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </Teleport>
+
+      <!-- cMoon Element picker — same Teleport/modal-overlay/modal-box shape as the Special
+           Attack picker above. Unlike that one, "clear" here just means "no element" — there is
+           no cMoon-level default to fall back to (see User.chosenElementId's own schema comment). -->
+      <Teleport to="body">
+        <div v-if="showElementModal" class="modal-overlay" @click.self="closeElementModal">
+          <div class="modal-box">
+            <h2 class="modal-title">Choose cMoon Element</h2>
+            <p class="modal-desc">Pick one for yourself, or none at all.</p>
+
+            <div class="special-attack-list">
+              <label class="special-attack-row">
+                <input type="radio" class="sr-only" :value="null" v-model="elementDraft" />
+                <span class="special-attack-name" :class="{ 'special-attack-selected': elementDraft === null }">
+                  None
+                </span>
+              </label>
+              <label v-for="el in elementOptions" :key="el.id" class="special-attack-row">
+                <input type="radio" class="sr-only" :value="el.id" v-model="elementDraft" />
+                <span class="special-attack-name" :class="{ 'special-attack-selected': elementDraft === el.id }">
+                  <span class="element-color-dot" :style="{ backgroundColor: el.color }"></span>
+                  {{ el.name }}
+                </span>
+              </label>
+              <p v-if="!elementLoading && !elementOptions.length" class="modal-desc">
+                No player-choosable elements are available right now.
+              </p>
+            </div>
+
+            <p v-if="elementError" class="modal-error">{{ elementError }}</p>
+
+            <div class="modal-actions">
+              <button class="btn-cancel" @click="closeElementModal">Cancel</button>
+              <button class="btn-save-blue" :disabled="elementSaving" @click="saveElement">
+                {{ elementSaving ? 'Saving...' : 'Save' }}
               </button>
             </div>
           </div>
@@ -450,6 +503,13 @@ const specialAttackLoading   = ref(false)
 const specialAttackDraft     = ref(null)
 const specialAttackSaving    = ref(false)
 const specialAttackError     = ref('')
+
+const showElementModal = ref(false)
+const elementOptions   = ref([])
+const elementLoading   = ref(false)
+const elementDraft     = ref(null)
+const elementSaving    = ref(false)
+const elementError     = ref('')
 
 const part1 = ref('')
 const part2 = ref('')
@@ -666,6 +726,39 @@ async function saveSpecialAttack() {
     specialAttackError.value = e?.data?.statusMessage || 'Could not save your special attack choice.'
   } finally {
     specialAttackSaving.value = false
+  }
+}
+
+async function openElementModal() {
+  elementError.value = ''
+  elementDraft.value = user.value?.chosenElementId || null
+  showElementModal.value = true
+  elementLoading.value = true
+  try {
+    const data = await $fetch('/api/cmoon/elements', { credentials: 'include' })
+    elementOptions.value = Array.isArray(data?.elements) ? data.elements : []
+  } catch (e) {
+    elementError.value = e?.data?.statusMessage || 'Could not load elements.'
+  } finally {
+    elementLoading.value = false
+  }
+}
+
+function closeElementModal() { showElementModal.value = false }
+
+async function saveElement() {
+  elementError.value = ''
+  elementSaving.value = true
+  try {
+    await $fetch('/api/cmoon/choose-element', {
+      method: 'POST', body: { elementId: elementDraft.value }, credentials: 'include',
+    })
+    await fetchSelf({ force: true })
+    closeElementModal()
+  } catch (e) {
+    elementError.value = e?.data?.statusMessage || 'Could not save your element choice.'
+  } finally {
+    elementSaving.value = false
   }
 }
 
@@ -1147,6 +1240,7 @@ body.page-settings .main-content { overflow-y: auto !important; scrollbar-width:
 .special-attack-selected { color: var(--OrbitDarkBlue, #336699); }
 .special-attack-row:has(.special-attack-selected) { border-color: var(--OrbitDarkBlue, #336699); }
 .special-attack-desc { font-size: 0.75rem; color: #666; }
+.element-color-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; border: 1px solid rgba(0,0,0,0.15); vertical-align: middle; }
 
 .username-selects {
   display: grid;

@@ -11,6 +11,14 @@ import { EXCLUDED_SYSTEM_USER_ID } from './economyValuation.js'
 
 const OFFICIAL_AUCTION_USERNAME = 'CartoonReOrbitOfficial'
 
+// The Official account's username — same env-override convention every other call site in this
+// codebase already duplicated inline (give-to-official.post.js, dissolve, auction settlement,
+// etc.); centralized here so Henry Orbit's Recyclon (server/utils/recyclonRecycle.js) can resolve
+// the SAME account those already point at, rather than hardcoding its own copy of this fallback.
+export function getOfficialUsername() {
+  return process.env.OFFICIAL_USERNAME || OFFICIAL_AUCTION_USERNAME
+}
+
 // These ids never change for the life of the process, so resolve them once.
 let cached = null
 let inFlight = null

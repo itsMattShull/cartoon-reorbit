@@ -8,7 +8,7 @@ import {
   SPECIAL_ACTION, PARALYZED_ACTION, HIT_STREAK_THRESHOLD, isValidPlayerSubmittedAction,
   isAttack, isBlock, STARTING_STAMINA, pickEffectiveSpecialAttack,
   pickWeightedSpecialAttack, pickEnemySpecialAttack, enemySpecialAttackRequiredHitStreak,
-  rollCatchAttempt,
+  rollCatchAttempt, resolveElementalMultiplierPercent, detectElementShiftsCrossed,
 } from '../server/utils/cmoonEnemyBattle.js'
 
 const baseEnemyMember = { critChanceAgainstPercent: 0, critChanceFromPercent: 0, maxHp: 5 }
@@ -70,6 +70,41 @@ test('resolveRound: a custom enemyMember.baseDamage sets the enemy\'s landed-hit
     }
     // The player's own damage against the enemy is untouched by the enemy's baseDamage.
     if (result.roundEntry.enemyHit) assert.equal(result.roundEntry.enemyDamage, NORMAL_HIT_DAMAGE)
+  }
+  assert.equal(sawAHit, true)
+})
+
+test('resolveRound: enemyToPlayerElementalPercent scales the enemy\'s own landed-hit damage against the player', () => {
+  const heavyEnemy = { ...baseEnemyMember, baseDamage: 10, critChanceFromPercent: 0 }
+  let sawAHit = false
+  for (let i = 0; i < 200; i++) {
+    const bigHp = 1000
+    const result = resolveRound({
+      playerAction: 'BLOCK_HIGH', enemyMember: heavyEnemy, playerHpRemaining: bigHp, playerMaxHp: bigHp,
+      enemyToPlayerElementalPercent: 150,
+    })
+    if (result.newPlayerHp < bigHp) { sawAHit = true; assert.equal(bigHp - result.newPlayerHp, 15) }
+  }
+  assert.equal(sawAHit, true)
+})
+
+test('resolveRound: playerToEnemyElementalPercent scales the player\'s own landed-hit damage against the enemy', () => {
+  let sawAHit = false
+  for (let i = 0; i < 200; i++) {
+    const result = resolveRound({
+      playerAction: 'ATTACK_HIGH', enemyMember: baseEnemyMember, playerHpRemaining: PLAYER_MAX_HP, playerMaxHp: PLAYER_MAX_HP,
+      playerToEnemyElementalPercent: 300,
+    })
+    if (result.roundEntry.enemyHit) { sawAHit = true; assert.equal(result.roundEntry.enemyDamage, NORMAL_HIT_DAMAGE * 3) }
+  }
+  assert.equal(sawAHit, true)
+})
+
+test('resolveRound: omitting either elemental percent defaults to 100 (no change)', () => {
+  let sawAHit = false
+  for (let i = 0; i < 100; i++) {
+    const result = resolveRound({ playerAction: 'ATTACK_HIGH', enemyMember: baseEnemyMember, playerHpRemaining: PLAYER_MAX_HP, playerMaxHp: PLAYER_MAX_HP })
+    if (result.roundEntry.enemyHit) { sawAHit = true; assert.equal(result.roundEntry.enemyDamage, NORMAL_HIT_DAMAGE) }
   }
   assert.equal(sawAHit, true)
 })
@@ -245,6 +280,77 @@ test('rollHitDamage: a custom baseDamage is used for a normal hit, and doubled f
 
 test('rollHitDamage: a miss never deals damage regardless of baseDamage', () => {
   assert.deepEqual(rollHitDamage(false, 100, 40), { damage: 0, isCrit: false })
+})
+
+// ── elementalMultiplierPercent (4th param) ──────────────────────────────────────────────────────
+test('rollHitDamage: elementalMultiplierPercent of 100 (or omitted) changes nothing', () => {
+  assert.deepEqual(rollHitDamage(true, 0, 10, 100), { damage: 10, isCrit: false })
+  assert.deepEqual(rollHitDamage(true, 0, 10), { damage: 10, isCrit: false })
+})
+
+test('rollHitDamage: elementalMultiplierPercent scales the FINAL damage, after crit doubling', () => {
+  assert.deepEqual(rollHitDamage(true, 0, 10, 150), { damage: 15, isCrit: false })
+  assert.deepEqual(rollHitDamage(true, 100, 10, 150), { damage: 30, isCrit: true }) // (10*2)*1.5
+})
+
+test('rollHitDamage: elementalMultiplierPercent rounds to the nearest whole number and floors at 0', () => {
+  assert.deepEqual(rollHitDamage(true, 0, 1, 150), { damage: 2, isCrit: false }) // 1.5 -> 2
+  assert.deepEqual(rollHitDamage(true, 0, 1, 10), { damage: 0, isCrit: false }) // 0.1 -> 0, floored not negative
+})
+
+test('rollHitDamage: a miss never deals damage regardless of elementalMultiplierPercent', () => {
+  assert.deepEqual(rollHitDamage(false, 0, 10, 500), { damage: 0, isCrit: false })
+})
+
+// ── resolveElementalMultiplierPercent ───────────────────────────────────────────────────────────
+test('resolveElementalMultiplierPercent: 100 (no effect) when either side has no element', () => {
+  assert.equal(resolveElementalMultiplierPercent({ attackerElementId: null, attackerMatchups: [], defenderElementId: 'fire', defenderMatchups: [] }), 100)
+  assert.equal(resolveElementalMultiplierPercent({ attackerElementId: 'water', attackerMatchups: [], defenderElementId: null, defenderMatchups: [] }), 100)
+  assert.equal(resolveElementalMultiplierPercent({ attackerElementId: null, attackerMatchups: [], defenderElementId: null, defenderMatchups: [] }), 100)
+})
+
+test('resolveElementalMultiplierPercent: 100 when both elements exist but neither has a matching matchup row', () => {
+  assert.equal(resolveElementalMultiplierPercent({
+    attackerElementId: 'fire', attackerMatchups: [{ otherElementId: 'grass', kind: 'STRONG_AGAINST', value: 150 }],
+    defenderElementId: 'water', defenderMatchups: [],
+  }), 100)
+})
+
+test('resolveElementalMultiplierPercent: uses only the attacker\'s own STRONG_AGAINST row when the defender has no WEAK_TO row', () => {
+  assert.equal(resolveElementalMultiplierPercent({
+    attackerElementId: 'fire', attackerMatchups: [{ otherElementId: 'grass', kind: 'STRONG_AGAINST', value: 150 }],
+    defenderElementId: 'grass', defenderMatchups: [],
+  }), 150)
+})
+
+test('resolveElementalMultiplierPercent: uses only the defender\'s own WEAK_TO row when the attacker has no STRONG_AGAINST row', () => {
+  assert.equal(resolveElementalMultiplierPercent({
+    attackerElementId: 'fire', attackerMatchups: [],
+    defenderElementId: 'grass', defenderMatchups: [{ otherElementId: 'fire', kind: 'WEAK_TO', value: 150 }],
+  }), 150)
+})
+
+test('resolveElementalMultiplierPercent: composes BOTH matchups multiplicatively when both exist, rather than capping at either', () => {
+  assert.equal(resolveElementalMultiplierPercent({
+    attackerElementId: 'fire', attackerMatchups: [{ otherElementId: 'grass', kind: 'STRONG_AGAINST', value: 150 }],
+    defenderElementId: 'grass', defenderMatchups: [{ otherElementId: 'fire', kind: 'WEAK_TO', value: 150 }],
+  }), 225) // 150% * 150% = 225%
+})
+
+test('resolveElementalMultiplierPercent: a STRONG_AGAINST row on the WRONG element id (not the defender\'s) is ignored', () => {
+  assert.equal(resolveElementalMultiplierPercent({
+    attackerElementId: 'fire', attackerMatchups: [{ otherElementId: 'water', kind: 'STRONG_AGAINST', value: 150 }],
+    defenderElementId: 'grass', defenderMatchups: [],
+  }), 100)
+})
+
+test('resolveElementalMultiplierPercent: a STRONG_AGAINST row targeting the right element but wrong kind (WEAK_TO instead) does not count as strong', () => {
+  // Fire is itself WEAK_TO Grass (an odd admin choice, but valid) -- this must not be read as
+  // Fire being STRONG_AGAINST Grass just because the otherElementId matches.
+  assert.equal(resolveElementalMultiplierPercent({
+    attackerElementId: 'fire', attackerMatchups: [{ otherElementId: 'grass', kind: 'WEAK_TO', value: 150 }],
+    defenderElementId: 'grass', defenderMatchups: [],
+  }), 100)
 })
 
 test('rollEnemyRewards: a 100% chance row always hits, a 0% row never does', () => {
@@ -834,4 +940,66 @@ test('rollCatchAttempt: non-finite/negative input is treated as 0 (never throws,
   assert.equal(rollCatchAttempt(-5), false)
   assert.equal(rollCatchAttempt(undefined), false)
   assert.equal(rollCatchAttempt(null), false)
+})
+
+// ── detectElementShiftsCrossed ──────────────────────────────────────────────────────────────────
+test('detectElementShiftsCrossed: empty/no shifts returns nothing', () => {
+  assert.deepEqual(detectElementShiftsCrossed([], { roundNumber: 5, hpBefore: 10, hpAfter: 10, maxHp: 10 }, []), { firedIds: [], shift: null })
+  assert.deepEqual(detectElementShiftsCrossed(null, { roundNumber: 5, hpBefore: 10, hpAfter: 10, maxHp: 10 }, []), { firedIds: [], shift: null })
+})
+
+test('detectElementShiftsCrossed: a ROUND shift fires once roundNumber reaches its value', () => {
+  const shifts = [{ id: 'r1', trigger: 'ROUND', value: 5, toElementId: 'water' }]
+  assert.deepEqual(detectElementShiftsCrossed(shifts, { roundNumber: 4, hpBefore: 10, hpAfter: 10, maxHp: 10 }, []), { firedIds: [], shift: null })
+  const result = detectElementShiftsCrossed(shifts, { roundNumber: 5, hpBefore: 10, hpAfter: 10, maxHp: 10 }, [])
+  assert.deepEqual(result.firedIds, ['r1'])
+  assert.equal(result.shift.toElementId, 'water')
+})
+
+test('detectElementShiftsCrossed: a ROUND shift also fires after its round has passed (e.g. a restored fight)', () => {
+  const shifts = [{ id: 'r1', trigger: 'ROUND', value: 5, toElementId: 'water' }]
+  const result = detectElementShiftsCrossed(shifts, { roundNumber: 9, hpBefore: 10, hpAfter: 10, maxHp: 10 }, [])
+  assert.deepEqual(result.firedIds, ['r1'])
+})
+
+test('detectElementShiftsCrossed: an HP_PERCENT shift fires only when HP crosses DOWNWARD through its value', () => {
+  const shifts = [{ id: 'h1', trigger: 'HP_PERCENT', value: 50, toElementId: 'fire' }]
+  // 60% -> 55%: hasn't crossed 50 yet
+  assert.deepEqual(detectElementShiftsCrossed(shifts, { roundNumber: 1, hpBefore: 6, hpAfter: 5.5, maxHp: 10 }, []), { firedIds: [], shift: null })
+  // 60% -> 40%: crosses 50
+  const result = detectElementShiftsCrossed(shifts, { roundNumber: 1, hpBefore: 6, hpAfter: 4, maxHp: 10 }, [])
+  assert.deepEqual(result.firedIds, ['h1'])
+  assert.equal(result.shift.toElementId, 'fire')
+})
+
+test('detectElementShiftsCrossed: a shift already in alreadyFiredIds never fires again, even if HP is healed back up and driven back down', () => {
+  const shifts = [{ id: 'h1', trigger: 'HP_PERCENT', value: 50, toElementId: 'fire' }]
+  const result = detectElementShiftsCrossed(shifts, { roundNumber: 2, hpBefore: 6, hpAfter: 2, maxHp: 10 }, ['h1'])
+  assert.deepEqual(result, { firedIds: [], shift: null })
+})
+
+test('detectElementShiftsCrossed: more than one row crossing in the same round all fire, the LAST one wins', () => {
+  const shifts = [
+    { id: 'h1', trigger: 'HP_PERCENT', value: 75, toElementId: 'water' },
+    { id: 'h2', trigger: 'HP_PERCENT', value: 50, toElementId: 'fire' },
+  ]
+  // A single big hit blows HP from 90% straight down to 40%, crossing both 75 and 50 at once.
+  const result = detectElementShiftsCrossed(shifts, { roundNumber: 1, hpBefore: 9, hpAfter: 4, maxHp: 10 }, [])
+  assert.deepEqual(result.firedIds, ['h1', 'h2'])
+  assert.equal(result.shift.toElementId, 'fire')
+})
+
+test('detectElementShiftsCrossed: a ROUND and an HP_PERCENT row landing on the same round both fire', () => {
+  const shifts = [
+    { id: 'h1', trigger: 'HP_PERCENT', value: 50, toElementId: 'water' },
+    { id: 'r1', trigger: 'ROUND', value: 3, toElementId: 'fire' },
+  ]
+  const result = detectElementShiftsCrossed(shifts, { roundNumber: 3, hpBefore: 6, hpAfter: 4, maxHp: 10 }, [])
+  assert.deepEqual(result.firedIds, ['h1', 'r1'])
+  assert.equal(result.shift.toElementId, 'fire')
+})
+
+test('detectElementShiftsCrossed: an unknown trigger kind never fires (defensive)', () => {
+  const shifts = [{ id: 'x1', trigger: 'BOGUS', value: 5, toElementId: 'fire' }]
+  assert.deepEqual(detectElementShiftsCrossed(shifts, { roundNumber: 5, hpBefore: 10, hpAfter: 10, maxHp: 10 }, []), { firedIds: [], shift: null })
 })

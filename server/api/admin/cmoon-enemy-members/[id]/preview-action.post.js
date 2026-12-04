@@ -15,17 +15,24 @@
 // the player's own special attack are deliberately NOT modeled here (the latter needs a real
 // cMoon's assigned special, which an admin preview has none of), but stamina is a pure function of
 // this member's own config plus the echoed-back pool, so there's no reason for it to be the one
-// mechanic this preview still can't show.
+// mechanic this preview still can't show. Mid-fight element shifts (CMoonEnemyElementShift) are
+// also NOT modeled — this endpoint has no analogue of CMoonEnemyBattle.firedElementShiftIds to
+// persist across the client's own echoed-back state, and a preview round is never long enough for
+// an admin to need to see a shift actually fire; the enemy's element stays whatever it was
+// configured as (member.elementId) for the whole preview session.
 import { defineEventHandler, readBody, createError } from 'h3'
 import { prisma as db } from '@/server/prisma'
 import { requireAdmin, assertSameOrigin } from '@/server/utils/requireAdmin'
 import { getGlobalConfig } from '@/server/utils/cmoon'
 import {
   isValidBattleAction, resolveRound, rollEnemyRewards, HEAL_ON_SUCCESSFUL_BLOCK, MAX_ROUNDS_SAFETY, isAttack,
+  pickEffectiveElement, resolveElementalMultiplierPercent,
 } from '@/server/utils/cmoonEnemyBattle'
 
+const ELEMENT_MATCHUPS_SELECT = { select: { otherElementId: true, kind: true, value: true } }
+
 export default defineEventHandler(async (event) => {
-  await requireAdmin(event)
+  const me = await requireAdmin(event)
   assertSameOrigin(event)
 
   const id = event.context.params?.id
@@ -59,8 +66,28 @@ export default defineEventHandler(async (event) => {
   // Read fresh every round (never cached from preview.post.js's start call) — an admin actively
   // tweaking maxHp/crit chances/sounds while previewing should see the change reflected on the
   // very next click, not whatever was configured when the preview began.
-  const member = await db.cMoonEnemyMember.findUnique({ where: { id } })
+  const member = await db.cMoonEnemyMember.findUnique({
+    where: { id },
+    include: { element: { select: { id: true, matchupsFrom: ELEMENT_MATCHUPS_SELECT } } },
+  })
   if (!member) throw createError({ statusCode: 404, statusMessage: 'Enemy member not found' })
+
+  // The previewing admin is a real player too, so this reads their own chosenElement exactly the
+  // way action.post.js does — an admin testing a newly-assigned element should see its actual
+  // damage impact here, matching preview.post.js already showing the enemy's element badge.
+  const adminUser = await db.user.findUnique({
+    where: { id: me.id },
+    select: { chosenElement: { select: { id: true, playerChoice: true, matchupsFrom: ELEMENT_MATCHUPS_SELECT } } },
+  })
+  const effectiveElement = pickEffectiveElement(adminUser?.chosenElement)
+  const enemyToPlayerElementalPercent = resolveElementalMultiplierPercent({
+    attackerElementId: member.elementId, attackerMatchups: member.element?.matchupsFrom,
+    defenderElementId: effectiveElement?.id, defenderMatchups: effectiveElement?.matchupsFrom,
+  })
+  const playerToEnemyElementalPercent = resolveElementalMultiplierPercent({
+    attackerElementId: effectiveElement?.id, attackerMatchups: effectiveElement?.matchupsFrom,
+    defenderElementId: member.elementId, defenderMatchups: member.element?.matchupsFrom,
+  })
 
   // Same stamina gate action.post.js enforces server-side — see that endpoint's own comment.
   // Never fires when playerMaxStamina <= 0 (mechanic off for this preview session).
@@ -76,6 +103,7 @@ export default defineEventHandler(async (event) => {
   const { roundEntry, newPlayerHp, enemyDamage, enemyBlocked, newPlayerStamina } = resolveRound({
     playerAction, enemyMember: member, playerHpRemaining, playerMaxHp,
     playerStamina, playerMaxStamina, blockCounterDamage,
+    enemyToPlayerElementalPercent, playerToEnemyElementalPercent,
   })
   let newEnemyHp = enemyHpRemaining
   // enemyDamage > 0 (not the narrower enemyHit) also covers a block's counter-hit — see

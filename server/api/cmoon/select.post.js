@@ -10,6 +10,7 @@ const ERROR_STATUS = {
   [CMOON_SELECT_ERRORS.LOCKED]: { statusCode: 403, statusMessage: 'This cMoon is locked and cannot be joined directly' },
   [CMOON_SELECT_ERRORS.REJOIN_COOLDOWN]: { statusCode: 403, statusMessage: "You're still in the cMoon rejoin cooldown period" },
   [CMOON_SELECT_ERRORS.REJOIN_NOT_ALLOWED]: { statusCode: 403, statusMessage: "This cMoon isn't accepting opt-out rejoins right now" },
+  [CMOON_SELECT_ERRORS.RECYCLON_ACCOUNT]: { statusCode: 403, statusMessage: 'This account cannot join a cMoon' },
 }
 
 export default defineEventHandler(async (event) => {

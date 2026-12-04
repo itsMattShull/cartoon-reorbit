@@ -1,6 +1,12 @@
 <template>
   <div class="myczone">
 
+    <!-- ── Henry Orbit's Recyclon — the Official account's own cZone page doubles as the
+         Recyclon display (see server/api/czone/[username].get.js's own "derived zone-0 view"
+         comment): this header names what zone 1 actually shows, since nothing else on the page
+         would otherwise explain why a grid of seemingly-random cToons sits there. ── -->
+    <h2 v-if="viewedOwner?.isReOrbitRecyclon" class="cz-recyclon-header">Recyclon</h2>
+
     <!-- ── Frame: wraps topbar+canvas+bottombar as one unit so the cMoon-affinity border/glow
          can style the whole cZone container, not just the canvas's own edge. The two cosmetics
          render very differently: GLOW is still a purely additive INSET box-shadow ring on an
@@ -43,6 +49,9 @@
             Trade List ({{ tradeListCountDisplay }})
           </OrangeButton>
         </template>
+        <OrangeButton v-if="viewedOwner?.isReOrbitRecyclon" class="cz-wl-btn" :disabled="emptyPending" @click="emptyRecyclon">
+          {{ emptyPending ? 'Emptying…' : 'Empty' }}
+        </OrangeButton>
         <template v-for="(zone, i) in cz.zones" :key="i">
           <button
             v-if="!zoneLoading && (cz.buildMode || zone.toons.length > 0)"
@@ -1754,7 +1763,7 @@ async function loadZone(username, { keepActiveZone = false } = {}) {
     cz.value.activeZone    = sameZone && cz.value.zones?.[previousZone]
       ? previousZone
       : cz.value.mainZoneIndex
-    viewedOwner.value     = { username: data.ownerName, avatar: data.avatar, lastActivity: data.lastActivity ?? null, cMoon: data.cMoon ?? null, cMoonRankName: data.cMoonRankName ?? null, border: data.border ?? null, glow: data.glow ?? null }
+    viewedOwner.value     = { username: data.ownerName, avatar: data.avatar, lastActivity: data.lastActivity ?? null, cMoon: data.cMoon ?? null, cMoonRankName: data.cMoonRankName ?? null, border: data.border ?? null, glow: data.glow ?? null, isReOrbitRecyclon: !!data.isReOrbitRecyclon }
     applyHighlightFromQuery()
     isFavorited.value      = !!data.isFavorited
     loadCzoneSearchItems()
@@ -2138,6 +2147,22 @@ function eagerLoadMissingDimensions() {
   }
 }
 
+// ── ReOrbit Recyclon: Empty ──────────────────────────────────────
+const emptyPending = ref(false)
+async function emptyRecyclon() {
+  if (emptyPending.value) return
+  emptyPending.value = true
+  try {
+    await $fetch('/api/czone/recyclon/empty', { method: 'POST' })
+    showSearchToast('Emptied! ♻️')
+    await loadZone(viewedUsername.value, { keepActiveZone: true })
+  } catch (err) {
+    showSearchToast(err?.data?.statusMessage || err?.statusMessage || 'Could not empty.', 'error')
+  } finally {
+    emptyPending.value = false
+  }
+}
+
 // ── cZone Search helpers ──────────────────────────────────────
 function showSearchToast(message, type = 'success') {
   if (searchToastTimer) clearTimeout(searchToastTimer)
@@ -2315,6 +2340,15 @@ defineExpose({ save, clearZone })
      background instead of matching. Squares, so it isn't clipped by its own radius the way
      cz-frame is, and paints flush all the way into the corner. */
   background: var(--OrbitLightBlue);
+}
+
+/* ── Henry Orbit's Recyclon header (see the template's own comment) ──────────────────────── */
+.cz-recyclon-header {
+  font-size: 20px;
+  font-weight: 800;
+  text-align: center;
+  margin: 0 0 8px;
+  color: #1f2937;
 }
 
 /* Purely a positioning/clipping context when no border is equipped — same box a cZone with no
