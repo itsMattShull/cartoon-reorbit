@@ -232,63 +232,15 @@
             <div v-if="userCtoon" class="ctic-mint-section">
               <h4 class="ctic-mint-title">Mint #{{ formatValue(userCtoon.mintNumber) }}</h4>
 
-              <!-- Lives in the per-copy section rather than the footer: a
-                   lock is a fact about THIS mint, and .ctic-foot already
-                   carries up to three controls that wrap onto their own row
-                   below 480px. The state is carried in words, not just the
-                   icon's colour.
-
-                   Only rendered for a REAL resolved copy (never userCtoon.mintOnly — see
-                   useCtoonModal's own comment): this section's stats/lock come from an actual
-                   per-copy DB lookup, which never happens for a non-owner's cZone placement
-                   (synthetic `cz:` id, by design — see [username].get.js). Showing zeroed-out
-                   stats or a lock control for data we never fetched would be actively
-                   misleading, so the whole block is skipped and only the "Mint #X" heading
-                   above (which IS public, placement-carried data) renders. -->
+              <!-- Only rendered for a REAL resolved copy (never userCtoon.mintOnly — see
+                   useCtoonModal's own comment): these stats come from an actual per-copy DB
+                   lookup, which never happens for a non-owner's cZone placement (synthetic
+                   `cz:` id, by design — see [username].get.js). Showing zeroed-out stats for
+                   data we never fetched would be actively misleading, so this block is skipped
+                   and only the "Mint #X" heading above (which IS public, placement-carried
+                   data) renders. Lock/Recycle controls for this copy live in the modal's
+                   footer (.ctic-foot) instead of here, alongside Close/Edit/Wishlist. -->
               <template v-if="!userCtoon.mintOnly">
-                <button
-                  v-if="userCtoon.isOwner && userCtoon.userCtoonId"
-                  class="ctic-lock-row"
-                  :class="{ 'ctic-lock-row--on': userCtoon.isLocked }"
-                  :aria-pressed="userCtoon.isLocked ? 'true' : 'false'"
-                  :disabled="lockPending"
-                  @click="toggleLock"
-                >
-                  <span class="ctic-lock-glyph"><LockIcon :locked="userCtoon.isLocked" :filled="userCtoon.isLocked" /></span>
-                  <span class="ctic-lock-text">
-                    {{ lockPending
-                      ? 'Saving…'
-                      : userCtoon.isLocked
-                        ? 'Locked — other players can’t request this cToon in a trade'
-                        : 'Lock this copy' }}
-                  </span>
-                </button>
-                <p v-if="lockError" class="ctic-lock-error" role="alert">{{ lockError }}</p>
-
-                <div v-if="userCtoon.isOwner && userCtoon.userCtoonId && userCtoon.canRecycle" class="ctic-recycle-row">
-                  <button
-                    v-if="!recycleConfirming"
-                    type="button" class="ctic-lock-row" :disabled="recyclePending"
-                    @click="recycleConfirming = true"
-                  >
-                    <span class="ctic-lock-text">Recycle to Henry Orbit's Recyclon</span>
-                  </button>
-                  <template v-else>
-                    <p class="ctic-recycle-confirm-text">
-                      Recycle this copy? It leaves your collection permanently and goes to the
-                      ReOrbit Recyclon account.
-                    </p>
-                    <div class="ctic-recycle-confirm-actions">
-                      <button type="button" class="ctic-recycle-confirm-btn" :disabled="recyclePending" @click="recycleCopy">
-                        {{ recyclePending ? 'Recycling…' : 'Yes, recycle it' }}
-                      </button>
-                      <button type="button" class="ctic-recycle-cancel-btn" :disabled="recyclePending" @click="recycleConfirming = false">Cancel</button>
-                    </div>
-                  </template>
-                  <p v-if="recycleError" class="ctic-lock-error" role="alert">{{ recycleError }}</p>
-                  <p v-if="recycleSuccess" class="ctic-recycle-success-text" role="status">Recycled! ♻️</p>
-                </div>
-
                 <div class="ctic-grid">
                   <div class="ctic-tile">
                     <div class="ctic-label">Times Traded</div>
@@ -493,6 +445,42 @@
         <template v-else>
           <button class="ctic-close-action" @click="close">Close</button>
           <div class="ctic-foot-right">
+            <template v-if="activeTab === 'info' && userCtoon && !userCtoon.mintOnly && userCtoon.isOwner && userCtoon.userCtoonId">
+              <button
+                class="ctic-lock-row"
+                :class="{ 'ctic-lock-row--on': userCtoon.isLocked }"
+                :aria-pressed="userCtoon.isLocked ? 'true' : 'false'"
+                :title="userCtoon.isLocked ? 'Other players can’t request this cToon in a trade' : 'Prevent other players from requesting this cToon in a trade'"
+                :disabled="lockPending"
+                @click="toggleLock"
+              >
+                <span class="ctic-lock-glyph"><LockIcon :locked="userCtoon.isLocked" :filled="userCtoon.isLocked" /></span>
+                <span class="ctic-lock-text">{{ lockPending ? 'Saving…' : userCtoon.isLocked ? 'Unlock Copy' : 'Lock Copy' }}</span>
+              </button>
+
+              <div v-if="userCtoon.canRecycle" class="ctic-recycle-row" :class="{ 'ctic-recycle-row--confirming': recycleConfirming }">
+                <button
+                  v-if="!recycleConfirming"
+                  type="button" class="ctic-lock-row" :disabled="recyclePending"
+                  @click="recycleConfirming = true"
+                >
+                  <span class="ctic-lock-text">Recycle</span>
+                </button>
+                <template v-else>
+                  <p class="ctic-recycle-confirm-text">
+                    Recycle this copy? It leaves your collection permanently and goes to
+                    Henry Orbit's Recyclon.
+                  </p>
+                  <div class="ctic-recycle-confirm-actions">
+                    <button type="button" class="ctic-recycle-confirm-btn" :disabled="recyclePending" @click="recycleCopy">
+                      {{ recyclePending ? 'Recycling…' : 'Yes, recycle it' }}
+                    </button>
+                    <button type="button" class="ctic-recycle-cancel-btn" :disabled="recyclePending" @click="recycleConfirming = false">Cancel</button>
+                  </div>
+                </template>
+              </div>
+            </template>
+
             <NuxtLink
               v-if="isAdmin && ctoon.id"
               :to="`/admin/ctoons/edit/${ctoon.id}`"
@@ -514,6 +502,11 @@
               </div>
             </div>
             <AddToWishlist v-if="ctoon.id" :ctoon-id="ctoon.id" />
+          </div>
+          <div v-if="lockError || recycleError || recycleSuccess" class="ctic-foot-messages">
+            <p v-if="lockError" class="ctic-lock-error" role="alert">{{ lockError }}</p>
+            <p v-if="recycleError" class="ctic-lock-error" role="alert">{{ recycleError }}</p>
+            <p v-if="recycleSuccess" class="ctic-recycle-success-text" role="status">Recycled! ♻️</p>
           </div>
         </template>
       </div>
@@ -1895,6 +1888,7 @@ function formatDate(value) {
 .ctic-foot {
   display: flex;
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   padding: 10px 12px;
@@ -1909,6 +1903,22 @@ function formatDate(value) {
   flex-wrap: wrap;
   gap: 10px;
 }
+
+/* Lock/Recycle shrink to compact pills alongside Edit/Open/Wishlist here,
+   instead of the full-body-width rows .ctic-lock-row gets by default. */
+.ctic-foot .ctic-lock-row {
+  width: auto;
+  min-height: 36px;
+  margin: 0;
+  white-space: nowrap;
+}
+.ctic-foot .ctic-recycle-row { margin: 0; }
+.ctic-foot .ctic-recycle-row--confirming { flex-basis: 100%; }
+.ctic-foot .ctic-recycle-confirm-actions { margin-bottom: 0; }
+
+.ctic-foot-messages { flex-basis: 100%; margin-top: 2px; }
+.ctic-foot-messages p { margin: 0 0 4px; }
+.ctic-foot-messages p:last-child { margin-bottom: 0; }
 
 .ctic-open-wrap {
   display: flex;
@@ -1938,14 +1948,23 @@ function formatDate(value) {
   color: white;
 }
 
+/* Mobile: stack every footer call-to-action into a full-width column
+   instead of wrapping them into a cramped multi-up row. */
 @media (max-width: 480px) {
   .ctic-foot {
-    flex-wrap: wrap;
+    flex-direction: column;
+    align-items: stretch;
   }
+  .ctic-foot > * { width: 100%; }
   .ctic-foot-right {
     width: 100%;
-    justify-content: flex-end;
+    flex-direction: column;
+    align-items: stretch;
   }
+  .ctic-foot-right > * { width: 100%; }
+  .ctic-foot .ctic-lock-row { width: 100%; }
+  .ctic-open-btn { width: 100%; }
+  .ctic-recycle-confirm-actions { width: 100%; }
 }
 
 .ctic-close-action {
