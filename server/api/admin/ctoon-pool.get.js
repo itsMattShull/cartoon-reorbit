@@ -58,6 +58,7 @@ export default defineEventHandler(async (event) => {
     c._count.owners < c.quantity         // minted so far < max supply
   )
 
-  /* 5️⃣  Strip the private _count before returning */
-  return available.map(({ _count, ...rest }) => rest)
+  /* 5️⃣  Swap the private _count for a plain `minted` (the pack forms preview auto-balanced odds from
+         quantity − minted) */
+  return available.map(({ _count, ...rest }) => ({ ...rest, minted: _count.owners }))
 })

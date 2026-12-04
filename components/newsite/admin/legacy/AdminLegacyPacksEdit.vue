@@ -227,6 +227,23 @@
 
           <!-- 3️⃣  GROUPED BY RARITY ------------------------------------------- -->
           <section class="space-y-3">
+            <!-- Auto-balance odds: the server sets every chance below from what is left to mint -->
+            <div>
+              <label class="flex items-start gap-2 cursor-pointer">
+                <input v-model="autoOdds" type="checkbox" class="mt-0.5" />
+                <span class="text-xs select-none">
+                  Auto-balance odds
+                  <span class="block text-[10px] text-gray-500">
+                    On: each cToon's drop chance and each rarity's % are set from how many copies are left to
+                    mint, so everything in the pack sells out at about the same time. They are recalculated when
+                    the pack is saved, when it goes live in cMart, and each time a cToon sells out of it.
+                    Off: set the odds by hand below.
+                  </span>
+                </span>
+              </label>
+              <p v-if="autoOdds && autoOddsNote" class="text-[11px] text-red-700 mt-1">{{ autoOddsNote }}</p>
+            </div>
+
             <div v-for="(ids, rarity) in grouped" :key="rarity"
                  class="border rounded-md">
               <div class="flex flex-wrap items-center gap-2 bg-gray-100 px-2 py-1.5 rounded-t-md">
@@ -242,13 +259,16 @@
 
                 <!-- probability -->
                 <div class="flex items-center gap-1">
-                  <input v-model.number="countsByRarity[rarity].probabilityPercent" type="number"
+                  <span v-if="autoOdds" class="auto-odds-value"
+                        :title="'Chance of receiving ' + rarity + ', set by auto-balance'">{{ autoPreview?.probabilities?.[rarity] ?? '–' }}</span>
+                  <input v-else v-model.number="countsByRarity[rarity].probabilityPercent" type="number"
                          min="1" max="100"
                          class="w-16 border rounded px-1 py-0.5 text-xs"/>
                   <span class="text-[10px] text-gray-500">%</span>
                 </div>
 
-                <div class="flex items-center gap-2 ml-auto">
+                <span v-if="autoOdds" class="weight-badge weight-ok ml-auto">auto</span>
+                <div v-else class="flex items-center gap-2 ml-auto">
                   <button type="button" @click="rebalance(rarity)"
                           class="even-out-btn">
                     Split Evenly
@@ -280,7 +300,11 @@
 
                   <div class="flex items-center gap-2 ml-auto">
                     <div class="flex items-center gap-1">
-                      <input v-model.number="weights[id]" type="number" min="1" max="100"
+                      <template v-if="autoOdds">
+                        <span v-if="leftOf(id) != null" class="text-[10px] text-gray-500 whitespace-nowrap">{{ leftOf(id) }} left</span>
+                        <span class="auto-odds-value" :title="'Drop chance for ' + lookup[id]?.name + ', set by auto-balance'">{{ autoPreview?.weights?.[id] ?? '–' }}</span>
+                      </template>
+                      <input v-else v-model.number="weights[id]" type="number" min="1" max="100"
                              class="w-16 border rounded px-1 py-0.5 text-xs"
                              @input="onManualWeight(rarity,id)"/>
                       <span class="text-[10px] text-gray-500">%</span>
@@ -314,6 +338,7 @@
 /* ---------------- imports ---------------- */
 import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRouter, useRoute, useFetch } from '#app'
+import { computePackOdds, ctoonLeft, packOddsProblem, PACK_ODDS_REASON } from '~/utils/packOdds'
 const uploadResources = useAdminResources()
 
 /* ---------------- route & pack fetch ---------------- */
@@ -454,6 +479,42 @@ const grouped = computed(() => {
   return m
 })
 
+// 🔁 Auto-balanced odds: a live preview of the numbers the server will store on save. Same formula the
+// server runs (utils/packOdds.js), fed with each cToon's quantity − minted from /api/admin/ctoon-pool.
+const autoOdds = ref(false)
+const leftOf = (id) => {
+  const c = lookup.value[id]
+  return c ? ctoonLeft(c, c.minted || 0) : null
+}
+const formulaOdds = computed(() => {
+  const ids = selectedIds.value.filter(id => lookup.value[id])
+  if (!ids.length) return null
+  return computePackOdds({
+    rarityConfigs: rarityConfigs.value,
+    options: ids.map(id => ({ ctoonId: id, rarity: lookup.value[id].rarity, left: leftOf(id) }))
+  })
+})
+const autoPreview = computed(() => (autoOdds.value ? formulaOdds.value : null))
+const autoOddsNote = computed(() => {
+  const res = autoPreview.value
+  return res && !res.ok ? packOddsProblem(res, lookup.value[res.ctoonId]?.name) : ''
+})
+// A pack with nothing left to mint is merely spent and can still be saved; one the formula can't
+// handle (an unlimited cToon) has to be fixed or switched to hand-set odds first.
+const autoOddsBlocked = computed(() => {
+  const res = autoPreview.value
+  return !!res && !res.ok && res.reason !== PACK_ODDS_REASON.NOTHING_LEFT
+})
+// Switching it off keeps the calculated numbers as the starting point for editing by hand.
+watch(autoOdds, (on) => {
+  const res = formulaOdds.value
+  if (on || !res?.ok) return
+  Object.assign(weights.value, res.weights)
+  for (const [rarity, pct] of Object.entries(res.probabilities)) {
+    if (countsByRarity[rarity]) countsByRarity[rarity].probabilityPercent = pct
+  }
+})
+
 /* ------------- weight helpers ------------------ */
 const sumWeights = rarity =>
   (grouped.value[rarity]||[]).reduce((s,id)=>s+(weights.value[id]||0),0)
@@ -571,6 +632,7 @@ onMounted(async () => {
     price.value       = p.price
     // Only an explicit false turns decay off, so a pack predating the column keeps decaying.
     priceDecays.value = p.priceDecays !== false
+    autoOdds.value    = p.autoOdds === true
     description.value = p.description
     inCmart.value     = p.inCmart
     sellOutBehavior.value    = p.sellOutBehavior || 'REMOVE_ON_ANY_RARITY_EMPTY'
@@ -603,15 +665,20 @@ const countsValid = computed(() =>
     !ids.length || (
       countsByRarity[r].count >= 1 &&
       countsByRarity[r].count <= ids.length &&
-      countsByRarity[r].probabilityPercent >= 1 &&
-      countsByRarity[r].probabilityPercent <= 100
+      (autoOdds.value || (
+        countsByRarity[r].probabilityPercent >= 1 &&
+        countsByRarity[r].probabilityPercent <= 100
+      ))
     )
-  ) && rarityConfigs.value.some(r=>r.probabilityPercent===100)
+  ) && (autoOdds.value || rarityConfigs.value.some(r=>r.probabilityPercent===100))
 )
 
+// Auto-balanced: the server sets the weights and rarity chances, so they only have to be calculable.
 const allValid = computed(() =>
   countsValid.value &&
-  rarities.every(r => !grouped.value[r]?.length || sumWeights(r)===100)
+  (autoOdds.value
+    ? !autoOddsBlocked.value
+    : rarities.every(r => !grouped.value[r]?.length || sumWeights(r)===100))
 )
 
 async function submit () {
@@ -628,6 +695,7 @@ async function submit () {
     sellOutBehavior: sellOutBehavior.value,
     dailyPurchaseLimit: dailyPurchaseLimit.value,
     maxBuysPerUser: maxBuysPerUser.value,
+    autoOdds: autoOdds.value,
     rarityConfigs: rarityConfigs.value,
     ctoonOptions: selectedIds.value.map(id => ({
       ctoonId: id,
@@ -645,7 +713,7 @@ async function submit () {
     router.push('/admin/packs')
   } catch (err) {
     console.error(err)
-    alert('Failed to save pack')
+    alert(err?.data?.statusMessage || 'Failed to save pack')
   }
 }
 </script>
@@ -655,6 +723,7 @@ async function submit () {
 .weight-badge { @apply inline-block rounded px-1.5 py-0 text-[10px] font-medium; }
 .weight-ok  { @apply bg-green-100 text-green-700; }
 .weight-bad { @apply bg-red-100 text-red-700; }
+.auto-odds-value { @apply inline-block w-16 px-1 py-0.5 text-xs text-right text-gray-700 bg-gray-100 border border-gray-200 rounded; }
 .edition-badge {
   display: inline-block;
   flex-shrink: 0;
