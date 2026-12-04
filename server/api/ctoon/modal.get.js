@@ -5,7 +5,7 @@ import { isSyntheticUserCtoonId, encodeUserCtoonId } from '@/server/utils/userCt
 import { getActiveSale } from '@/server/utils/activeSaleCache'
 import { isLockedCopy } from '@/server/utils/lockRules'
 import { OG_GTOON_DISPLAY_SELECT, ogGtoonDisplay } from '~/server/utils/ogGtoonDisplay'
-import { getCirculatingCount, isRecycleEligible } from '@/server/utils/recyclonRecycle'
+import { getCirculatingCount, isRecycleEligible, DEFAULT_RECYCLON_CIRCULATION_FLOOR } from '@/server/utils/recyclonRecycle'
 
 function asString(value) {
   return typeof value === 'string' && value.trim() ? value.trim() : null
@@ -153,7 +153,7 @@ export default defineEventHandler(async (event) => {
 
   let userStats = null
   if (userCtoon) {
-    const [tradeCount, userAuctionStats] = await Promise.all([
+    const [tradeCount, userAuctionStats, recyclonConfig] = await Promise.all([
       prisma.tradeOffer.count({
         where: {
           status: 'ACCEPTED',
@@ -169,7 +169,12 @@ export default defineEventHandler(async (event) => {
         WHERE "userCtoonId" = ${userCtoon.id}
           AND status = 'CLOSED'
           AND "winnerId" IS NOT NULL
-      `
+      `,
+      // Cheap singleton lookup, fetched unconditionally here (even for a non-owner, who never
+      // uses canRecycle below) same "simplest shared batch" reasoning the two queries above
+      // already follow — isRecycleEligible's own floor is now admin-configurable rather than a
+      // fixed constant, see ReOrbitRecyclonConfig.circulationFloor's own schema comment.
+      prisma.reOrbitRecyclonConfig.findUnique({ where: { id: 'singleton' }, select: { circulationFloor: true } })
     ])
 
     const uRow = userAuctionStats[0] ?? {}
@@ -184,7 +189,8 @@ export default defineEventHandler(async (event) => {
     // Best-effort hint only — recycle.post.js is the sole authority (it also checks active
     // auctions, pending trades and tournament-deck freezes, which this endpoint doesn't query
     // for every card open since they're rare and the endpoint itself will surface the error).
-    const canRecycle = isOwner && !userCtoon.burnedAt && !isLockedCopy(userCtoon) && isRecycleEligible(ctoon)
+    const canRecycle = isOwner && !userCtoon.burnedAt && !isLockedCopy(userCtoon)
+      && isRecycleEligible(ctoon, recyclonConfig?.circulationFloor ?? DEFAULT_RECYCLON_CIRCULATION_FLOOR)
     userStats = {
       id: encodeUserCtoonId(userCtoon.userId, userCtoon.ctoonId, userCtoon.mintNumber),
       // The real row id, for the locks routes — they take a UUID rather than

@@ -956,6 +956,9 @@ export const SPECIAL_ATTACK_EFFECT_TYPES = [
   // Raid + PvP (not solo) — revives a knocked-out teammate, see CMoonSpecialAttackEffectType.
   // REVIVE_ALLY's own schema comment.
   'REVIVE_ALLY',
+  // Raid-only, PLAYER-only — redirects the boss's shared attack onto the caster alone for the
+  // round, protecting everyone else. See CMoonSpecialAttackEffectType.TAUNT's own schema comment.
+  'TAUNT',
   // Solo-only, the mirror image of the raid-only block above — see CMoonSpecialAttackEffectType.
   // CATCH_ATTEMPT's own schema comment for why neither raid nor PvP has a case for this one.
   'CATCH_ATTEMPT',
@@ -1061,10 +1064,11 @@ export function parseSpecialAttackBody(body, existing) {
   const effectType = body?.effectType === undefined
     ? (existing ? existing.effectType : '')
     : (typeof body.effectType === 'string' ? body.effectType.trim() : '')
-  // Ignored/forced for CATCH_ATTEMPT (see that effectType's own schema comment — "Throw Pokeball"
-  // deals no damage/heal/etc., so the usual 1-999 "how much" number means nothing for it), same
-  // "ignore a stale value from switching the dropdown away and back" stance every other
-  // effect-specific field below already takes for ITS own effect type.
+  // Ignored/forced for CATCH_ATTEMPT and TAUNT (see those effectTypes' own schema comments —
+  // neither "Throw Pokeball" nor a damage redirect deals any damage/heal/etc. of its own, so the
+  // usual 1-999 "how much" number means nothing for either one), same "ignore a stale value from
+  // switching the dropdown away and back" stance every other effect-specific field below already
+  // takes for ITS own effect type.
   const amountRaw = body?.amount === undefined
     ? (existing ? existing.amount : undefined)
     : toNumber(body.amount)
@@ -1125,7 +1129,7 @@ export function parseSpecialAttackBody(body, existing) {
   if (!isValidSpecialAttackEffectType(effectType)) {
     return { ok: false, message: `Effect must be one of ${SPECIAL_ATTACK_EFFECT_TYPES.join(', ')}` }
   }
-  if (effectType !== 'CATCH_ATTEMPT' && !isValidSpecialAttackAmount(amountRaw)) {
+  if (effectType !== 'CATCH_ATTEMPT' && effectType !== 'TAUNT' && !isValidSpecialAttackAmount(amountRaw)) {
     return { ok: false, message: `Amount must be a whole number between ${SPECIAL_ATTACK_AMOUNT_MIN} and ${SPECIAL_ATTACK_AMOUNT_MAX}` }
   }
   if (effectType === 'RAISE_ALLY_ATTACK' && !isValidSpecialAttackRaiseDurationRounds(raiseDurationRoundsRaw)) {
@@ -1168,7 +1172,10 @@ export function parseSpecialAttackBody(body, existing) {
   const poisonDurationRounds = effectType === 'POISON_OPPONENT' ? poisonDurationRoundsRaw : SPECIAL_ATTACK_POISON_DURATION_ROUNDS_DEFAULT
   // Fixed, ignored values for CATCH_ATTEMPT — see amountRaw/accuracyPercentRaw's own comments
   // above for why neither the usual "how much" nor "chance this cast lands" number applies here.
-  const amount = effectType === 'CATCH_ATTEMPT' ? 1 : amountRaw
+  // TAUNT shares the same "no magnitude" treatment for amount (still a NOT NULL column, so it
+  // needs SOME stored value) but, unlike CATCH_ATTEMPT, keeps its own real accuracyPercent — a
+  // taunt that misses its own accuracy roll protects nobody, same as any other special attack.
+  const amount = (effectType === 'CATCH_ATTEMPT' || effectType === 'TAUNT') ? 1 : amountRaw
   const accuracyPercent = effectType === 'CATCH_ATTEMPT' ? 100 : accuracyPercentRaw
 
   return {

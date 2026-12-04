@@ -1063,6 +1063,12 @@ async function closeRound(io, raid) {
     // same closeRound call, so a plain local is enough. Excludes a cast that missed its own
     // accuracy roll (event.missed) — a shield that failed to go off protects nobody.
     const partyShielded = specialEvents.some(s => s.effectType === 'SHIELD_PARTY' && s.side === 'PLAYER' && !s.missed)
+    // Same "read back out of this round's own specialEvents" mechanism as partyShielded just
+    // above, and the same non-stacking "first processed wins" rule REFLECT_DAMAGE/SIPHON_HEALTH
+    // already follow (see TAUNT's own schema comment) — `.find` naturally honors that since
+    // specialEvents is pushed in step 1's own participant join-order loop. A cast that missed its
+    // own accuracy roll protects nobody, same exclusion partyShielded's own filter uses.
+    const tauntedUserId = specialEvents.find(s => s.effectType === 'TAUNT' && s.side === 'PLAYER' && !s.missed)?.userId || null
 
     // ── 2. This round's lane exchange — every alive participant's OWN action (SPECIAL_ACTION
     // counts as neither attacking nor blocking, same as solo — see isAttack/isBlock in
@@ -1099,6 +1105,7 @@ async function closeRound(io, raid) {
         + (raid.momentumTurnsRemaining > 0 ? raid.raidMomentumDamageBonus : 0),
       enemyAtkBonus: raid.enemyAtkBonus + (raid.enemyAtkRaiseTurnsRemaining > 0 ? raid.enemyAtkRaiseAmount : 0),
       partyShielded,
+      tauntedUserId,
     })
 
     const roundInfo = { enemyAction, perParticipant, enemyDamageDealt }

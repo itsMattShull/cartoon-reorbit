@@ -23,9 +23,13 @@
 // which is what actually removes them from that query — not a cZone layout edit.
 
 // A cToon must have more than this many copies in circulation to be recycle-eligible at all, and
-// recycling always stops once circulation would reach exactly this floor — fixed for every
-// cToon, not admin-configurable, per this feature's own design.
-export const RECYCLON_CIRCULATION_FLOOR = 500
+// recycling always stops once circulation would reach exactly this floor. Originally fixed at
+// 500 for every cToon; now admin-configurable via ReOrbitRecyclonConfig.circulationFloor (see
+// that column's own schema comment), read by every caller and passed into isRecycleEligible
+// below. This constant is now only the FALLBACK used before any config row exists at all (i.e.
+// before an admin has ever saved these settings once) — 400, matching that column's own
+// @default, kept in sync so the two can never silently drift apart.
+export const DEFAULT_RECYCLON_CIRCULATION_FLOOR = 400
 
 // Matches the design-space canvas MyCzone.vue renders into (CANVAS_W/CANVAS_H there) and the
 // default toon footprint (TOON_SIZE there) — kept as plain local constants rather than importing
@@ -57,9 +61,14 @@ export function getCirculatingCount(ctoon) {
   return Math.max(0, totalMinted - recycled)
 }
 
-/** True once there are more than RECYCLON_CIRCULATION_FLOOR copies still in circulation. */
-export function isRecycleEligible(ctoon) {
-  return getCirculatingCount(ctoon) > RECYCLON_CIRCULATION_FLOOR
+/**
+ * True once there are more than `floor` copies still in circulation. `floor` is the caller's
+ * responsibility to resolve (ReOrbitRecyclonConfig.circulationFloor, falling back to
+ * DEFAULT_RECYCLON_CIRCULATION_FLOOR if no config row exists yet) — this function stays
+ * deliberately import-free and DB-unaware, same reasoning as this file's own header comment.
+ */
+export function isRecycleEligible(ctoon, floor = DEFAULT_RECYCLON_CIRCULATION_FLOOR) {
+  return getCirculatingCount(ctoon) > floor
 }
 
 /**

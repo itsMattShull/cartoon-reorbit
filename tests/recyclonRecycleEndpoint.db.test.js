@@ -11,7 +11,7 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { skipUnlessDb, boot, mkUser, mkCtoon, mkUserCtoon, startApi } from './helpers/dbKit.js'
-import { RECYCLON_CIRCULATION_FLOOR } from '../server/utils/recyclonRecycle.js'
+import { DEFAULT_RECYCLON_CIRCULATION_FLOOR } from '../server/utils/recyclonRecycle.js'
 
 const run = skipUnlessDb ? test.skip : test
 let prisma, api, official
@@ -32,11 +32,11 @@ after(async () => {
 })
 
 /** A cToon with `totalMinted` copies comfortably above the floor (recyclonRecycledCount defaults to 0). */
-const mkEligibleCtoon = (over = {}) => mkCtoon(prisma, { totalMinted: RECYCLON_CIRCULATION_FLOOR + 5, ...over })
+const mkEligibleCtoon = (over = {}) => mkCtoon(prisma, { totalMinted: DEFAULT_RECYCLON_CIRCULATION_FLOOR + 5, ...over })
 
 run('rejects a recycle that would leave the floor or fewer copies in circulation', async () => {
   const recycler = await mkUser(prisma)
-  const ctoon = await mkCtoon(prisma, { totalMinted: RECYCLON_CIRCULATION_FLOOR })
+  const ctoon = await mkCtoon(prisma, { totalMinted: DEFAULT_RECYCLON_CIRCULATION_FLOOR })
   const uc = await mkUserCtoon(prisma, recycler.id, ctoon.id)
 
   const res = await api.call('post', '/api/czone/recyclon/recycle', { userId: recycler.id, body: { userCtoonId: uc.id } })
@@ -51,7 +51,7 @@ run('two concurrent recycles at the floor boundary cannot both succeed', async (
   // never both land, or circulation would end one below the documented floor. The atomic
   // UPDATE...WHERE inside the transaction (not the pre-check outside it) is what has to catch
   // this.
-  const ctoon = await mkCtoon(prisma, { totalMinted: RECYCLON_CIRCULATION_FLOOR + 1 })
+  const ctoon = await mkCtoon(prisma, { totalMinted: DEFAULT_RECYCLON_CIRCULATION_FLOOR + 1 })
   const recyclerA = await mkUser(prisma)
   const recyclerB = await mkUser(prisma)
   const ucA = await mkUserCtoon(prisma, recyclerA.id, ctoon.id)
@@ -76,7 +76,7 @@ run('transfers ownership to the Official account, flags isRecycled, and writes t
   const res = await api.call('post', '/api/czone/recyclon/recycle', { userId: recycler.id, body: { userCtoonId: uc.id } })
   assert.equal(res.status, 200)
   assert.equal(res.body.success, true)
-  assert.equal(res.body.circulatingCount, RECYCLON_CIRCULATION_FLOOR + 4)
+  assert.equal(res.body.circulatingCount, DEFAULT_RECYCLON_CIRCULATION_FLOOR + 4)
   assert.equal(res.body.donationCount, 1)
 
   const movedCopy = await prisma.userCtoon.findUnique({ where: { id: uc.id } })
@@ -87,7 +87,7 @@ run('transfers ownership to the Official account, flags isRecycled, and writes t
 
   const updatedCtoon = await prisma.ctoon.findUnique({ where: { id: ctoon.id } })
   assert.equal(updatedCtoon.recyclonRecycledCount, 1)
-  assert.equal(updatedCtoon.totalMinted, RECYCLON_CIRCULATION_FLOOR + 5, 'the real totalMinted high-water mark must never be decremented')
+  assert.equal(updatedCtoon.totalMinted, DEFAULT_RECYCLON_CIRCULATION_FLOOR + 5, 'the real totalMinted high-water mark must never be decremented')
 
   const recycleLog = await prisma.recyclonRecycle.findUnique({ where: { userCtoonId: uc.id } })
   assert.ok(recycleLog)
@@ -214,6 +214,34 @@ run('a CMOON_POINTS-only milestone still writes its claim row (nothing lands in 
     assert.equal(scoreLog.points, 25)
   } finally {
     await prisma.reOrbitRecyclonDonationReward.delete({ where: { id: reward.id } })
+  }
+})
+
+run('an admin-configured circulationFloor overrides DEFAULT_RECYCLON_CIRCULATION_FLOOR, both raising and lowering it', async () => {
+  // Lowered floor (50, well below the 400 default): a cToon that would be ineligible under the
+  // default floor becomes recycle-eligible once the config row raises/lowers it this far.
+  await prisma.reOrbitRecyclonConfig.upsert({
+    where: { id: 'singleton' },
+    create: { id: 'singleton', circulationFloor: 50 },
+    update: { circulationFloor: 50 }
+  })
+  try {
+    const recycler = await mkUser(prisma)
+    const ctoon = await mkCtoon(prisma, { totalMinted: 51 })
+    const uc = await mkUserCtoon(prisma, recycler.id, ctoon.id)
+
+    const res = await api.call('post', '/api/czone/recyclon/recycle', { userId: recycler.id, body: { userCtoonId: uc.id } })
+    assert.equal(res.status, 200, 'must be eligible under the lowered floor of 50, even though 51 is far below the 400 default')
+    assert.equal(res.body.circulatingCount, 50)
+
+    // Raised floor (same config row, now 1000): a cToon sitting exactly at that floor is rejected.
+    await prisma.reOrbitRecyclonConfig.update({ where: { id: 'singleton' }, data: { circulationFloor: 1000 } })
+    const ctoon2 = await mkCtoon(prisma, { totalMinted: 1000 })
+    const uc2 = await mkUserCtoon(prisma, recycler.id, ctoon2.id)
+    const res2 = await api.call('post', '/api/czone/recyclon/recycle', { userId: recycler.id, body: { userCtoonId: uc2.id } })
+    assert.equal(res2.status, 409, 'exactly at the raised floor of 1000 must be rejected, even though 1000 is far above the 400 default')
+  } finally {
+    await prisma.reOrbitRecyclonConfig.update({ where: { id: 'singleton' }, data: { circulationFloor: DEFAULT_RECYCLON_CIRCULATION_FLOOR } })
   }
 })
 

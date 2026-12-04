@@ -273,11 +273,19 @@ export function nextRaidBossSlotAt({ bosses, personalSoloWinCount, riddleSolvedB
 // plain miss) but `playerDamage` and the resulting `newHp` are left untouched. A successful BLOCK
 // still heals normally even while shielded — the two are unrelated (shield protects against a HIT,
 // a block is a separate action the player themselves chose) and stacking them is harmless.
+// `tauntedUserId` (see TAUNT's own schema/applyRaidSpecialAttack comment) is the same "incoming
+// damage never applies" protection, just scoped to everyone EXCEPT the named participant instead
+// of the whole party — the taunter's own roll is untouched either way, win or lose, exactly as if
+// neither flag were set. The two never conflict in practice (closeRound computes each
+// independently off this round's own specialEvents, and a round shielded by SHIELD_PARTY already
+// protects the taunter too), but if both happen to be active, SHIELD_PARTY takes effect for
+// everyone regardless of tauntedUserId, which is the correct belt-and-suspenders outcome either
+// way.
 // `enemyMember.attackAccuracyPercent` (see that column's own schema comment) can also make the
 // boss's one shared action whiff against a given participant even when they didn't block it —
 // see resolveBattleRound's own comment for why that's distinct from a block (`playerBlocked`
 // stays false on a miss) and each participant's own independent roll.
-export function resolveRaidRound({ enemyAction, enemyMember, participants, partyAtkBonus = 0, enemyAtkBonus = 0, partyShielded = false }) {
+export function resolveRaidRound({ enemyAction, enemyMember, participants, partyAtkBonus = 0, enemyAtkBonus = 0, partyShielded = false, tauntedUserId = null }) {
   if (!isKnownAction(enemyAction)) throw new Error(`Invalid enemy action: ${enemyAction}`)
 
   let enemyDamageDealt = 0
@@ -293,14 +301,17 @@ export function resolveRaidRound({ enemyAction, enemyMember, participants, party
     // naming as the solo battle, see CMoonEnemyMember's own schema comment on these columns.
     const { damage: playerDamageBase, isCrit: playerCrit } = rollHitDamage(playerHit, enemyMember.critChanceFromPercent, enemyMember.baseDamage)
     const { damage: enemyDamageBase, isCrit: enemyCrit } = rollHitDamage(enemyHit, enemyMember.critChanceAgainstPercent)
+    // See this function's own header comment on why tauntedUserId joins partyShielded here —
+    // everyone but the named taunter is protected exactly as if the whole party were shielded.
+    const protectedFromHit = partyShielded || (tauntedUserId != null && userId !== tauntedUserId)
     // Named from each side's own perspective, same convention as the solo battle: enemyAtkBonus
     // changes what the ENEMY deals (to this participant); partyAtkBonus changes what the PARTY
     // (this participant included) deals back.
-    const playerDamage = (playerHit && !partyShielded) ? Math.max(0, playerDamageBase + enemyAtkBonus) : 0
+    const playerDamage = (playerHit && !protectedFromHit) ? Math.max(0, playerDamageBase + enemyAtkBonus) : 0
     const enemyDamage = enemyHit ? Math.max(0, enemyDamageBase + partyAtkBonus) : 0
 
     let newHp = hpRemaining
-    if (playerHit && !partyShielded) newHp = Math.max(0, newHp - playerDamage)
+    if (playerHit && !protectedFromHit) newHp = Math.max(0, newHp - playerDamage)
     // `maxHp || PLAYER_MAX_HP`: a defensive fallback only, never expected to trigger in normal
     // operation — a raid restored from Redis across a deploy boundary that predates this
     // participant field existing would otherwise clamp against `undefined` here and produce NaN.
@@ -532,18 +543,20 @@ export function applyRaidSpecialAttack(raid, alive, attack, caster, specialEvent
       if (targets.length === 1) event.targetUserId = targets[0].userId
     }
   }
-  // SHIELD_PARTY has no branch here at all when caster.side === 'PLAYER' — the cast above already
-  // pushed/announced the event, and that's everything applyRaidSpecialAttack itself needs to do.
-  // The actual effect (negating this round's incoming damage) is read back out of `specialEvents`
-  // by closeRound itself (see its own `partyShielded` comment) — not applied here, because this
-  // function runs BEFORE resolveRaidRound's lane exchange (step 2) even for a step-1 player cast,
-  // so there's nothing yet to negate at the moment this function would otherwise act. A boss-cast
-  // SHIELD_PARTY (caster.side === 'ENEMY') is a deliberate no-op beyond its announcement: by the
-  // time the boss's own auto-fire runs (step 3), this round's lane-exchange damage TO the enemy
-  // already happened in step 2 — there's no sensible "shield the boss" moment left for it to
-  // protect, so assigning this effect to a faction's own special simply announces and does nothing
-  // further, the same "fires and announces, no mechanical effect" fallback this file's header
-  // comment already documents for solo battles.
+  // SHIELD_PARTY and TAUNT have no branch here at all when caster.side === 'PLAYER' — the cast
+  // above already pushed/announced the event, and that's everything applyRaidSpecialAttack itself
+  // needs to do. The actual effect (negating this round's incoming damage, for everyone or just
+  // for whoever ISN'T the taunter) is read back out of `specialEvents` by closeRound itself (see
+  // its own `partyShielded`/`tauntedUserId` comments) — not applied here, because this function
+  // runs BEFORE resolveRaidRound's lane exchange (step 2) even for a step-1 player cast, so
+  // there's nothing yet to negate/redirect at the moment this function would otherwise act. A
+  // boss-cast SHIELD_PARTY or TAUNT (caster.side === 'ENEMY') is a deliberate no-op beyond its
+  // announcement: SHIELD_PARTY has no sensible "shield the boss" moment left by the time the
+  // boss's own auto-fire runs (step 3, after step 2's lane-exchange damage TO the enemy already
+  // happened), and a boss has no teammates for TAUNT to protect in the first place — assigning
+  // either effect to a faction's own special simply announces and does nothing further, the same
+  // "fires and announces, no mechanical effect" fallback this file's header comment already
+  // documents for solo battles.
 }
 
 // Applies one already-cast REFLECT_DAMAGE's numeric effect, given this round's REAL outcome

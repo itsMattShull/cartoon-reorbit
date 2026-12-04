@@ -474,6 +474,51 @@ test('resolveRaidRound: partyShielded negates incoming HP loss even when the bos
   assert.equal(sawAHit, true)
 })
 
+// ── TAUNT (resolveRaidRound's own tauntedUserId param) ──────────────────────────────────────────
+test('resolveRaidRound: tauntedUserId protects every OTHER participant, never the taunter themselves', () => {
+  const participants = [
+    { userId: 'tank', action: 'BLOCK_LOW', hpRemaining: PLAYER_MAX_HP, maxHp: PLAYER_MAX_HP },
+    { userId: 'b', action: 'BLOCK_LOW', hpRemaining: PLAYER_MAX_HP, maxHp: PLAYER_MAX_HP },
+    { userId: 'c', action: 'BLOCK_LOW', hpRemaining: PLAYER_MAX_HP, maxHp: PLAYER_MAX_HP },
+  ]
+  let sawTankTakeDamage = false
+  for (let i = 0; i < 50; i++) {
+    const result = resolveRaidRound({ enemyAction: 'ATTACK_HIGH', enemyMember: baseEnemyMember, participants, tauntedUserId: 'tank' })
+    for (const p of result.perParticipant) {
+      if (p.userId === 'tank') {
+        if (p.playerHit) { sawTankTakeDamage = true; assert.ok(p.hpRemaining < PLAYER_MAX_HP) }
+      } else if (p.playerHit) {
+        assert.equal(p.hpRemaining, PLAYER_MAX_HP, `${p.userId} must take zero damage while tank is taunting`)
+      }
+    }
+  }
+  assert.equal(sawTankTakeDamage, true, 'the taunter must still be able to take damage like anyone else — the redirect is not also a shield for them')
+})
+
+test('resolveRaidRound: tauntedUserId defaults to null — nobody is protected unless it is set', () => {
+  const participants = [{ userId: 'a', action: 'BLOCK_LOW', hpRemaining: PLAYER_MAX_HP, maxHp: PLAYER_MAX_HP }]
+  let sawAHit = false
+  for (let i = 0; i < 50; i++) {
+    const result = resolveRaidRound({ enemyAction: 'ATTACK_HIGH', enemyMember: baseEnemyMember, participants })
+    const [p] = result.perParticipant
+    if (p.playerHit) { sawAHit = true; assert.ok(p.hpRemaining < PLAYER_MAX_HP) }
+  }
+  assert.equal(sawAHit, true)
+})
+
+test('resolveRaidRound: partyShielded still protects everyone, including a non-taunted participant, when both are set', () => {
+  const participants = [
+    { userId: 'tank', action: 'BLOCK_LOW', hpRemaining: PLAYER_MAX_HP, maxHp: PLAYER_MAX_HP },
+    { userId: 'b', action: 'BLOCK_LOW', hpRemaining: PLAYER_MAX_HP, maxHp: PLAYER_MAX_HP },
+  ]
+  for (let i = 0; i < 50; i++) {
+    const result = resolveRaidRound({ enemyAction: 'ATTACK_HIGH', enemyMember: baseEnemyMember, participants, partyShielded: true, tauntedUserId: 'tank' })
+    for (const p of result.perParticipant) {
+      if (p.playerHit) assert.equal(p.hpRemaining, PLAYER_MAX_HP, 'SHIELD_PARTY protects the taunter too, not just everyone else')
+    }
+  }
+})
+
 // ── enemyMember.attackAccuracyPercent (see that column's own schema comment) ───────────────────
 test('resolveRaidRound: attackAccuracyPercent 0 means the boss\'s attack always misses a participant it would otherwise hit', () => {
   const participants = [{ userId: 'a', action: 'BLOCK_LOW', hpRemaining: PLAYER_MAX_HP, maxHp: PLAYER_MAX_HP }] // wrong lane -- would land

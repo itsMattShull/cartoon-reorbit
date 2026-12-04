@@ -5,12 +5,12 @@
         <h1 class="text-base font-semibold">Manage Henry Orbit's Recyclon</h1>
       </div>
       <p class="text-gray-500">
-        Players can "recycle" an owned copy of any cToon with more than 500 copies still in
-        circulation to the Official account (recycling always stops once circulation would reach
-        exactly 500 — not configurable; this feature does not use a separate dedicated account).
-        The 40 most recently recycled, still-pending copies are shown on the Official account's
-        own cZone (zone 1) until a visitor clicks Empty, which clears the display — the copies
-        stay owned by the Official account either way.
+        Players can "recycle" an owned copy of any cToon with more than the circulation floor
+        below still in circulation to the Official account (recycling always stops once
+        circulation would reach exactly that floor; this feature does not use a separate
+        dedicated account). The 40 most recently recycled, still-pending copies are shown on the
+        Official account's own cZone (zone 1) until a visitor clicks Empty, which clears the
+        display — the copies stay owned by the Official account either way.
       </p>
 
       <p v-if="loadError" class="text-red-600">{{ loadError }}</p>
@@ -36,11 +36,17 @@
             <label class="block text-[11px] font-medium mb-1">Empty cooldown (sec)</label>
             <input v-model.number="settings.emptyCooldownSeconds" type="number" min="0" max="86400" class="w-full border rounded px-2 py-1" />
           </div>
+          <div class="w-36 flex-shrink-0">
+            <label class="block text-[11px] font-medium mb-1">Circulation floor</label>
+            <input v-model.number="settings.circulationFloor" type="number" min="0" max="1000000" class="w-full border rounded px-2 py-1" />
+          </div>
         </div>
         <p class="text-[11px] text-gray-500">
           The per-donation reward grants every single time a player recycles a cToon (separate
           from the milestone rewards below). The empty cooldown limits how often any one player
-          can clear the Recyclon's cZone display.
+          can clear the Recyclon's cZone display. The circulation floor is how many copies of a
+          cToon must remain in player hands before it stops being recycle-eligible — 400 by
+          default, raise or lower it to any amount.
         </p>
 
         <p v-if="settingsError" class="text-red-600">{{ settingsError }}</p>
@@ -173,7 +179,7 @@ const loading = ref(false)
 const loadError = ref('')
 
 // ── Settings ──────────────────────────────────────────────────────────
-const settings = reactive({ perDonationRewardType: 'NONE', perDonationRewardAmount: null, emptyCooldownSeconds: 60 })
+const settings = reactive({ perDonationRewardType: 'NONE', perDonationRewardAmount: null, emptyCooldownSeconds: 60, circulationFloor: 400 })
 const savingSettings = ref(false)
 const settingsError = ref('')
 
@@ -363,7 +369,7 @@ async function load() {
       $fetch('/api/admin/backgrounds'),
       $fetch('/api/admin/avatars'),
     ])
-    Object.assign(settings, { perDonationRewardType: settingsData.perDonationRewardType, perDonationRewardAmount: settingsData.perDonationRewardAmount, emptyCooldownSeconds: settingsData.emptyCooldownSeconds })
+    Object.assign(settings, { perDonationRewardType: settingsData.perDonationRewardType, perDonationRewardAmount: settingsData.perDonationRewardAmount, emptyCooldownSeconds: settingsData.emptyCooldownSeconds, circulationFloor: settingsData.circulationFloor })
     recycleSound.value.savedPath = settingsData.recycleSoundPath || ''
     ctoonsCatalog.value = ctoonsData || []
     packsCatalog.value = packsData?.items || []

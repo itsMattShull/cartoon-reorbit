@@ -271,7 +271,7 @@ function specialEffectDescription(attack) {
     // cMoon/faction's special is one shared pool used in both contexts, so one of these CAN end up
     // equipped here. It still fires and announces, just with no mechanical effect — this tooltip
     // says so plainly rather than showing nothing.
-    case 'POISON_OPPONENT': case 'SHIELD_PARTY':
+    case 'POISON_OPPONENT': case 'SHIELD_PARTY': case 'TAUNT':
       return 'This effect only works in a co-op raid — in a solo fight it fires and announces, but does nothing.'
     // REVIVE_ALLY is the same raid-only shape as the two above, just also wired into PvP (see
     // cmoonPvp.js) — a solo fight has no teammates to revive either way.

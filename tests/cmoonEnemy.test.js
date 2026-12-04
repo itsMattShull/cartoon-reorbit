@@ -798,6 +798,34 @@ test('parseSpecialAttackBody: switching a stored CATCH_ATTEMPT attack to another
   assert.equal(result.data.amount, 1)
 })
 
+// ── TAUNT — amount is ignored/forced (no magnitude to a redirect), but UNLIKE CATCH_ATTEMPT its
+// accuracyPercent stays fully real: a taunt that misses protects nobody ─────────────────────────
+test('parseSpecialAttackBody: TAUNT is a valid effectType and ignores amount entirely', () => {
+  const result = parseSpecialAttackBody({ name: 'Taunt', description: null, effectType: 'TAUNT' }, undefined)
+  assert.equal(result.ok, true)
+  assert.equal(result.data.effectType, 'TAUNT')
+  // amount is normally required (1-999) and this body omits it entirely — TAUNT must not reject
+  // that the way every other effectType (besides CATCH_ATTEMPT) would.
+  assert.equal(typeof result.data.amount, 'number')
+})
+
+test('parseSpecialAttackBody: TAUNT keeps a real, independently-validated accuracyPercent (unlike CATCH_ATTEMPT)', () => {
+  const result = parseSpecialAttackBody({ ...baseSpecialAttackBody, effectType: 'TAUNT', accuracyPercent: 42 }, undefined)
+  assert.equal(result.ok, true)
+  assert.equal(result.data.accuracyPercent, 42)
+  assert.equal(parseSpecialAttackBody({ ...baseSpecialAttackBody, effectType: 'TAUNT', accuracyPercent: SPECIAL_ATTACK_ACCURACY_PERCENT_MAX + 1 }).ok, false)
+})
+
+test('parseSpecialAttackBody: switching a stored TAUNT attack to another effectType re-validates amount normally', () => {
+  const existing = {
+    ...baseSpecialAttackBody, effectType: 'TAUNT', amount: 1, accuracyPercent: 100,
+    requiredHitStreak: SPECIAL_ATTACK_REQUIRED_HIT_STREAK_DEFAULT,
+  }
+  const result = parseSpecialAttackBody({ effectType: 'DAMAGE_OPPONENT' }, existing)
+  assert.equal(result.ok, true)
+  assert.equal(result.data.amount, 1)
+})
+
 test('isValidSpecialAttackPoisonDurationRounds/isValidSpecialAttackRequiredHitStreak/isValidSpecialAttackAccuracyPercent reject non-integers and out-of-range values', () => {
   assert.equal(isValidSpecialAttackPoisonDurationRounds(3), true)
   assert.equal(isValidSpecialAttackPoisonDurationRounds(0), false)

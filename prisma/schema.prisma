@@ -292,6 +292,17 @@ model ReOrbitRecyclonConfig {
   // Uploaded via the same admin-upload convention as MyOrbitRoom.ambientSoundPath — played
   // client-side the moment a recycle succeeds, for whichever player just recycled.
   recycleSoundPath         String?
+  // How many copies of a cToon must remain in circulation before it stops being recycle-eligible
+  // (server/utils/recyclonRecycle.js's isRecycleEligible — circulation must be STRICTLY GREATER
+  // than this). Originally a fixed, non-admin-configurable 500 (see that file's old comment);
+  // this column is what makes it adjustable, with 400 as this column's own default for a fresh
+  // config row — kept in sync with DEFAULT_RECYCLON_CIRCULATION_FLOOR, the fallback that same
+  // file uses before any config row exists at all (i.e. before an admin has ever saved these
+  // settings once). No upper/lower bound enforced here — server/api/admin/
+  // reorbit-recyclon-settings.post.js is the only writer and bounds it to a sane admin-input
+  // range (0-1000000), but this column itself can hold any non-negative value a migration or a
+  // future admin tool might want.
+  circulationFloor         Int                           @default(400)
   updatedAt                DateTime                      @updatedAt
 }
 
@@ -7371,6 +7382,18 @@ enum CMoonSpecialAttackEffectType {
   // knockout) — assigning it to an enemy's own special just fires/announces with no effect, same
   // fallback SHIELD_PARTY's own boss-cast branch already uses.
   REVIVE_ALLY
+  // Redirects the boss's shared attack onto the caster alone for this round — every other alive
+  // participant takes zero damage from it, the same mechanism SHIELD_PARTY's own partyShielded
+  // flag already uses, just scoped to one participant instead of everyone (see resolveRaidRound's
+  // own tauntedUserId comment in cmoonEnemyRaid.js). Raid-only, same mechanism as POISON_OPPONENT/
+  // SHIELD_PARTY above (no case in solo's own action.post.js) and PLAYER-only, same as REVIVE_ALLY
+  // just above (a boss taunting makes no sense — it has no teammates to protect). Non-stacking
+  // within the round: the first PLAYER cast to reach closeRound each round claims the taunt slot,
+  // same "first processed wins, the rest are silent no-ops" rule REFLECT_DAMAGE/SIPHON_HEALTH
+  // already follow. `amount` is ignored/forced for this effectType (parseSpecialAttackBody), same
+  // treatment CATCH_ATTEMPT's own amount gets — a redirect has no magnitude. `accuracyPercent`
+  // still fully applies: a taunt that misses its own accuracy roll protects nobody.
+  TAUNT
   // ── SOLO-ONLY, the mirror image of the raid-only block above — neither cmoonRaidSocket.js's nor
   // cmoonPvpSocket.js's own special-attack application function has a case for this one, so it
   // fires and announces but does nothing outside a solo CMoonEnemyBattle, same "no case for it =

@@ -155,7 +155,7 @@
                 <option v-for="t in SPECIAL_ATTACK_EFFECT_TYPES" :key="t" :value="t">{{ SPECIAL_ATTACK_EFFECT_LABELS[t] }}</option>
               </select>
             </div>
-            <div v-if="specialAttackForm.effectType !== 'CATCH_ATTEMPT'" class="w-28 flex-shrink-0">
+            <div v-if="specialAttackForm.effectType !== 'CATCH_ATTEMPT' && specialAttackForm.effectType !== 'TAUNT'" class="w-28 flex-shrink-0">
               <label class="block text-xs font-medium mb-1">Amount (1-999)</label>
               <input v-model.number="specialAttackForm.amount" type="number" min="1" max="999" class="w-full border rounded px-2 py-1" />
             </div>
@@ -1313,7 +1313,7 @@ const loadError = ref('')
 // since that file is server-only, same as RANKS/RANK_LABELS below.
 const SPECIAL_ATTACK_EFFECT_TYPES = [
   'DAMAGE_OPPONENT', 'HEAL_SELF', 'PARALYZE_OPPONENT', 'LOWER_OPPONENT_ATTACK', 'RAISE_ALLY_ATTACK',
-  'REFLECT_DAMAGE', 'SIPHON_HEALTH', 'POISON_OPPONENT', 'CLEANSE_SELF', 'SHIELD_PARTY', 'REVIVE_ALLY', 'CATCH_ATTEMPT',
+  'REFLECT_DAMAGE', 'SIPHON_HEALTH', 'POISON_OPPONENT', 'CLEANSE_SELF', 'SHIELD_PARTY', 'REVIVE_ALLY', 'TAUNT', 'CATCH_ATTEMPT',
 ]
 const SPECIAL_ATTACK_EFFECT_LABELS = {
   DAMAGE_OPPONENT: 'Damage opponent',
@@ -1327,6 +1327,7 @@ const SPECIAL_ATTACK_EFFECT_LABELS = {
   CLEANSE_SELF: 'Cleanse self (+allies in raids)',
   SHIELD_PARTY: 'Shield party (raids only)',
   REVIVE_ALLY: 'Revive ally (raids + PvP only)',
+  TAUNT: 'Taunt (raids only)',
   CATCH_ATTEMPT: 'Throw Pokeball (solo only)',
 }
 const SPECIAL_ATTACK_EFFECT_HELP = {
@@ -1341,6 +1342,7 @@ const SPECIAL_ATTACK_EFFECT_HELP = {
   CLEANSE_SELF: "Cures the caster's own active Paralyze, plus Poison in a raid (self only, unless \"Also heals allies\" below is on — solo has no poison to clear either way). The player/boss can be paralyzed or poisoned again right after — this is a one-time cure, not temporary immunity. Works in BOTH solo and raids; \"Also heals allies\" only matters in a raid (no allies to extend to solo).",
   SHIELD_PARTY: "Negates ALL damage the party would otherwise take this round — the normal attack exchange AND any boss special that would deal damage, cast by any party member. Only works when cast by a PLAYER in a RAID; assigning this to an enemy faction's own special just makes it fire and announce with no effect, since by the time the boss could cast it the round's damage already happened.",
   REVIVE_ALLY: "Revives a currently knocked-out ally with Amount HP (capped at their own max HP) — one random one by default, or every knocked-out ally at once with \"Revive EVERY knocked-out ally\" below. Only has an effect in a RAID or PvP match — a solo fight has no teammates, so the attack just fires and announces. Has no sensible boss-side meaning either (the boss has no teammates, and its own death ends the raid outright); assigning it to an enemy faction's own special just fires and announces with no effect.",
+  TAUNT: "The boss's shared attack this round lands ONLY on the caster — every other party member takes zero damage from it. Costs the caster their own action that round, same as any other special. Amount is unused for this effect; Accuracy percent still applies (a taunt that misses protects nobody). Only has an effect in a RAID — a solo fight has nobody else to protect, so the attack just fires and announces. Has no sensible boss-side meaning either (the boss has no teammates); assigning it to an enemy faction's own special just fires and announces with no effect.",
   CATCH_ATTEMPT: "Deals no damage. Gives a chance to CAPTURE the target enemy instead of fighting it — only works in a SOLO battle, and only against an enemy toggled \"Catchable\" with a nonzero catch rate (set on that enemy's own member page, not here). Amount and Accuracy percent are both ignored — the only roll that matters is the target's own catch rate. Fires and announces with no effect in a raid or PvP, same as the raid-only effects above do in solo.",
 }
 

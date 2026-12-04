@@ -579,6 +579,7 @@ function specialEffectDescription(attack) {
     case 'REVIVE_ALLY': return attack?.healsAllies
       ? `Revives EVERY knocked-out party member at once, each with ${n} HP (capped at their own max HP).`
       : `Revives one random knocked-out party member with ${n} HP (capped at their own max HP). Fires and announces with no effect if nobody's down.`
+    case 'TAUNT': return `Draws the boss's attack onto YOU alone this round — every other party member takes zero damage from it. Costs your action for the round.`
     default: return ''
   }
 }

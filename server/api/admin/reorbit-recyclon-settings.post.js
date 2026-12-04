@@ -50,6 +50,18 @@ export default defineEventHandler(async (event) => {
     data.emptyCooldownSeconds = seconds
   }
 
+  // How many copies of a cToon must remain in circulation before it stops being recycle-eligible
+  // (server/utils/recyclonRecycle.js's isRecycleEligible) — see that column's own schema comment.
+  // Bounded 0-1000000, the same "big number but sane" range this codebase already uses for
+  // similar admin-tunable thresholds (e.g. cmoon-settings.post.js's points milestone interval).
+  if (body?.circulationFloor !== undefined) {
+    const floor = Number(body.circulationFloor)
+    if (!Number.isInteger(floor) || floor < 0 || floor > 1000000) {
+      throw createError({ statusCode: 400, statusMessage: 'Circulation floor must be a whole number between 0 and 1000000' })
+    }
+    data.circulationFloor = floor
+  }
+
   const updated = await db.reOrbitRecyclonConfig.upsert({
     where: { id: 'singleton' },
     create: { id: 'singleton', ...data },
@@ -63,12 +75,14 @@ export default defineEventHandler(async (event) => {
     prevValue: existing ? {
       perDonationRewardType: existing.perDonationRewardType,
       perDonationRewardAmount: existing.perDonationRewardAmount,
-      emptyCooldownSeconds: existing.emptyCooldownSeconds
+      emptyCooldownSeconds: existing.emptyCooldownSeconds,
+      circulationFloor: existing.circulationFloor
     } : null,
     newValue: {
       perDonationRewardType: updated.perDonationRewardType,
       perDonationRewardAmount: updated.perDonationRewardAmount,
-      emptyCooldownSeconds: updated.emptyCooldownSeconds
+      emptyCooldownSeconds: updated.emptyCooldownSeconds,
+      circulationFloor: updated.circulationFloor
     }
   })
 
@@ -76,6 +90,7 @@ export default defineEventHandler(async (event) => {
     perDonationRewardType: updated.perDonationRewardType,
     perDonationRewardAmount: updated.perDonationRewardAmount,
     emptyCooldownSeconds: updated.emptyCooldownSeconds,
-    recycleSoundPath: updated.recycleSoundPath || null
+    recycleSoundPath: updated.recycleSoundPath || null,
+    circulationFloor: updated.circulationFloor
   }
 })

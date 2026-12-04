@@ -18,7 +18,7 @@ import { grantRewardInTx, enqueueCtoonJobs, processAchievementsForUser } from '@
 import { recomputeCMoonPointsForUsers } from '@/server/cron/cmoon-points-aggregate'
 import { getOfficialUsername } from '@/server/utils/systemAccounts'
 import {
-  isRecycleEligible, getCirculatingCount, resolveDonationMilestones, RECYCLON_CIRCULATION_FLOOR
+  isRecycleEligible, getCirculatingCount, resolveDonationMilestones, DEFAULT_RECYCLON_CIRCULATION_FLOOR
 } from '@/server/utils/recyclonRecycle'
 
 export default defineEventHandler(async (event) => {
@@ -49,7 +49,19 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: 'The Official account cannot recycle to itself' })
   }
 
-  // 4. Ownership + eligibility checks — same checklist auctions.post.js already uses for "can this
+  // 4. Load the admin-configured settings + milestone reward rows up front (read-only, outside
+  // the transaction — none of this depends on anything the transaction itself writes). Moved
+  // ahead of the eligibility pre-check below (it used to run after step 5's ownership checks)
+  // since circulationFloor is now this config row's own field rather than a fixed constant.
+  const [config, donationRewardRows] = await Promise.all([
+    db.reOrbitRecyclonConfig.findUnique({ where: { id: 'singleton' } }),
+    db.reOrbitRecyclonDonationReward.findMany({
+      include: { ctoon: { select: { quantity: true, name: true } } }
+    })
+  ])
+  const circulationFloor = config?.circulationFloor ?? DEFAULT_RECYCLON_CIRCULATION_FLOOR
+
+  // 5. Ownership + eligibility checks — same checklist auctions.post.js already uses for "can this
   // copy be moved out of the owner's possession right now" (active auction / pending trade /
   // tournament-deck freeze / lock), since recycling is exactly that kind of move.
   const userCtoonRec = await db.userCtoon.findUnique({
@@ -89,21 +101,12 @@ export default defineEventHandler(async (event) => {
   if ((await frozenAmong(db, userId, [resolvedUserCtoonId])).length) {
     throw createError({ statusCode: 400, statusMessage: FROZEN_OWN_MESSAGE })
   }
-  if (!isRecycleEligible(userCtoonRec.ctoon)) {
+  if (!isRecycleEligible(userCtoonRec.ctoon, circulationFloor)) {
     throw createError({
       statusCode: 409,
-      statusMessage: `This cToon can't be recycled — fewer than ${RECYCLON_CIRCULATION_FLOOR + 1} copies remain in circulation.`
+      statusMessage: `This cToon can't be recycled — fewer than ${circulationFloor + 1} copies remain in circulation.`
     })
   }
-
-  // 5. Load the admin-configured settings + milestone reward rows up front (read-only, outside
-  // the transaction — none of this depends on anything the transaction itself writes).
-  const [config, donationRewardRows] = await Promise.all([
-    db.reOrbitRecyclonConfig.findUnique({ where: { id: 'singleton' } }),
-    db.reOrbitRecyclonDonationReward.findMany({
-      include: { ctoon: { select: { quantity: true, name: true } } }
-    })
-  ])
 
   // 6. Transaction: ownership transfer, audit log, circulating-count decrement, per-donation flat
   // reward, and any milestone rewards the new lifetime count unlocks.
@@ -151,18 +154,21 @@ export default defineEventHandler(async (event) => {
       // Re-enforce the circulation floor atomically here — the earlier isRecycleEligible check
       // (above, outside this transaction) is only a fast pre-check and is NOT race-safe on its
       // own: two concurrent recycles of the same cToon could both pass it while circulation sits
-      // at exactly 501. This single UPDATE...WHERE re-evaluates the floor against whatever
-      // recyclonRecycledCount is actually committed at the moment it runs, so the second of two
-      // concurrent recycles finds the condition false and is rejected instead of pushing
-      // circulation below the floor.
+      // at exactly circulationFloor + 1. This single UPDATE...WHERE re-evaluates the floor
+      // against whatever recyclonRecycledCount is actually committed at the moment it runs, so
+      // the second of two concurrent recycles finds the condition false and is rejected instead
+      // of pushing circulation below the floor. Uses the SAME `circulationFloor` value resolved
+      // above (not a fresh config read) — the config can't meaningfully change mid-request, and
+      // re-reading it here would only let an admin's edit land inconsistently between the two
+      // checks of this one request.
       const floorGuard = await tx.$executeRaw`
         UPDATE "Ctoon" SET "recyclonRecycledCount" = "recyclonRecycledCount" + 1
-        WHERE id = ${userCtoonRec.ctoonId} AND "totalMinted" - "recyclonRecycledCount" > ${RECYCLON_CIRCULATION_FLOOR}
+        WHERE id = ${userCtoonRec.ctoonId} AND "totalMinted" - "recyclonRecycledCount" > ${circulationFloor}
       `
       if (floorGuard !== 1) {
         throw createError({
           statusCode: 409,
-          statusMessage: `This cToon can't be recycled — fewer than ${RECYCLON_CIRCULATION_FLOOR + 1} copies remain in circulation.`
+          statusMessage: `This cToon can't be recycled — fewer than ${circulationFloor + 1} copies remain in circulation.`
         })
       }
       const ctoon = await tx.ctoon.findUnique({

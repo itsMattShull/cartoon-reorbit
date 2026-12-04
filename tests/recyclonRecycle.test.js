@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   getCirculatingCount, isRecycleEligible, gridPlacement, resolveDonationMilestones,
-  RECYCLON_CIRCULATION_FLOOR, CANVAS_W, CANVAS_H, TOON_SIZE
+  DEFAULT_RECYCLON_CIRCULATION_FLOOR, CANVAS_W, CANVAS_H, TOON_SIZE
 } from '../server/utils/recyclonRecycle.js'
 
 test('getCirculatingCount: totalMinted minus recyclonRecycledCount, never negative, tolerates missing fields', () => {
@@ -12,13 +12,21 @@ test('getCirculatingCount: totalMinted minus recyclonRecycledCount, never negati
   assert.equal(getCirculatingCount(null), 0)
 })
 
-test('isRecycleEligible: strictly more than the floor, not at or below it', () => {
-  assert.equal(isRecycleEligible({ totalMinted: RECYCLON_CIRCULATION_FLOOR + 1, recyclonRecycledCount: 0 }), true)
-  assert.equal(isRecycleEligible({ totalMinted: RECYCLON_CIRCULATION_FLOOR, recyclonRecycledCount: 0 }), false)
-  assert.equal(isRecycleEligible({ totalMinted: RECYCLON_CIRCULATION_FLOOR - 1, recyclonRecycledCount: 0 }), false)
+test('isRecycleEligible: strictly more than the floor, not at or below it (defaults to DEFAULT_RECYCLON_CIRCULATION_FLOOR)', () => {
+  assert.equal(isRecycleEligible({ totalMinted: DEFAULT_RECYCLON_CIRCULATION_FLOOR + 1, recyclonRecycledCount: 0 }), true)
+  assert.equal(isRecycleEligible({ totalMinted: DEFAULT_RECYCLON_CIRCULATION_FLOOR, recyclonRecycledCount: 0 }), false)
+  assert.equal(isRecycleEligible({ totalMinted: DEFAULT_RECYCLON_CIRCULATION_FLOOR - 1, recyclonRecycledCount: 0 }), false)
   // Already-recycled copies count against eligibility too: floor+1 total minted, 1 already
   // recycled -> circulating is exactly the floor, no longer eligible.
-  assert.equal(isRecycleEligible({ totalMinted: RECYCLON_CIRCULATION_FLOOR + 1, recyclonRecycledCount: 1 }), false)
+  assert.equal(isRecycleEligible({ totalMinted: DEFAULT_RECYCLON_CIRCULATION_FLOOR + 1, recyclonRecycledCount: 1 }), false)
+})
+
+test('isRecycleEligible: an explicit floor argument overrides the default — admin-configurable', () => {
+  assert.equal(isRecycleEligible({ totalMinted: 101, recyclonRecycledCount: 0 }, 100), true)
+  assert.equal(isRecycleEligible({ totalMinted: 100, recyclonRecycledCount: 0 }, 100), false)
+  // A floor of 0 means every circulating copy is eligible.
+  assert.equal(isRecycleEligible({ totalMinted: 1, recyclonRecycledCount: 0 }, 0), true)
+  assert.equal(isRecycleEligible({ totalMinted: 0, recyclonRecycledCount: 0 }, 0), false)
 })
 
 test('gridPlacement: stays within canvas bounds and fills left-to-right, top-to-bottom', () => {
