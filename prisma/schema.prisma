@@ -1374,6 +1374,12 @@ model ClaimCode {
   id             String    @id @default(uuid())
   code           String    @unique
   showInFrontend Boolean   @default(true)
+  // Opt-in: only codes with this set are advertised in the site-wide code marquee
+  // (components/newsite/CodeMarquee.vue). Off by default so a code is never shown by accident.
+  isPublic       Boolean   @default(false)
+  // Optional "Public After": a public code stays out of the marquee until this moment.
+  // Null means no extra wait (the code shows as soon as it is public and has started).
+  publicAfter    DateTime?
   maxClaims      Int
   createdAt      DateTime  @default(now())
   startsAt       DateTime?

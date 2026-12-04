@@ -129,3 +129,31 @@ test('the design constants match the CSS custom properties they mirror', () => {
             `--site-container-height must be ${SITE_HEIGHT}px`)
   assert.equal(SITE_PADDING, 20)
 })
+
+// ── Code marquee row ────────────────────────────────────────────────────────
+// The marquee adds a row to the topbar only while there is a public code to show, so the
+// chrome has two heights. MARQUEE_ROW_HEIGHT is the difference, and has to equal what the CSS
+// actually adds (the row plus the topbar gap above it).
+const { MARQUEE_ROW_HEIGHT } = await import(new URL('../utils/siteScale.js', import.meta.url).href)
+
+test('MARQUEE_ROW_HEIGHT matches the row and gap the layout CSS adds', () => {
+  const px = name => Number(new RegExp(`--${name}:\\s*(\\d+)px`).exec(layout)?.[1])
+  assert.equal(px('topbar-marquee-height') + px('topbar-gap'), MARQUEE_ROW_HEIGHT)
+  assert.ok(
+    /--topbar-marquee-row:\s*calc\(var\(--topbar-marquee-height\) \+ var\(--topbar-gap\)\)/.test(layout),
+    '--topbar-marquee-row must stay derived from the row height and the topbar gap'
+  )
+})
+
+test('the extra marquee height only changes fit-to-height sizing and the scaled margin', () => {
+  // Width-only pages are unaffected: the page simply scrolls a little further.
+  assert.equal(computeSiteScale(1000, undefined, MARQUEE_ROW_HEIGHT), computeSiteScale(1000))
+  // Fit-to-height pages shrink against the taller chrome so the whole playfield still fits.
+  assert.equal(
+    computeSiteScale(1920, 640, MARQUEE_ROW_HEIGHT),
+    (640 - SITE_PADDING) / (SITE_HEIGHT + MARQUEE_ROW_HEIGHT)
+  )
+  assert.equal(scaleMarginBottom(0.5, MARQUEE_ROW_HEIGHT), -(SITE_HEIGHT + MARQUEE_ROW_HEIGHT) / 2)
+  // Left out, both behave exactly as before.
+  assert.equal(scaleMarginBottom(0.5), -SITE_HEIGHT / 2)
+})

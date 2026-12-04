@@ -87,6 +87,8 @@ export default defineEventHandler(async (event) => {
       take: sortActive ? undefined : limit,
       select: {
         code: true,
+        isPublic: true,
+        publicAfter: true,
         maxClaims: true,
         createdAt: true,
         startsAt: true,

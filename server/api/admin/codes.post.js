@@ -3,6 +3,7 @@ import { defineEventHandler, readBody, getRequestHeader, createError } from 'h3'
 import { prisma } from '@/server/prisma'
 import { logAdminChange } from '@/server/utils/adminChangeLog'
 import { normalizeRewardPacks, assertRewardPackLimits, assertPacksExist } from '@/server/utils/codeRewardPacks'
+import { clearPublicCodesCache } from '@/server/utils/publicCodes'
 
 export default defineEventHandler(async (event) => {
   const cookie = getRequestHeader(event, 'cookie') || ''
@@ -11,10 +12,21 @@ export default defineEventHandler(async (event) => {
   if (!me?.isAdmin) throw createError({ statusCode: 403, statusMessage: 'Forbidden — Admins only' })
 
   const body = await readBody(event)
-  const { code, maxClaims, startsAt, expiresAt, rewards, prerequisites, prereqMinOwned, backgrounds: topLevelBackgrounds, backgroundIds: topLevelBackgroundIds } = body || {}
+  const { code, maxClaims, startsAt, expiresAt, rewards, prerequisites, prereqMinOwned, isPublic, publicAfter, backgrounds: topLevelBackgrounds, backgroundIds: topLevelBackgroundIds } = body || {}
 
   if (!code || typeof code !== 'string') throw createError({ statusCode: 400, statusMessage: 'Code is required.' })
   if (typeof maxClaims !== 'number' || maxClaims < 1) throw createError({ statusCode: 400, statusMessage: 'maxClaims must be a positive integer.' })
+
+  // "Public code": shown in the site-wide marquee. Opt-in, so anything but an explicit true is off.
+  if (isPublic != null && typeof isPublic !== 'boolean') throw createError({ statusCode: 400, statusMessage: 'isPublic must be true or false.' })
+  const publicFlag = isPublic === true
+
+  // "Public After": optional moment before which a public code is kept out of the marquee.
+  let publicAfterDate = null
+  if (publicAfter) {
+    publicAfterDate = new Date(publicAfter)
+    if (isNaN(publicAfterDate.getTime())) throw createError({ statusCode: 400, statusMessage: 'Invalid publicAfter.' })
+  }
 
   let startsDate = null
   if (startsAt) {
@@ -132,6 +144,8 @@ export default defineEventHandler(async (event) => {
     created = await prisma.claimCode.create({
       data: {
         code: code.trim(),
+        isPublic: publicFlag,
+        publicAfter: publicAfterDate,
         maxClaims,
         startsAt: startsDate,
         expiresAt: expiresDate,
@@ -150,8 +164,10 @@ export default defineEventHandler(async (event) => {
       area: `ClaimCode:${created.code}`,
       key: 'create',
       prevValue: null,
-      newValue: { code: created.code, maxClaims: created.maxClaims, startsAt: created.startsAt, expiresAt: created.expiresAt, packs: packBatches.flat() }
+      newValue: { code: created.code, isPublic: created.isPublic, publicAfter: created.publicAfter, maxClaims: created.maxClaims, startsAt: created.startsAt, expiresAt: created.expiresAt, packs: packBatches.flat() }
     })
   } catch {}
+  // The marquee list is cached for a few seconds; drop it so this save shows on the next read.
+  clearPublicCodesCache()
   return created
 })

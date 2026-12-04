@@ -3,6 +3,7 @@ import { defineEventHandler, readBody, getRequestHeader, createError } from 'h3'
 import { prisma } from '@/server/prisma'
 import { logAdminChange } from '@/server/utils/adminChangeLog'
 import { normalizeRewardPacks, assertRewardPackLimits, assertPacksExist } from '@/server/utils/codeRewardPacks'
+import { clearPublicCodesCache } from '@/server/utils/publicCodes'
 
 export default defineEventHandler(async (event) => {
   const cookie = getRequestHeader(event, 'cookie') || ''
@@ -10,10 +11,21 @@ export default defineEventHandler(async (event) => {
   try { me = await $fetch('/api/auth/me', { headers: { cookie } }) } catch { throw createError({ statusCode: 401, statusMessage: 'Unauthorized' }) }
   if (!me?.isAdmin) throw createError({ statusCode: 403, statusMessage: 'Forbidden — Admins only' })
 
-  const { code, maxClaims, startsAt, expiresAt, rewards, prerequisites, prereqMinOwned } = await readBody(event)
+  const body = (await readBody(event)) || {}
+  const { code, maxClaims, startsAt, expiresAt, rewards, prerequisites, prereqMinOwned, isPublic, publicAfter } = body
 
   if (!code || typeof code !== 'string') throw createError({ statusCode: 400, statusMessage: 'Code is required.' })
   if (typeof maxClaims !== 'number' || maxClaims < 1) throw createError({ statusCode: 400, statusMessage: 'maxClaims must be >= 1.' })
+
+  if (isPublic != null && typeof isPublic !== 'boolean') throw createError({ statusCode: 400, statusMessage: 'isPublic must be true or false.' })
+
+  // "Public After": present-but-empty clears it; a missing field is handled below (keeps the stored value).
+  let publicAfterInput = null
+  if (publicAfter) {
+    const dt = new Date(publicAfter)
+    if (isNaN(dt.getTime())) throw createError({ statusCode: 400, statusMessage: 'Invalid publicAfter.' })
+    publicAfterInput = dt
+  }
 
   let startsDate = null
   if (startsAt) {
@@ -52,6 +64,11 @@ export default defineEventHandler(async (event) => {
   })
   if (!existing) throw createError({ statusCode: 404, statusMessage: 'Code not found.' })
   const codeId = existing.id
+  // "Public code" (shown in the site-wide marquee). A request that leaves it out keeps the
+  // stored value, so an older client or script can never switch a code's visibility by omission.
+  const publicFlag = typeof isPublic === 'boolean' ? isPublic : existing.isPublic
+  // Same rule for "Public After": only a request that names the field can change or clear it.
+  const publicAfterDate = 'publicAfter' in body ? publicAfterInput : existing.publicAfter
 
   function normBgIds(arr, where) {
     if (!Array.isArray(arr)) return []
@@ -137,7 +154,7 @@ export default defineEventHandler(async (event) => {
     prisma.claimCodePrerequisite.deleteMany({ where: { codeId } }),
     prisma.claimCode.update({
       where: { code },
-      data: { maxClaims, startsAt: startsDate, expiresAt: expiresDate, prereqMinOwned: prereqMin, rewards: { create: rewardCreates }, prerequisites: { create: prereqCreates } }
+      data: { isPublic: publicFlag, publicAfter: publicAfterDate, maxClaims, startsAt: startsDate, expiresAt: expiresDate, prereqMinOwned: prereqMin, rewards: { create: rewardCreates }, prerequisites: { create: prereqCreates } }
     })
   ])
   const updated = await prisma.claimCode.findUnique({
@@ -181,6 +198,14 @@ export default defineEventHandler(async (event) => {
     if (prevExp !== nextExp) {
       await logAdminChange(prisma, { userId: me.id, area, key: 'expiresAt', prevValue: existing.expiresAt, newValue: expiresDate })
     }
+    if (existing.isPublic !== publicFlag) {
+      await logAdminChange(prisma, { userId: me.id, area, key: 'isPublic', prevValue: existing.isPublic, newValue: publicFlag })
+    }
+    const prevPubAfter = existing.publicAfter ? new Date(existing.publicAfter).toISOString() : null
+    const nextPubAfter = publicAfterDate ? new Date(publicAfterDate).toISOString() : null
+    if (prevPubAfter !== nextPubAfter) {
+      await logAdminChange(prisma, { userId: me.id, area, key: 'publicAfter', prevValue: existing.publicAfter, newValue: publicAfterDate })
+    }
     if ((existing.prereqMinOwned ?? null) !== prereqMin) {
       await logAdminChange(prisma, { userId: me.id, area, key: 'prereqMinOwned', prevValue: existing.prereqMinOwned ?? null, newValue: prereqMin })
     }
@@ -199,5 +224,7 @@ export default defineEventHandler(async (event) => {
     }
   } catch {}
 
+  // The marquee list is cached for a few seconds; drop it so this save shows on the next read.
+  clearPublicCodesCache()
   return results[results.length - 1]
 })

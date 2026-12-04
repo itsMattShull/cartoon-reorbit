@@ -55,6 +55,31 @@
             </p>
           </div>
 
+          <!-- Public code -->
+          <div class="flex flex-col gap-1">
+            <label class="inline-flex items-center gap-2 text-xs font-medium">
+              <input type="checkbox" v-model="isPublic" />
+              Public code
+            </label>
+            <p class="text-[10px] text-gray-500">
+              When checked, this code scrolls in the marquee above the nav bar for everyone, from its Available At time (or its Public After time, if later) until it expires or runs out of claims. Leave unchecked to keep the code private.
+            </p>
+          </div>
+
+          <!-- Public After: only matters for a public code, so it is only offered when the box is ticked -->
+          <div v-if="isPublic" class="flex flex-col gap-1">
+            <label class="text-xs font-medium">Public After (CST)</label>
+            <input
+              v-model="publicAfter"
+              @input="publicAfterTouched = true"
+              type="datetime-local"
+              class="border rounded-md px-2 py-1.5 text-sm"
+            />
+            <p class="text-[10px] text-gray-500">
+              Optional. The code stays out of the marquee until this date and time. It can still be redeemed before then by anyone who has it. Defaults to 4 days before Expires At; change it, or clear it to show the code as soon as it is available.
+            </p>
+          </div>
+
           <!-- Prerequisite cToons -->
           <div class="flex flex-col gap-1">
             <label class="text-xs font-medium">Prerequisite cToons</label>
@@ -309,18 +334,35 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 const router = useRouter()
 const packRewardsEl = ref(null)
-const { isoToCSTLocal, cstLocalToISO } = useCentralTime()
+const { isoToCSTLocal, cstLocalToISO, localDaysBefore } = useCentralTime()
 
 // form state
 const code = ref('')
 const maxClaims = ref(1)
+const isPublic = ref(false)     // "Public code": shown in the site-wide marquee; off unless ticked
+const publicAfter = ref('')      // datetime-local string (CST), optional: marquee holds the code back until then
 const startsAt = ref(isoToCSTLocal(new Date().toISOString()))
 const expiresAt = ref('')        // datetime-local string, optional
+
+// Public After defaults to this many days before Expires At. Whenever the admin ticks
+// "Public code" or changes Expires At, the default is filled in if Public After is blank or
+// still holds the default for the previous expiry (so it follows the expiry date along).
+// A Public After the admin typed themselves, now or on an earlier save, is left alone.
+const PUBLIC_AFTER_DEFAULT_DAYS = 4
+const publicAfterTouched = ref(false)
+const publicAfterDefaultReady = ref(true)
+watch([isPublic, expiresAt], ([pub, exp], [, prevExp]) => {
+  if (!publicAfterDefaultReady.value || !pub || publicAfterTouched.value) return
+  const prevDefault = localDaysBefore(prevExp, PUBLIC_AFTER_DEFAULT_DAYS)
+  if (!publicAfter.value || publicAfter.value === prevDefault) {
+    publicAfter.value = localDaysBefore(exp, PUBLIC_AFTER_DEFAULT_DAYS)
+  }
+})
 const points = ref(0)
 const ctoonRewards = ref([
   { ctoonName: '', quantity: 1, endBonusAt: '' }
@@ -613,6 +655,9 @@ async function submitForm() {
   const payload = {
     code: code.value.trim(),
     maxClaims: maxClaims.value,
+    isPublic: isPublic.value === true,
+    // A private code has no marquee slot to delay, so unticking the box also clears the time.
+    publicAfter: isPublic.value === true ? cstLocalToISO(publicAfter.value) : null,
     prerequisites: validPrereqs,
     prereqMinOwned: prereqPoolEnabled.value ? prereqMinOwned.value : null,
     startsAt: startsIso,
@@ -631,6 +676,9 @@ async function submitForm() {
       const err = await res.json()
       throw new Error(err.message || 'Failed to create code')
     }
+    // Reload the site-wide marquee (composables/usePublicCodes.js) so the admin sees this save
+    // take effect now instead of at the marquee's next poll. Other open tabs catch up within a minute.
+    refreshNuxtData('public-codes-marquee').catch(() => {})
     router.push('/admin/codes')
   } catch (e) {
     console.error(e)
