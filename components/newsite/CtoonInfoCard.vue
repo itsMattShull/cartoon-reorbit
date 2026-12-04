@@ -2057,6 +2057,18 @@ function formatDate(value) {
 }
 .ctic-panel--cmoon .ctic-lock-row:not(.ctic-lock-row--on) .ctic-lock-glyph { color: var(--cm-text-muted); }
 .ctic-panel--cmoon .ctic-lock-error { color: var(--cm-danger); }
+.ctic-panel--cmoon .ctic-recycle-confirm-text { color: var(--cm-text-muted); }
+.ctic-panel--cmoon .ctic-recycle-confirm-btn {
+  background: var(--cm-tile-bg);
+  border-color: var(--cm-danger);
+  color: var(--cm-danger);
+}
+.ctic-panel--cmoon .ctic-recycle-cancel-btn {
+  background: var(--cm-tile-bg);
+  border-color: var(--cm-border);
+  color: var(--cm-text);
+}
+.ctic-panel--cmoon .ctic-recycle-success-text { color: var(--cm-success); }
 
 .ctic-panel--cmoon .ctic-owner-row { background: var(--cm-tile-bg); }
 .ctic-panel--cmoon .ctic-owner-mint { color: var(--cm-text-muted); }
