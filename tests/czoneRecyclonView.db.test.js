@@ -1,0 +1,96 @@
+// Real-Postgres coverage for server/api/czone/[username].get.js's Henry Orbit's Recyclon
+// derived zone-0 view: the Official account's own zone 0 shows the 40 most recently recycled,
+// still-pending (isRecycled && isFlushed IS NULL) copies it owns, most recent first — never a
+// flushed or non-recycled copy, and never affects any other account's own real zone-0 layout.
+//
+// OFFICIAL_USERNAME is set to a per-file random value in before()/restored in after() so this
+// file's Official-account fixture can never collide with another test file's own fixture or a
+// real 'CartoonReOrbitOfficial' row left over from somewhere else.
+import { test, before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { skipUnlessDb, boot, mkUser, mkCtoon, mkUserCtoon, startApi } from './helpers/dbKit.js'
+
+const run = skipUnlessDb ? test.skip : test
+let prisma, api, official
+
+before(async () => {
+  if (skipUnlessDb) return
+  process.env.OFFICIAL_USERNAME = `CartoonReOrbitOfficial_${Math.random().toString(36).slice(2, 8)}`
+  ;({ prisma } = await boot())
+  const handler = (await import('../server/api/czone/[username].get.js')).default
+  api = await startApi([{ method: 'get', path: '/api/czone/:username', handler }])
+  official = await mkUser(prisma, { username: process.env.OFFICIAL_USERNAME })
+})
+after(async () => {
+  await api?.close()
+  if (!skipUnlessDb) await prisma.$disconnect()
+  delete process.env.OFFICIAL_USERNAME
+})
+
+// Backdates the RecyclonRecycle row's recycledAt so ordering is deterministic in the test rather
+// than racing real wall-clock time between inserts.
+async function mkPendingRecycled(userId, ctoonId, recycledAt) {
+  const uc = await mkUserCtoon(prisma, official.id, ctoonId, { isRecycled: true })
+  await prisma.recyclonRecycle.create({ data: { userId, ctoonId, userCtoonId: uc.id, mintNumber: uc.mintNumber, recycledAt } })
+  return uc
+}
+
+run('zone 0 shows only pending recycled copies, most recently recycled first', async () => {
+  const recycler = await mkUser(prisma)
+  const ctoon = await mkCtoon(prisma)
+  const now = Date.now()
+  const older = await mkPendingRecycled(recycler.id, ctoon.id, new Date(now - 60000))
+  const newer = await mkPendingRecycled(recycler.id, ctoon.id, new Date(now))
+
+  // Never shown: already flushed, and the account's own ordinary (non-recycled) collection.
+  const flushedUc = await mkUserCtoon(prisma, official.id, ctoon.id, { isRecycled: true })
+  await prisma.recyclonRecycle.create({ data: { userId: recycler.id, ctoonId: ctoon.id, userCtoonId: flushedUc.id, mintNumber: flushedUc.mintNumber } })
+  await prisma.userCtoon.update({ where: { id: flushedUc.id }, data: { isFlushed: true } })
+  const ordinary = await mkUserCtoon(prisma, official.id, ctoon.id)
+
+  // Called with userId: official.id purely so the response carries real UserCtoon ids to assert
+  // on (see the endpoint's own viewerIsOwner tokenization comment) — nobody actually signs in as
+  // the Official system account in real usage.
+  const res = await api.call('get', `/api/czone/${official.username}`, { userId: official.id })
+  assert.equal(res.status, 200)
+  assert.equal(res.body.isReOrbitRecyclon, true)
+
+  const zone0Ids = res.body.cZone.zones[0].toons.map(t => t.id)
+  assert.deepEqual(zone0Ids, [newer.id, older.id], 'most recently recycled first, nothing flushed or ordinary included')
+  for (const t of res.body.cZone.zones[0].toons) {
+    assert.ok(Number.isInteger(t.x) && Number.isInteger(t.y), 'each entry gets a grid position')
+  }
+  assert.ok(!zone0Ids.includes(flushedUc.id))
+  assert.ok(!zone0Ids.includes(ordinary.id))
+})
+
+run('caps the display at 40 even when more pending copies exist', async () => {
+  const recycler = await mkUser(prisma)
+  const ctoon = await mkCtoon(prisma)
+  const now = Date.now()
+  for (let i = 0; i < 45; i++) {
+    await mkPendingRecycled(recycler.id, ctoon.id, new Date(now - i * 1000))
+  }
+
+  const res = await api.call('get', `/api/czone/${official.username}`, {})
+  assert.equal(res.status, 200)
+  assert.equal(res.body.cZone.zones[0].toons.length, 40)
+})
+
+run('an ordinary user\'s own zone 0 is untouched and isReOrbitRecyclon is false', async () => {
+  const player = await mkUser(prisma)
+  const ctoon = await mkCtoon(prisma)
+  const uc = await mkUserCtoon(prisma, player.id, ctoon.id)
+  await prisma.cZone.create({
+    data: { userId: player.id, background: '', layoutData: { zones: [{ background: '', toons: [{ id: uc.id, x: 5, y: 5 }] }] } }
+  })
+
+  // Called AS the owner (userId set) — the endpoint only returns real UserCtoon ids to the
+  // owner viewing their own cZone; a stranger gets a synthetic, position-stable token instead
+  // (see the endpoint's own "recon vector for the trade-room exploit" comment), which is not
+  // what this test is checking.
+  const res = await api.call('get', `/api/czone/${player.username}`, { userId: player.id })
+  assert.equal(res.status, 200)
+  assert.equal(res.body.isReOrbitRecyclon, false)
+  assert.deepEqual(res.body.cZone.zones[0].toons.map(t => t.id), [uc.id])
+})

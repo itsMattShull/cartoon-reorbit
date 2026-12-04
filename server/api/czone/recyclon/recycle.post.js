@@ -1,13 +1,14 @@
 // server/api/czone/recyclon/recycle.post.js
 //
-// Recycles one owned copy of an over-minted cToon to the ReOrbit Recyclon system account.
-// Ownership is REASSIGNED, never deleted (server/utils/recyclonRecycle.js's header comment has
-// the full rationale) — the copy keeps its mint number forever and stays fully traceable via
-// CtoonOwnerLog/RecyclonRecycle. The recycled copy is also placed, at a random position, onto
-// the Recyclon account's own cZone — exactly like a normal player's layoutData (see
-// server/api/czone/save.post.js's own `{ zones: [{ background, toons: [{ id, x, y }] }] }`
-// shape), so the existing cZone rendering pipeline displays it with no client-side special
-// casing at all.
+// Recycles one owned copy of an over-minted cToon to the Official account (see getOfficialUsername
+// in server/utils/systemAccounts.js — same account give-to-official.post.js/insta-bid already use,
+// never a separate dedicated account). Ownership is REASSIGNED, never deleted
+// (server/utils/recyclonRecycle.js's header comment has the full rationale) — the copy keeps its
+// mint number forever and stays fully traceable via CtoonOwnerLog/RecyclonRecycle. The recycled
+// copy is flagged UserCtoon.isRecycled so the Official account's own cZone page can show it (zone
+// 0 there is a DERIVED query over isRecycled/isFlushed, not a manual placement — see
+// server/api/czone/[username].get.js), unlike this feature's original design, which wrote an
+// explicit {id, x, y} into a separate account's own cZone layoutData.
 import { defineEventHandler, getRequestHeader, readBody, createError } from 'h3'
 import { prisma as db } from '@/server/prisma'
 import { resolveUserCtoonId } from '@/server/utils/userCtoonId'
@@ -15,9 +16,9 @@ import { frozenAmong, FROZEN_OWN_MESSAGE } from '@/server/utils/ogGtoonTournamen
 import { assertSameOrigin } from '@/server/utils/requireAdmin'
 import { grantRewardInTx, enqueueCtoonJobs, processAchievementsForUser } from '@/server/utils/achievements'
 import { recomputeCMoonPointsForUsers } from '@/server/cron/cmoon-points-aggregate'
+import { getOfficialUsername } from '@/server/utils/systemAccounts'
 import {
-  getRecyclonUsername, isRecycleEligible, getCirculatingCount, pickRandomPlacement,
-  resolveDonationMilestones, RECYCLON_CIRCULATION_FLOOR
+  isRecycleEligible, getCirculatingCount, resolveDonationMilestones, RECYCLON_CIRCULATION_FLOOR
 } from '@/server/utils/recyclonRecycle'
 
 export default defineEventHandler(async (event) => {
@@ -38,14 +39,14 @@ export default defineEventHandler(async (event) => {
   const resolvedUserCtoonId = await resolveUserCtoonId(body.userCtoonId)
   if (!resolvedUserCtoonId) throw createError({ statusCode: 400, statusMessage: 'Invalid cToon reference' })
 
-  // 3. Resolve the Recyclon account — mirrors give-to-official.post.js's identical precondition.
-  const recyclonUsername = getRecyclonUsername()
-  const recyclon = await db.user.findUnique({ where: { username: recyclonUsername }, select: { id: true, username: true } })
-  if (!recyclon) {
-    throw createError({ statusCode: 400, statusMessage: `ReOrbit Recyclon account not found: ${recyclonUsername}` })
+  // 3. Resolve the Official account — mirrors give-to-official.post.js's identical precondition.
+  const officialUsername = getOfficialUsername()
+  const official = await db.user.findUnique({ where: { username: officialUsername }, select: { id: true, username: true } })
+  if (!official) {
+    throw createError({ statusCode: 400, statusMessage: `Official account not found: ${officialUsername}` })
   }
-  if (recyclon.id === userId) {
-    throw createError({ statusCode: 400, statusMessage: 'The ReOrbit Recyclon account cannot recycle to itself' })
+  if (official.id === userId) {
+    throw createError({ statusCode: 400, statusMessage: 'The Official account cannot recycle to itself' })
   }
 
   // 4. Ownership + eligibility checks — same checklist auctions.post.js already uses for "can this
@@ -104,8 +105,8 @@ export default defineEventHandler(async (event) => {
     })
   ])
 
-  // 6. Transaction: ownership transfer, audit log, circulating-count decrement, cZone placement,
-  // per-donation flat reward, and any milestone rewards the new lifetime count unlocks.
+  // 6. Transaction: ownership transfer, audit log, circulating-count decrement, per-donation flat
+  // reward, and any milestone rewards the new lifetime count unlocks.
   let result
   try {
     result = await db.$transaction(async (tx) => {
@@ -120,7 +121,11 @@ export default defineEventHandler(async (event) => {
           id: resolvedUserCtoonId, userId, burnedAt: null,
           OR: [{ lockedByUserId: null }, { lockedByUserId: { not: userId } }]
         },
-        data: { userId: recyclon.id, isTradeable: false }
+        // isRecycled permanently marks this copy as Henry Orbit's Recyclon origin (see
+        // UserCtoon.isRecycled's own schema comment) — isFlushed stays null (its default) until
+        // a later "Empty" click sets it, which is what actually drops this copy out of the
+        // Official cZone's zone-0 display.
+        data: { userId: official.id, isTradeable: false, isRecycled: true }
       })
       if (claimed.count !== 1) {
         throw createError({ statusCode: 409, statusMessage: 'This cToon is no longer available to recycle.' })
@@ -130,7 +135,7 @@ export default defineEventHandler(async (event) => {
       // above: that read happens before this transaction even starts, so an auction or trade that
       // gets created in the gap would otherwise still let this claim succeed (ownership doesn't
       // change when either of those is created) and leave a dangling ACTIVE auction/PENDING trade
-      // pointing at a copy the Recyclon account now owns.
+      // pointing at a copy the Official account now owns.
       const raceAuction = await tx.auction.findFirst({ where: { userCtoonId: resolvedUserCtoonId, status: 'ACTIVE' }, select: { id: true } })
       if (raceAuction) {
         throw createError({ statusCode: 409, statusMessage: 'This cToon is in an active auction. Please resolve it before recycling.' })
@@ -167,7 +172,7 @@ export default defineEventHandler(async (event) => {
 
       await tx.ctoonOwnerLog.create({
         data: {
-          userId: recyclon.id,
+          userId: official.id,
           ctoonId: userCtoonRec.ctoonId,
           userCtoonId: resolvedUserCtoonId,
           mintNumber: userCtoonRec.mintNumber,
@@ -177,34 +182,12 @@ export default defineEventHandler(async (event) => {
         }
       })
 
+      // The authoritative "most recently recycled" ordering for the Official cZone's zone-0
+      // query (server/api/czone/[username].get.js) — recycledAt here, not this row's own
+      // createdAt-equivalent, since UserCtoon itself carries no recycle timestamp (only the
+      // permanent isRecycled flag).
       await tx.recyclonRecycle.create({
         data: { userId, ctoonId: userCtoonRec.ctoonId, userCtoonId: resolvedUserCtoonId, mintNumber: userCtoonRec.mintNumber }
-      })
-
-      // Place the recycled copy onto the Recyclon's own cZone display (zone 0) — row-locked so
-      // two concurrent recycles can't both read the same layoutData and overwrite each other's
-      // append. `FOR UPDATE` locks nothing if the row doesn't exist yet, so the row is guaranteed
-      // to exist (a cheap no-op upsert on every recycle after the first) BEFORE the lock is taken.
-      await tx.cZone.upsert({
-        where: { userId: recyclon.id },
-        create: { userId: recyclon.id, background: '', layoutData: { zones: [{ background: '', toons: [] }] } },
-        update: { updatedAt: new Date() }
-      })
-      await tx.$executeRaw`SELECT 1 FROM "CZone" WHERE "userId" = ${recyclon.id} FOR UPDATE`
-      const czoneRow = await tx.cZone.findUnique({ where: { userId: recyclon.id }, select: { layoutData: true } })
-      const existingZones = (czoneRow?.layoutData && typeof czoneRow.layoutData === 'object' && Array.isArray(czoneRow.layoutData.zones))
-        ? czoneRow.layoutData.zones
-        : [{ background: '', toons: [] }]
-      const zone0 = existingZones[0] || { background: '', toons: [] }
-      const placement = pickRandomPlacement(zone0.toons || [])
-      const newZones = [
-        { background: zone0.background || '', toons: [...(zone0.toons || []), { id: resolvedUserCtoonId, x: placement.x, y: placement.y }] },
-        ...existingZones.slice(1)
-      ]
-      await tx.cZone.upsert({
-        where: { userId: recyclon.id },
-        create: { userId: recyclon.id, background: '', layoutData: { zones: newZones } },
-        update: { layoutData: { zones: newZones } }
       })
 
       // Per-donation flat reward (every single recycle, not a milestone) — points or cMoon points.

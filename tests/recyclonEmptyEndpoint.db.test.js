@@ -1,20 +1,22 @@
-// Real-Postgres + Redis coverage for server/api/czone/recyclon/empty.post.js — clearing the
-// ReOrbit Recyclon account's cZone display, and the per-user cooldown that throttles it.
+// Real-Postgres + Redis coverage for server/api/czone/recyclon/empty.post.js — "Empty" sets
+// UserCtoon.isFlushed true on every currently-pending (isRecycled && isFlushed IS NULL) copy
+// owned by the Official account, and the per-user cooldown that throttles it. There is no cZone
+// layoutData involved any more (see recyclonRecycle.js's own header comment on why).
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { skipUnlessDb, boot, mkUser, startApi } from './helpers/dbKit.js'
+import { skipUnlessDb, boot, mkUser, mkCtoon, mkUserCtoon, startApi } from './helpers/dbKit.js'
 
 const run = skipUnlessDb ? test.skip : test
-let prisma, api, recyclon
-const prevRecyclonUsername = process.env.RECYCLON_USERNAME
+let prisma, api, official
+const prevOfficialUsername = process.env.OFFICIAL_USERNAME
 
 before(async () => {
   if (skipUnlessDb) return
-  process.env.RECYCLON_USERNAME = `ReOrbitRecyclon_${Math.random().toString(36).slice(2, 8)}`
+  process.env.OFFICIAL_USERNAME = `CartoonReOrbitOfficial_${Math.random().toString(36).slice(2, 8)}`
   ;({ prisma } = await boot())
   const emptyHandler = (await import('../server/api/czone/recyclon/empty.post.js')).default
   api = await startApi([{ method: 'post', path: '/api/czone/recyclon/empty', handler: emptyHandler }])
-  recyclon = await mkUser(prisma, { username: process.env.RECYCLON_USERNAME })
+  official = await mkUser(prisma, { username: process.env.OFFICIAL_USERNAME })
   await prisma.reOrbitRecyclonConfig.upsert({
     where: { id: 'singleton' },
     create: { id: 'singleton', emptyCooldownSeconds: 60 },
@@ -24,39 +26,36 @@ before(async () => {
 after(async () => {
   await api?.close()
   if (!skipUnlessDb) await prisma.$disconnect()
-  process.env.RECYCLON_USERNAME = prevRecyclonUsername
+  process.env.OFFICIAL_USERNAME = prevOfficialUsername
 })
 
-run('clears every zone of the Recyclon cZone display', async () => {
-  await prisma.cZone.upsert({
-    where: { userId: recyclon.id },
-    create: {
-      userId: recyclon.id, background: '',
-      layoutData: { zones: [{ background: 'bg1.png', toons: [{ id: 'uc1', x: 10, y: 10 }] }, { background: 'bg2.png', toons: [{ id: 'uc2', x: 20, y: 20 }] }] }
-    },
-    update: {
-      layoutData: { zones: [{ background: 'bg1.png', toons: [{ id: 'uc1', x: 10, y: 10 }] }, { background: 'bg2.png', toons: [{ id: 'uc2', x: 20, y: 20 }] }] }
-    }
-  })
+run('flushes every pending recycled copy, leaves everything else untouched', async () => {
+  const ctoon = await mkCtoon(prisma)
+  const pending1 = await mkUserCtoon(prisma, official.id, ctoon.id, { isRecycled: true })
+  const pending2 = await mkUserCtoon(prisma, official.id, ctoon.id, { isRecycled: true })
+  const alreadyFlushed = await mkUserCtoon(prisma, official.id, ctoon.id, { isRecycled: true, isFlushed: true })
+  // The Official account's own ordinary (non-recycled) collection must never be touched.
+  const ordinary = await mkUserCtoon(prisma, official.id, ctoon.id)
 
   const player = await mkUser(prisma)
   const res = await api.call('post', '/api/czone/recyclon/empty', { userId: player.id })
   assert.equal(res.status, 200)
   assert.equal(res.body.success, true)
 
-  const czone = await prisma.cZone.findUnique({ where: { userId: recyclon.id } })
-  assert.equal(czone.layoutData.zones.length, 2, 'zone count/backgrounds are preserved')
-  assert.equal(czone.layoutData.zones[0].background, 'bg1.png')
-  assert.deepEqual(czone.layoutData.zones[0].toons, [])
-  assert.deepEqual(czone.layoutData.zones[1].toons, [])
+  const [p1, p2, af, ord] = await Promise.all([
+    prisma.userCtoon.findUnique({ where: { id: pending1.id } }),
+    prisma.userCtoon.findUnique({ where: { id: pending2.id } }),
+    prisma.userCtoon.findUnique({ where: { id: alreadyFlushed.id } }),
+    prisma.userCtoon.findUnique({ where: { id: ordinary.id } })
+  ])
+  assert.equal(p1.isFlushed, true)
+  assert.equal(p2.isFlushed, true)
+  assert.equal(af.isFlushed, true, 'already-flushed stays flushed (idempotent)')
+  assert.equal(ord.isFlushed, null, 'a non-recycled copy is never touched')
+  assert.equal(ord.isRecycled, false)
 })
 
 run('throttles a second empty from the same player within the configured cooldown', async () => {
-  await prisma.cZone.upsert({
-    where: { userId: recyclon.id },
-    create: { userId: recyclon.id, background: '', layoutData: { zones: [{ background: '', toons: [] }] } },
-    update: {}
-  })
   const player = await mkUser(prisma)
 
   const first = await api.call('post', '/api/czone/recyclon/empty', { userId: player.id })

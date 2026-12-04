@@ -6,12 +6,26 @@
 // `node --test` with no Nuxt/Nitro alias resolution (see tests/recyclonRecycle.test.js).
 //
 // The feature in one paragraph: a player can "recycle" an owned copy of an over-minted cToon to
-// the ReOrbit Recyclon system account (mirrors the existing CartoonReOrbitOfficial account
-// convention — see server/api/admin/ctoons/[id]/give-to-official.post.js). Recycling REASSIGNS
-// the UserCtoon row's ownership; it is never deleted, so the copy stays fully traceable and every
-// OTHER mint keeps its original mint number forever. See Ctoon.recyclonRecycledCount's own schema
-// comment for why "in circulation" is a derived display number, never touching the authoritative
-// Ctoon.totalMinted that gates cMart sold-out state and new-mint-number assignment.
+// the Official account (CartoonReOrbitOfficial — see getOfficialUsername in
+// server/utils/systemAccounts.js; this feature does NOT use a separate dedicated account).
+// Recycling REASSIGNS the UserCtoon row's ownership and flags it UserCtoon.isRecycled; it is
+// never deleted, so the copy stays fully traceable and every OTHER mint keeps its original mint
+// number forever. See Ctoon.recyclonRecycledCount's own schema comment for why "in circulation"
+// is a derived display number, never touching the authoritative Ctoon.totalMinted that gates
+// cMart sold-out state and new-mint-number assignment.
+//
+// The Official account's own cZone page (server/api/czone/[username].get.js) shows the 40 most
+// recently recycled, still-pending (UserCtoon.isRecycled && isFlushed IS NULL) copies as a
+// DERIVED view of zone 0 — there is no manual placement step here at all (unlike this feature's
+// original design, which wrote an explicit {id, x, y} into the account's own cZone layoutData;
+// that whole mechanism is gone now that the display is just a live query). "Empty"
+// (server/api/czone/recyclon/empty.post.js) sets isFlushed true on every currently-pending copy,
+// which is what actually removes them from that query — not a cZone layout edit.
+
+// A cToon must have more than this many copies in circulation to be recycle-eligible at all, and
+// recycling always stops once circulation would reach exactly this floor — fixed for every
+// cToon, not admin-configurable, per this feature's own design.
+export const RECYCLON_CIRCULATION_FLOOR = 500
 
 // Matches the design-space canvas MyCzone.vue renders into (CANVAS_W/CANVAS_H there) and the
 // default toon footprint (TOON_SIZE there) — kept as plain local constants rather than importing
@@ -20,13 +34,16 @@ export const CANVAS_W = 800
 export const CANVAS_H = 600
 export const TOON_SIZE = 80
 
-// A cToon must have more than this many copies in circulation to be recycle-eligible at all, and
-// recycling always stops once circulation would reach exactly this floor — fixed for every
-// cToon, not admin-configurable, per this feature's own design.
-export const RECYCLON_CIRCULATION_FLOOR = 500
-
-export function getRecyclonUsername() {
-  return process.env.RECYCLON_USERNAME || 'ReOrbitRecyclon'
+/**
+ * Deterministic grid position for the Nth (0-based) entry in the Official cZone's zone-0
+ * Recyclon display (server/api/czone/[username].get.js) — there is nothing to randomize
+ * against (unlike the old pickRandomPlacement this replaces): this list is a fresh query result
+ * every time the page loads, never a persisted layout, so the same copy always lands in the same
+ * slot for as long as it stays among the 40 most recently recycled pending copies.
+ */
+export function gridPlacement(index) {
+  const cols = Math.max(1, Math.floor(CANVAS_W / TOON_SIZE))
+  return { x: (index % cols) * TOON_SIZE, y: Math.floor(index / cols) * TOON_SIZE }
 }
 
 /**
@@ -43,28 +60,6 @@ export function getCirculatingCount(ctoon) {
 /** True once there are more than RECYCLON_CIRCULATION_FLOOR copies still in circulation. */
 export function isRecycleEligible(ctoon) {
   return getCirculatingCount(ctoon) > RECYCLON_CIRCULATION_FLOOR
-}
-
-/**
- * A random (x, y) for a newly-recycled toon's placement on the Recyclon cZone's canvas, biased
- * away from exact overlaps with whatever's already displayed. Not a guarantee — `attempts`
- * retries, then falls back to the last candidate tried rather than looping forever, since a
- * cluttered display is still a perfectly fine outcome here (that's what Empty is for).
- */
-export function pickRandomPlacement(existingToons = [], attempts = 8) {
-  const maxX = Math.max(0, CANVAS_W - TOON_SIZE)
-  const maxY = Math.max(0, CANVAS_H - TOON_SIZE)
-  const overlaps = (x, y) => existingToons.some(t => {
-    const tx = Number(t?.x) || 0
-    const ty = Number(t?.y) || 0
-    return Math.abs(tx - x) < TOON_SIZE && Math.abs(ty - y) < TOON_SIZE
-  })
-  let candidate = { x: Math.floor(Math.random() * (maxX + 1)), y: Math.floor(Math.random() * (maxY + 1)) }
-  for (let i = 0; i < attempts; i++) {
-    if (!overlaps(candidate.x, candidate.y)) return candidate
-    candidate = { x: Math.floor(Math.random() * (maxX + 1)), y: Math.floor(Math.random() * (maxY + 1)) }
-  }
-  return candidate
 }
 
 /**

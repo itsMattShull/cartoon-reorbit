@@ -6,7 +6,13 @@ import { prisma } from '@/server/prisma'
 import { getGlobalConfig, isCMoonCaptain, displayRankName } from '@/server/utils/cmoon'
 import { resolveBorderStyle, resolveGlowStyle } from '@/server/utils/czoneEffect'
 import { ogGtoonDisplay } from '~/server/utils/ogGtoonDisplay'
-import { getRecyclonUsername } from '@/server/utils/recyclonRecycle'
+import { getOfficialUsername } from '@/server/utils/systemAccounts'
+import { gridPlacement } from '@/server/utils/recyclonRecycle'
+
+// How many of the most recently recycled, still-pending (isRecycled && isFlushed IS NULL)
+// copies the Official account's own cZone shows on its zone-0 Recyclon display — see this
+// route's own "Henry Orbit's Recyclon" comment further down for the full picture.
+const RECYCLON_DISPLAY_COUNT = 40
 
 function normalizeZones(layoutData, background, targetCount) {
   let zones = []
@@ -109,8 +115,45 @@ export default defineEventHandler(async (event) => {
   const extraCount = Math.max(0, Number(user.additionalCzones ?? 0))
   let targetCount = Math.max(1, baseCount + extraCount)
 
+  // ── Henry Orbit's Recyclon (see server/utils/recyclonRecycle.js's own header comment) ───────
+  // The Official account's zone 0 is a DERIVED view, not whatever its own layoutData happens to
+  // hold: the RECYCLON_DISPLAY_COUNT most recently recycled copies still pending (never flushed),
+  // in recycle order — RecyclonRecycle.recycledAt is the source of that ordering since UserCtoon
+  // itself carries no recycle timestamp, only the permanent isRecycled flag. A fresh grid
+  // position (gridPlacement) is computed every time rather than stored, since there is no
+  // persisted layout to drift from any more (see recycle.post.js/empty.post.js's own comments on
+  // why the old manual-placement mechanism is gone).
+  const officialUsername = getOfficialUsername()
+  const isOfficial = user.username === officialUsername
+  // RecyclonRecycle has no `userCtoon` relation field (only the scalar, unique userCtoonId — see
+  // that model's own schema comment), so this can't be one nested-relation query: first the
+  // pending UserCtoon ids themselves, then those same ids' own recycledAt via RecyclonRecycle's
+  // plain userCtoonId scalar filter, for the ordering.
+  let pendingToons = []
+  if (isOfficial) {
+    const pendingUserCtoons = await prisma.userCtoon.findMany({
+      where: { userId: user.id, isRecycled: true, isFlushed: null },
+      select: { id: true }
+    })
+    const pendingIds = pendingUserCtoons.map(uc => uc.id)
+    const recentLogs = pendingIds.length
+      ? await prisma.recyclonRecycle.findMany({
+          where: { userCtoonId: { in: pendingIds } },
+          orderBy: { recycledAt: 'desc' },
+          take: RECYCLON_DISPLAY_COUNT,
+          select: { userCtoonId: true }
+        })
+      : []
+    pendingToons = recentLogs.map((r, i) => ({ id: r.userCtoonId, ...gridPlacement(i) }))
+  }
+
   // 3) Build a set of all userCtoon IDs the user still owns
   const allCZoneToonIds = new Set()
+  // The pending-recycled items above never live in any zone's layoutData (there's nothing to
+  // "still own via a zone" for them to be orphan-cleaned against), so they're added here
+  // directly — this is what makes them flow through the SAME ownedUserCtoons/ctoonMeta
+  // enrichment pipeline below as every other displayed toon, with no duplicated metadata logic.
+  for (const t of pendingToons) allCZoneToonIds.add(t.id)
   for (const zone of user.cZones) {
     if (
       zone.layoutData &&
@@ -244,6 +287,14 @@ export default defineEventHandler(async (event) => {
     targetCount
   )
 
+  // Overrides zone 0's toons with the derived Recyclon view computed above — the Official
+  // account's OWN background for that zone is kept (whatever it set normally), only the toons
+  // list itself is replaced. Every other zone is untouched: this account's real collection, if
+  // it displays one anywhere past zone 0, renders exactly as it always has.
+  if (isOfficial) {
+    normalizedZones[0] = { background: normalizedZones[0]?.background || '', toons: pendingToons }
+  }
+
   // 6) Enrich each sub-zone’s toons with metadata
   const enrichedZones = normalizedZones.map((subZone, zoneIdx) => {
     const enrichedToons = (subZone.toons || []).map((item, itemIdx) => {
@@ -296,9 +347,11 @@ export default defineEventHandler(async (event) => {
     ownerId: user.id,
     avatar: user.avatar,
     ownerName: user.username,
-    // Lets the client show the Empty button without hardcoding the (admin-overridable via
-    // RECYCLON_USERNAME) account name itself.
-    isReOrbitRecyclon: user.username === getRecyclonUsername(),
+    // Lets the client show the "Recyclon" header + Empty button without hardcoding the
+    // (admin-overridable via OFFICIAL_USERNAME) account name itself. True for the Official
+    // account on every view of its own page — nobody ever signs in as it, so this is never
+    // gated on viewerIsOwner the way a normal player's own controls would be.
+    isReOrbitRecyclon: isOfficial,
     isBooster: user.isBooster,
     isFavorited,
     lastActivity: user.lastActivity ?? null,

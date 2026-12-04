@@ -1,32 +1,34 @@
 // Real-Postgres coverage for server/api/czone/recyclon/recycle.post.js — the Henry Orbit's
-// Recyclon "recycle" endpoint. Exercises the circulation-floor gate, the ownership-transfer +
-// audit trail, the per-donation reward, and the donation-milestone reward (including that a
-// threshold only fires on its own multiples, not every donation).
+// Recyclon "recycle" endpoint, which sends recycled copies to the Official account (there is no
+// separate dedicated account any more). Exercises the circulation-floor gate, the
+// ownership-transfer + isRecycled flag + audit trail, the per-donation reward, and the
+// donation-milestone reward (including that a threshold only fires on its own multiples, not
+// every donation).
 //
-// RECYCLON_USERNAME is set to a per-file random value in before()/restored in after() so this
-// file's "Recyclon" fixture can never collide with another test file's own fixture or a real
-// 'ReOrbitRecyclon' row left over from somewhere else.
+// OFFICIAL_USERNAME is set to a per-file random value in before()/restored in after() so this
+// file's Official-account fixture can never collide with another test file's own fixture or a
+// real 'CartoonReOrbitOfficial' row left over from somewhere else.
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { skipUnlessDb, boot, mkUser, mkCtoon, mkUserCtoon, startApi } from './helpers/dbKit.js'
 import { RECYCLON_CIRCULATION_FLOOR } from '../server/utils/recyclonRecycle.js'
 
 const run = skipUnlessDb ? test.skip : test
-let prisma, api, recyclon
-const prevRecyclonUsername = process.env.RECYCLON_USERNAME
+let prisma, api, official
+const prevOfficialUsername = process.env.OFFICIAL_USERNAME
 
 before(async () => {
   if (skipUnlessDb) return
-  process.env.RECYCLON_USERNAME = `ReOrbitRecyclon_${Math.random().toString(36).slice(2, 8)}`
+  process.env.OFFICIAL_USERNAME = `CartoonReOrbitOfficial_${Math.random().toString(36).slice(2, 8)}`
   ;({ prisma } = await boot())
   const recycleHandler = (await import('../server/api/czone/recyclon/recycle.post.js')).default
   api = await startApi([{ method: 'post', path: '/api/czone/recyclon/recycle', handler: recycleHandler }])
-  recyclon = await mkUser(prisma, { username: process.env.RECYCLON_USERNAME })
+  official = await mkUser(prisma, { username: process.env.OFFICIAL_USERNAME })
 })
 after(async () => {
   await api?.close()
   if (!skipUnlessDb) await prisma.$disconnect()
-  process.env.RECYCLON_USERNAME = prevRecyclonUsername
+  process.env.OFFICIAL_USERNAME = prevOfficialUsername
 })
 
 /** A cToon with `totalMinted` copies comfortably above the floor (recyclonRecycledCount defaults to 0). */
@@ -66,7 +68,7 @@ run('two concurrent recycles at the floor boundary cannot both succeed', async (
   assert.equal(updatedCtoon.recyclonRecycledCount, 1)
 })
 
-run('transfers ownership to the Recyclon account and writes the audit trail', async () => {
+run('transfers ownership to the Official account, flags isRecycled, and writes the audit trail', async () => {
   const recycler = await mkUser(prisma)
   const ctoon = await mkEligibleCtoon()
   const uc = await mkUserCtoon(prisma, recycler.id, ctoon.id, { mintNumber: 42 })
@@ -78,7 +80,10 @@ run('transfers ownership to the Recyclon account and writes the audit trail', as
   assert.equal(res.body.donationCount, 1)
 
   const movedCopy = await prisma.userCtoon.findUnique({ where: { id: uc.id } })
-  assert.equal(movedCopy.userId, recyclon.id)
+  assert.equal(movedCopy.userId, official.id)
+  assert.equal(movedCopy.isRecycled, true)
+  assert.equal(movedCopy.isFlushed, null, 'never flushed yet')
+  assert.equal(movedCopy.isTradeable, false)
 
   const updatedCtoon = await prisma.ctoon.findUnique({ where: { id: ctoon.id } })
   assert.equal(updatedCtoon.recyclonRecycledCount, 1)
@@ -91,13 +96,8 @@ run('transfers ownership to the Recyclon account and writes the audit trail', as
 
   const ownerLog = await prisma.ctoonOwnerLog.findFirst({ where: { userCtoonId: uc.id, method: 'RECYCLON_RECYCLE' } })
   assert.ok(ownerLog)
-  assert.equal(ownerLog.userId, recyclon.id)
+  assert.equal(ownerLog.userId, official.id)
   assert.equal(ownerLog.counterpartyUserId, recycler.id)
-
-  const czone = await prisma.cZone.findUnique({ where: { userId: recyclon.id } })
-  assert.ok(czone)
-  const zone0 = czone.layoutData.zones[0]
-  assert.ok(zone0.toons.some(t => t.id === uc.id))
 })
 
 run('rejects a non-owner, a burned copy, and a self-locked copy', async () => {

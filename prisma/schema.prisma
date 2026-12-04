@@ -659,6 +659,24 @@ model UserCtoon {
   /// HOT-update path for every lock toggle on this very hot table.
   lockedByUserId String?
 
+  /// Henry Orbit's Recyclon (see server/utils/recyclonRecycle.js) — true forever once a copy is
+  /// recycled to the Official account (server/api/czone/recyclon/recycle.post.js), regardless of
+  /// isFlushed below. Never set any other way, and never unset. The Official account's OWN
+  /// non-recycled cToons (from give-to-official, insta-bid, etc.) always have this false — it is
+  /// what the Official cZone's zone-0 query (server/api/czone/[username].get.js) filters on to
+  /// show ONLY recycled copies, never the account's ordinary collection.
+  isRecycled Boolean @default(false)
+
+  /// Null until a visitor clicks "Empty" (server/api/czone/recyclon/empty.post.js), which sets
+  /// this true on every THEN-pending (isRecycled && isFlushed IS NULL) copy — a one-way flag,
+  /// same "never unset" shape as isRecycled above. Drives the Official cZone's zone-0 query: only
+  /// isRecycled && isFlushed IS NULL copies show there, so a flushed copy drops out of the
+  /// display forever even though it stays owned by (and traceable to) the Official account.
+  /// Deliberately nullable rather than a second plain boolean — "never flushed" (null) and
+  /// "flushed" (true) are the only two states that ever exist; there is no "un-flushed" to revert
+  /// to, so a bare default-false boolean would invite a future caller to mistakenly flip it back.
+  isFlushed Boolean?
+
   user     User      @relation(fields: [userId], references: [id])
   ctoon    Ctoon     @relation(fields: [ctoonId], references: [id])
   userPack UserPack? @relation(fields: [userPackId], references: [id])
@@ -682,6 +700,9 @@ model UserCtoon {
   @@index([userId, isTradeable, burnedAt])
   // Pack analytics and the ownership investigator join mintedCtoons on this; it had no index.
   @@index([userPackId])
+  // The Official cZone's zone-0 Recyclon display (server/api/czone/[username].get.js) filters on
+  // exactly this triple every time that public page loads.
+  @@index([userId, isRecycled, isFlushed])
 }
 
 model UserPoints {

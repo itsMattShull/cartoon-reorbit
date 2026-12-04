@@ -6,10 +6,11 @@
       </div>
       <p class="text-gray-500">
         Players can "recycle" an owned copy of any cToon with more than 500 copies still in
-        circulation to the ReOrbit Recyclon system account (recycling always stops once
-        circulation would reach exactly 500 — not configurable). Recycled copies are displayed on
-        the Recyclon's own cZone at a random position until a visitor clicks Empty, which clears
-        the display (the copies stay owned by the Recyclon account either way).
+        circulation to the Official account (recycling always stops once circulation would reach
+        exactly 500 — not configurable; this feature does not use a separate dedicated account).
+        The 40 most recently recycled, still-pending copies are shown on the Official account's
+        own cZone (zone 1) until a visitor clicks Empty, which clears the display — the copies
+        stay owned by the Official account either way.
       </p>
 
       <p v-if="loadError" class="text-red-600">{{ loadError }}</p>
@@ -69,68 +70,6 @@
           >{{ recycleSound.uploading ? 'Uploading…' : 'Upload' }}</button>
         </div>
         <p v-if="recycleSound.error" class="text-red-600">{{ recycleSound.error }}</p>
-      </div>
-
-      <!-- ── cZone background ──────────────────────────────────────── -->
-      <div class="bg-white border rounded p-3 space-y-2">
-        <h2 class="font-semibold text-sm">cZone background</h2>
-        <div class="flex gap-2 flex-wrap items-end">
-          <div class="w-48 flex-shrink-0">
-            <select v-model="selectedBackgroundId" class="w-full border rounded px-2 py-1">
-              <option value="">Select a background…</option>
-              <option v-for="b in backgroundsCatalog" :key="b.id" :value="b.id">{{ b.label || b.id }}</option>
-            </select>
-          </div>
-          <button
-            type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
-            :disabled="!selectedBackgroundId || savingBackground" @click="saveBackground"
-          >{{ savingBackground ? 'Saving…' : 'Set background' }}</button>
-        </div>
-        <img v-if="currentBackground" :src="currentBackground" class="mt-1 border rounded max-w-[200px]" alt="Current Recyclon cZone background" />
-        <p v-if="backgroundError" class="text-red-600">{{ backgroundError }}</p>
-
-        <div class="border-t pt-2 mt-2 space-y-2">
-          <p class="text-[11px] font-medium">Or upload a new background</p>
-          <div class="flex gap-2 flex-wrap items-end">
-            <input type="file" accept="image/png,image/jpeg,image/gif" class="text-[11px]" @change="onNewBackgroundFile" />
-            <div class="w-40 flex-shrink-0">
-              <label class="block text-[11px] font-medium mb-1">Label (optional)</label>
-              <input v-model="newBackground.label" type="text" class="w-full border rounded px-2 py-1" />
-            </div>
-            <div class="w-32 flex-shrink-0">
-              <label class="block text-[11px] font-medium mb-1">Visibility</label>
-              <select v-model="newBackground.visibility" class="w-full border rounded px-2 py-1">
-                <option value="public">Public</option>
-                <option value="code-only">Code only</option>
-              </select>
-            </div>
-            <button
-              type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
-              :disabled="!newBackground.pendingFile || newBackground.uploading" @click="uploadAndSetBackground"
-            >{{ newBackground.uploading ? 'Uploading…' : 'Upload & set background' }}</button>
-          </div>
-          <p class="text-[10px] text-gray-500">Must be exactly 510×344, 512×346, or 800×600 PNG/JPEG/GIF — same requirement as every other game background.</p>
-          <p v-if="newBackground.error" class="text-red-600">{{ newBackground.error }}</p>
-        </div>
-      </div>
-
-      <!-- ── Account avatar ─────────────────────────────────────────── -->
-      <div class="bg-white border rounded p-3 space-y-2">
-        <h2 class="font-semibold text-sm">Account avatar</h2>
-        <div class="flex gap-2 flex-wrap items-end">
-          <div class="w-48 flex-shrink-0">
-            <select v-model="selectedAvatar" class="w-full border rounded px-2 py-1">
-              <option value="">Select an avatar…</option>
-              <option v-for="a in avatarFileCatalog" :key="a" :value="a">{{ a }}</option>
-            </select>
-          </div>
-          <button
-            type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
-            :disabled="!selectedAvatar || savingAvatar" @click="saveAvatar"
-          >{{ savingAvatar ? 'Saving…' : 'Set avatar' }}</button>
-        </div>
-        <img v-if="currentAvatar" :src="`/avatars/${currentAvatar}`" class="mt-1 border rounded max-w-[100px]" alt="Current Recyclon account avatar" />
-        <p v-if="avatarError" class="text-red-600">{{ avatarError }}</p>
       </div>
 
       <!-- ── Donation milestone rewards ───────────────────────────────── -->
@@ -298,92 +237,6 @@ async function removeRecycleSound() {
   }
 }
 
-// ── cZone background ──────────────────────────────────────────────────
-const currentBackground = ref('')
-const selectedBackgroundId = ref('')
-const savingBackground = ref(false)
-const backgroundError = ref('')
-
-async function saveBackground() {
-  if (!selectedBackgroundId.value) return
-  backgroundError.value = ''
-  savingBackground.value = true
-  try {
-    const res = await $fetch('/api/admin/reorbit-recyclon-background', { method: 'POST', body: { backgroundId: selectedBackgroundId.value } })
-    currentBackground.value = res.background || ''
-  } catch (e) {
-    backgroundError.value = e?.data?.statusMessage || 'Failed to set background'
-  } finally {
-    savingBackground.value = false
-  }
-}
-
-// Uploads straight into the shared backgrounds catalog (same validation as the general
-// "Manage Backgrounds" admin page: PNG/JPEG/GIF at 510×344, 512×346, or 800×600), then
-// immediately sets it as the Recyclon's cZone background — one action instead of
-// upload-elsewhere-then-come-back-and-select.
-const newBackground = ref({ pendingFile: null, label: '', visibility: 'public', uploading: false, error: '' })
-
-function onNewBackgroundFile(ev) {
-  const f = ev.target.files?.[0] || null
-  newBackground.value.error = ''
-  if (f && !/^image\/(png|jpeg|gif)$/.test(f.type)) {
-    newBackground.value.error = 'Only PNG, JPEG, or GIF images are allowed.'
-    ev.target.value = ''
-    return
-  }
-  newBackground.value.pendingFile = f
-}
-
-async function uploadAndSetBackground() {
-  if (!newBackground.value.pendingFile) return
-  newBackground.value.uploading = true
-  newBackground.value.error = ''
-  backgroundError.value = ''
-  try {
-    const fd = new FormData()
-    fd.append('image', newBackground.value.pendingFile)
-    if (newBackground.value.label.trim()) fd.append('label', newBackground.value.label.trim())
-    fd.append('visibility', newBackground.value.visibility)
-    const uploaded = await $fetch('/api/admin/backgrounds', { method: 'POST', body: fd })
-
-    const res = await $fetch('/api/admin/reorbit-recyclon-background', { method: 'POST', body: { backgroundId: uploaded.id } })
-    currentBackground.value = res.background || ''
-
-    const bgList = await $fetch('/api/admin/reorbit-recyclon-background')
-    backgroundsCatalog.value = bgList?.backgrounds || []
-    selectedBackgroundId.value = uploaded.id
-
-    newBackground.value.pendingFile = null
-    newBackground.value.label = ''
-  } catch (e) {
-    newBackground.value.error = e?.data?.statusMessage || 'Upload failed.'
-  } finally {
-    newBackground.value.uploading = false
-  }
-}
-
-// ── Account avatar ──────────────────────────────────────────────────────
-const currentAvatar = ref('')
-const avatarFileCatalog = ref([])
-const selectedAvatar = ref('')
-const savingAvatar = ref(false)
-const avatarError = ref('')
-
-async function saveAvatar() {
-  if (!selectedAvatar.value) return
-  avatarError.value = ''
-  savingAvatar.value = true
-  try {
-    const res = await $fetch('/api/admin/reorbit-recyclon-avatar', { method: 'POST', body: { avatar: selectedAvatar.value } })
-    currentAvatar.value = res.avatar || ''
-  } catch (e) {
-    avatarError.value = e?.data?.statusMessage || 'Failed to set avatar'
-  } finally {
-    savingAvatar.value = false
-  }
-}
-
 // ── Donation milestone rewards ─────────────────────────────────────────
 const rewards = ref([])
 const rewardsByThreshold = computed(() => {
@@ -500,23 +353,22 @@ async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    const [settingsData, ctoonsData, packsData, backgroundData, avatarsData, recyclonAvatarData] = await Promise.all([
+    // Only for the donation milestone reward form's own BACKGROUND/AVATAR pickers below — this
+    // panel no longer edits any account's own avatar/background (see this component's own
+    // header comment: there's no separate dedicated account to have one any more).
+    const [settingsData, ctoonsData, packsData, backgroundsData, avatarsData] = await Promise.all([
       $fetch('/api/admin/reorbit-recyclon-settings'),
       $fetch('/api/admin/list-ctoons'),
       $fetch('/api/admin/packs', { query: { limit: 200 } }),
-      $fetch('/api/admin/reorbit-recyclon-background'),
+      $fetch('/api/admin/backgrounds'),
       $fetch('/api/admin/avatars'),
-      $fetch('/api/admin/reorbit-recyclon-avatar'),
     ])
     Object.assign(settings, { perDonationRewardType: settingsData.perDonationRewardType, perDonationRewardAmount: settingsData.perDonationRewardAmount, emptyCooldownSeconds: settingsData.emptyCooldownSeconds })
     recycleSound.value.savedPath = settingsData.recycleSoundPath || ''
     ctoonsCatalog.value = ctoonsData || []
     packsCatalog.value = packsData?.items || []
-    backgroundsCatalog.value = backgroundData?.backgrounds || []
-    currentBackground.value = backgroundData?.background || ''
+    backgroundsCatalog.value = Array.isArray(backgroundsData) ? backgroundsData : (backgroundsData?.items || [])
     avatarsCatalog.value = Array.isArray(avatarsData) ? avatarsData : (avatarsData?.items || [])
-    avatarFileCatalog.value = recyclonAvatarData?.avatars || []
-    currentAvatar.value = recyclonAvatarData?.avatar || ''
     await loadRewards()
   } catch (e) {
     loadError.value = e?.data?.statusMessage || "Failed to load Henry Orbit's Recyclon settings"

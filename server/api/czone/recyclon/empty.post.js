@@ -1,17 +1,21 @@
 // server/api/czone/recyclon/empty.post.js
 //
-// "Empty" clears the ReOrbit Recyclon account's cZone display. The recycled cToons already
-// belong to the Recyclon account (recycle.post.js transfers ownership at recycle time) —
-// emptying never touches ownership, it only empties every zone's `toons` array so the display
-// stops being cluttered. Any signed-in player may empty it, at most once per their own
-// admin-configured cooldown (server/utils/recyclonRecycle.js's
-// ReOrbitRecyclonConfig.emptyCooldownSeconds), tracked in Redis rather than a DB table since it's
-// a short-lived, best-effort rate limit, not an audit trail.
+// "Empty" clears the Official account's Recyclon display (zone 0 of its cZone — see
+// server/api/czone/[username].get.js's derived-view comment). The recycled cToons already belong
+// to the Official account (recycle.post.js transfers ownership at recycle time); emptying never
+// touches ownership, it only sets UserCtoon.isFlushed true on every currently-pending
+// (isRecycled && isFlushed IS NULL) copy, which is what drops them out of that zone-0 query —
+// there is no cZone layoutData to edit any more (the original design's manual placement
+// mechanism is gone, see recyclonRecycle.js's own header comment). Any signed-in player may empty
+// it, at most once per their own admin-configured cooldown
+// (server/utils/recyclonRecycle.js's ReOrbitRecyclonConfig.emptyCooldownSeconds), tracked in
+// Redis rather than a DB table since it's a short-lived, best-effort rate limit, not an audit
+// trail.
 import { defineEventHandler, getRequestHeader, createError } from 'h3'
 import { prisma as db } from '@/server/prisma'
 import { redis } from '@/server/utils/redis'
 import { assertSameOrigin } from '@/server/utils/requireAdmin'
-import { getRecyclonUsername } from '@/server/utils/recyclonRecycle'
+import { getOfficialUsername } from '@/server/utils/systemAccounts'
 
 function emptyCooldownKey(userId) {
   return `recyclon:empty-cooldown:${userId}`
@@ -40,35 +44,21 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  const recyclonUsername = getRecyclonUsername()
-  const recyclon = await db.user.findUnique({ where: { username: recyclonUsername }, select: { id: true } })
-  if (!recyclon) {
-    throw createError({ statusCode: 400, statusMessage: `ReOrbit Recyclon account not found: ${recyclonUsername}` })
+  const officialUsername = getOfficialUsername()
+  const official = await db.user.findUnique({ where: { username: officialUsername }, select: { id: true } })
+  if (!official) {
+    throw createError({ statusCode: 400, statusMessage: `Official account not found: ${officialUsername}` })
   }
 
-  // Row-locked read-modify-write, same reasoning as recycle.post.js's own identical comment on
-  // its cZone update: a plain read-then-write here could lose a recycle that lands in the gap
-  // between this request's read and its write, silently dropping it from the display without the
-  // display actually having been emptied. The row is guaranteed to exist before the lock is taken
-  // for the same reason recycle.post.js's upsert-then-lock is — `FOR UPDATE` locks nothing if
-  // there's no row to lock yet.
-  await db.$transaction(async (tx) => {
-    await tx.cZone.upsert({
-      where: { userId: recyclon.id },
-      create: { userId: recyclon.id, background: '', layoutData: { zones: [{ background: '', toons: [] }] } },
-      update: { updatedAt: new Date() }
-    })
-    await tx.$executeRaw`SELECT 1 FROM "CZone" WHERE "userId" = ${recyclon.id} FOR UPDATE`
-    const czoneRow = await tx.cZone.findUnique({ where: { userId: recyclon.id }, select: { layoutData: true } })
-    const existingZones = (czoneRow?.layoutData && typeof czoneRow.layoutData === 'object' && Array.isArray(czoneRow.layoutData.zones))
-      ? czoneRow.layoutData.zones
-      : []
-    const clearedZones = existingZones.map(z => ({ background: z?.background || '', toons: [] }))
-
-    await tx.cZone.update({
-      where: { userId: recyclon.id },
-      data: { layoutData: { zones: clearedZones.length ? clearedZones : [{ background: '', toons: [] }] } }
-    })
+  // A plain conditional bulk UPDATE — no read-modify-write race to guard against (unlike the old
+  // cZone-layoutData version this replaces): two concurrent Empty calls simply both try to flip
+  // the same rows to isFlushed:true, which is naturally idempotent, and any recycle landing in
+  // the gap either commits before this WHERE clause reads it (flushed immediately, same as any
+  // other already-pending copy) or after (not yet flushed, exactly as if Empty had run a moment
+  // earlier) — there is no "silently dropped from the display" failure mode to protect against.
+  await db.userCtoon.updateMany({
+    where: { userId: official.id, isRecycled: true, isFlushed: null },
+    data: { isFlushed: true }
   })
 
   return { success: true }

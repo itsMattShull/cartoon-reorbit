@@ -1,47 +1,38 @@
 // Real-Postgres coverage for the Henry Orbit's Recyclon admin endpoints: CRUD on
-// ReOrbitRecyclonDonationReward (server/api/admin/recyclon-donation-rewards/*), the settings
-// endpoint (server/api/admin/reorbit-recyclon-settings.*), and the cZone background setter
-// (server/api/admin/reorbit-recyclon-background.*). Mirrors the shape of
+// ReOrbitRecyclonDonationReward (server/api/admin/recyclon-donation-rewards/*) and the settings
+// endpoint (server/api/admin/reorbit-recyclon-settings.*). Mirrors the shape of
 // tests/dailyStreakAdminEndpoints.db.test.js, which these were modeled on.
+//
+// Neither of these endpoints depends on which account recycled copies actually go to (that's the
+// Official account — see server/utils/recyclonRecycle.js's own header comment), so this file
+// needs no Official/Recyclon account fixture at all, unlike tests/recyclonRecycleEndpoint.db.test.js
+// and tests/recyclonEmptyEndpoint.db.test.js.
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { skipUnlessDb, boot, mkUser, mkCtoon, mkBarePack, startApi } from './helpers/dbKit.js'
 
 const run = skipUnlessDb ? test.skip : test
-let prisma, api, recyclon
-const prevRecyclonUsername = process.env.RECYCLON_USERNAME
+let prisma, api
 
 before(async () => {
   if (skipUnlessDb) return
-  process.env.RECYCLON_USERNAME = `ReOrbitRecyclon_${Math.random().toString(36).slice(2, 8)}`
   ;({ prisma } = await boot())
   const rewardsGet = (await import('../server/api/admin/recyclon-donation-rewards/index.get.js')).default
   const rewardsPost = (await import('../server/api/admin/recyclon-donation-rewards/index.post.js')).default
   const rewardsDelete = (await import('../server/api/admin/recyclon-donation-rewards/[id].delete.js')).default
   const settingsGet = (await import('../server/api/admin/reorbit-recyclon-settings.get.js')).default
   const settingsPost = (await import('../server/api/admin/reorbit-recyclon-settings.post.js')).default
-  const backgroundGet = (await import('../server/api/admin/reorbit-recyclon-background.get.js')).default
-  const backgroundPost = (await import('../server/api/admin/reorbit-recyclon-background.post.js')).default
-  const avatarGet = (await import('../server/api/admin/reorbit-recyclon-avatar.get.js')).default
-  const avatarPost = (await import('../server/api/admin/reorbit-recyclon-avatar.post.js')).default
   api = await startApi([
     { method: 'get', path: '/api/admin/recyclon-donation-rewards', handler: rewardsGet },
     { method: 'post', path: '/api/admin/recyclon-donation-rewards', handler: rewardsPost },
     { method: 'delete', path: '/api/admin/recyclon-donation-rewards/:id', handler: rewardsDelete },
     { method: 'get', path: '/api/admin/reorbit-recyclon-settings', handler: settingsGet },
-    { method: 'post', path: '/api/admin/reorbit-recyclon-settings', handler: settingsPost },
-    { method: 'get', path: '/api/admin/reorbit-recyclon-background', handler: backgroundGet },
-    { method: 'post', path: '/api/admin/reorbit-recyclon-background', handler: backgroundPost },
-    { method: 'get', path: '/api/admin/reorbit-recyclon-avatar', handler: avatarGet },
-    { method: 'post', path: '/api/admin/reorbit-recyclon-avatar', handler: avatarPost }
+    { method: 'post', path: '/api/admin/reorbit-recyclon-settings', handler: settingsPost }
   ])
-  recyclon = await mkUser(prisma, { username: process.env.RECYCLON_USERNAME })
-  await prisma.cZone.create({ data: { userId: recyclon.id, background: '', layoutData: { zones: [{ background: '', toons: [] }] } } })
 })
 after(async () => {
   await api?.close()
   if (!skipUnlessDb) await prisma.$disconnect()
-  process.env.RECYCLON_USERNAME = prevRecyclonUsername
 })
 
 const mkAdmin = (p) => mkUser(p, { username: `admin_${Math.random().toString(36).slice(2, 8)}` }).then(u =>
@@ -147,60 +138,4 @@ run('settings POST rejects an invalid reward type', async () => {
   const admin = await mkAdmin(prisma)
   const res = await api.call('post', '/api/admin/reorbit-recyclon-settings', { userId: admin.id, body: { perDonationRewardType: 'BOGUS' } })
   assert.equal(res.status, 400)
-})
-
-run('background GET/POST round-trip the Recyclon cZone background', async () => {
-  const admin = await mkAdmin(prisma)
-  const background = await prisma.background.create({ data: { label: 'Recycling Plant', imagePath: '/test/recycling-plant.png', filename: `recycling-plant-${Math.random().toString(36).slice(2, 8)}.png`, width: 800, height: 600, mimeType: 'image/png' } })
-
-  const res = await api.call('post', '/api/admin/reorbit-recyclon-background', { userId: admin.id, body: { backgroundId: background.id } })
-  assert.equal(res.status, 200)
-  assert.equal(res.body.background, '/test/recycling-plant.png')
-
-  const reloaded = await api.call('get', '/api/admin/reorbit-recyclon-background', { userId: admin.id })
-  assert.equal(reloaded.body.background, '/test/recycling-plant.png')
-
-  const czone = await prisma.cZone.findUnique({ where: { userId: recyclon.id } })
-  assert.equal(czone.layoutData.zones[0].background, '/test/recycling-plant.png')
-  assert.equal(czone.background, '/test/recycling-plant.png')
-})
-
-run('background POST rejects an unknown backgroundId', async () => {
-  const admin = await mkAdmin(prisma)
-  const res = await api.call('post', '/api/admin/reorbit-recyclon-background', { userId: admin.id, body: { backgroundId: 'does-not-exist' } })
-  assert.equal(res.status, 404)
-})
-
-run('avatar GET/POST round-trip the Recyclon account avatar, from the real public/avatars catalog', async () => {
-  const admin = await mkAdmin(prisma)
-
-  const initial = await api.call('get', '/api/admin/reorbit-recyclon-avatar', { userId: admin.id })
-  assert.equal(initial.status, 200)
-  assert.ok(Array.isArray(initial.body.avatars) && initial.body.avatars.length > 0, 'the public/avatars directory listing must be non-empty in this checkout')
-  const filename = initial.body.avatars[0]
-
-  const res = await api.call('post', '/api/admin/reorbit-recyclon-avatar', { userId: admin.id, body: { avatar: filename } })
-  assert.equal(res.status, 200)
-  assert.equal(res.body.avatar, filename)
-
-  const reloaded = await api.call('get', '/api/admin/reorbit-recyclon-avatar', { userId: admin.id })
-  assert.equal(reloaded.body.avatar, filename)
-
-  const updatedUser = await prisma.user.findUnique({ where: { id: recyclon.id }, select: { avatar: true } })
-  assert.equal(updatedUser.avatar, filename)
-})
-
-run('avatar POST rejects a filename that does not exist on disk, and path traversal', async () => {
-  const admin = await mkAdmin(prisma)
-  const missing = await api.call('post', '/api/admin/reorbit-recyclon-avatar', { userId: admin.id, body: { avatar: 'definitely-not-a-real-file.png' } })
-  assert.equal(missing.status, 400)
-
-  const traversal = await api.call('post', '/api/admin/reorbit-recyclon-avatar', { userId: admin.id, body: { avatar: '../../etc/passwd' } })
-  assert.equal(traversal.status, 400)
-})
-
-run('avatar endpoints require admin', async () => {
-  const notAdmin = await mkUser(prisma)
-  const res = await api.call('get', '/api/admin/reorbit-recyclon-avatar', { userId: notAdmin.id })
-  assert.equal(res.status, 403)
 })
