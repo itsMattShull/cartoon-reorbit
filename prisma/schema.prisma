@@ -266,6 +266,10 @@ model RecyclonRecycle {
 
   @@index([userId])
   @@index([ctoonId])
+  // The Official cZone's zone-0 Recyclon display (server/api/czone/[username].get.js) does a
+  // plain ORDER BY recycledAt DESC LIMIT 40 with no WHERE at all — this index is what keeps that
+  // a cheap top-N lookup instead of a full-table sort as this permanent audit log grows.
+  @@index([recycledAt])
 }
 
 enum RecyclonPerDonationRewardType {

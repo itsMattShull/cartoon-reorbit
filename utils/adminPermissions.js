@@ -123,8 +123,6 @@ export const ADMIN_API_SEGMENT_PERMS = {
   'recyclon-donation-rewards': ['reorbitRecyclon'],
   'reorbit-recyclon-settings': ['reorbitRecyclon'],
   'reorbit-recyclon-sound': ['reorbitRecyclon'],
-  'reorbit-recyclon-background': ['reorbitRecyclon'],
-  'reorbit-recyclon-avatar': ['reorbitRecyclon'],
   'cmoon-pvp-tournaments': ['cMoonPvp'],
   'cmoon-rank-tiers': ['cMoon'],
   'cmoon-riddles': ['cMoonRiddles'],

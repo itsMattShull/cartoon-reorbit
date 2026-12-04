@@ -17,6 +17,12 @@ before(async () => {
   if (skipUnlessDb) return
   process.env.OFFICIAL_USERNAME = `CartoonReOrbitOfficial_${Math.random().toString(36).slice(2, 8)}`
   ;({ prisma } = await boot())
+  // The endpoint's recentLogs query (server/api/czone/[username].get.js) has no WHERE clause at
+  // all — correct in production, where RecyclonRecycle only ever holds rows for the one real
+  // Official account — but this shared, never-truncated test database accumulates rows from every
+  // past run of every recyclon test file, which would otherwise crowd out this run's own fixtures
+  // in the global "most recent" ordering these tests assert on.
+  await prisma.recyclonRecycle.deleteMany({})
   const handler = (await import('../server/api/czone/[username].get.js')).default
   api = await startApi([{ method: 'get', path: '/api/czone/:username', handler }])
   official = await mkUser(prisma, { username: process.env.OFFICIAL_USERNAME })
@@ -65,6 +71,13 @@ run('zone 0 shows only pending recycled copies, most recently recycled first', a
 })
 
 run('caps the display at 40 even when more pending copies exist', async () => {
+  // The previous test's RecyclonRecycle rows stay in the table even once their UserCtoons are
+  // flushed (flushing only clears isFlushed, it doesn't touch or backdate the audit-log row) —
+  // and the endpoint's recentLogs query ranks by recycledAt with no WHERE at all, so a leftover
+  // row from moments ago would still take a top-40 slot away from this test's own fixtures. Clear
+  // the log table outright so only this test's 45 inserts are in play.
+  await prisma.recyclonRecycle.deleteMany({})
+
   const recycler = await mkUser(prisma)
   const ctoon = await mkCtoon(prisma)
   const now = Date.now()
