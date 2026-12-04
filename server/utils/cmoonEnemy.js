@@ -1259,3 +1259,61 @@ export function parseTauntBody(body, existing) {
 
   return { ok: true, data: existing ? { text, active, sortOrder } : { trigger, text, active, sortOrder } }
 }
+
+// ── Mid-fight element shifts (CMoonEnemyElementShift) ───────────────────────────────────────────
+// See that model's own schema comment — an admin-authored rule that swaps a member's element at a
+// given round number or HP percent, shared by solo battles and raids alike (unlike the raid-only
+// "epic feel" mechanics above). Same add-one/remove-one shape as parseMemberSpecialAttackBody.
+export const ELEMENT_SHIFT_TRIGGERS = ['ROUND', 'HP_PERCENT']
+// Generously up to raid's own round-limit ceiling (RAID_MAX_ROUNDS_SAFETY in cmoonEnemyRaid.js) —
+// a solo fight's own MAX_ROUNDS_SAFETY (100, cmoonEnemyBattle.js) is lower, so a ROUND shift an
+// admin configures above 100 simply never fires in a solo fight (that one just abandons first),
+// never an error: the same row can still fire correctly against a raid boss.
+export const ELEMENT_SHIFT_ROUND_MIN = 1
+export const ELEMENT_SHIFT_ROUND_MAX = 500
+// 1-99: a shift AT 100% would fire before the fight even starts (nothing to "shift" from yet, the
+// enemy hasn't taken a scratch), and 0% is after death — detectElementShiftsCrossed never gets a
+// chance to see it.
+export const ELEMENT_SHIFT_HP_PERCENT_MIN = 1
+export const ELEMENT_SHIFT_HP_PERCENT_MAX = 99
+
+export function isValidElementShiftTrigger(value) {
+  return ELEMENT_SHIFT_TRIGGERS.includes(value)
+}
+
+// The valid range for `value` depends on which trigger kind it's paired with — a bare "between 1
+// and 500" would happily accept an HP_PERCENT row of 150, which detectElementShiftsCrossed would
+// then simply never cross (pctAfter can't go below 0), silently dead rather than rejected.
+export function isValidElementShiftValue(trigger, value) {
+  if (!Number.isInteger(value)) return false
+  if (trigger === 'ROUND') return value >= ELEMENT_SHIFT_ROUND_MIN && value <= ELEMENT_SHIFT_ROUND_MAX
+  if (trigger === 'HP_PERCENT') return value >= ELEMENT_SHIFT_HP_PERCENT_MIN && value <= ELEMENT_SHIFT_HP_PERCENT_MAX
+  return false
+}
+
+export function parseElementShiftBody(body) {
+  const trigger = body?.trigger
+  if (!isValidElementShiftTrigger(trigger)) {
+    return { ok: false, message: `Trigger must be one of ${ELEMENT_SHIFT_TRIGGERS.join(', ')}` }
+  }
+
+  const toElementId = toOptionalId(body?.toElementId)
+  if (!toElementId) {
+    return { ok: false, message: 'toElementId is required' }
+  }
+
+  const value = toNumber(body?.value)
+  if (!isValidElementShiftValue(trigger, value)) {
+    const [min, max] = trigger === 'ROUND'
+      ? [ELEMENT_SHIFT_ROUND_MIN, ELEMENT_SHIFT_ROUND_MAX]
+      : [ELEMENT_SHIFT_HP_PERCENT_MIN, ELEMENT_SHIFT_HP_PERCENT_MAX]
+    return { ok: false, message: `Value must be a whole number between ${min} and ${max} for this trigger` }
+  }
+
+  const sortOrder = body?.sortOrder === undefined ? 0 : toNumber(body.sortOrder)
+  if (!isValidSortOrder(sortOrder)) {
+    return { ok: false, message: `Sort order must be a whole number between ${SORT_ORDER_MIN} and ${SORT_ORDER_MAX}` }
+  }
+
+  return { ok: true, data: { trigger, value, toElementId, sortOrder } }
+}

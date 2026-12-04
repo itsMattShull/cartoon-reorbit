@@ -192,6 +192,14 @@ function serializeRaid(raid) {
     raidDamageBonus: raid.raidDamageBonus,
     raidMilestonesEnabled: raid.raidMilestonesEnabled,
     milestonesFired: raid.milestonesFired,
+    // Mid-fight element-shift rules + the fire-once backstop (see CMoonEnemyElementShift's own
+    // schema comment) — same missing-field trap as every other runtime counter above: left out
+    // here, a restart would forget every shift already fired and let one re-fire, same "don't
+    // flicker on a later heal-back" bug phasesFired already guards against. The CURRENT element
+    // itself needs no separate entry here — it already lives on enemyStats (persisted wholesale
+    // above), which closeRound mutates in place when a shift fires.
+    elementShifts: raid.elementShifts,
+    firedElementShiftIds: raid.firedElementShiftIds,
   }
 }
 

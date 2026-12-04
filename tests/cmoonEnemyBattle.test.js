@@ -8,7 +8,7 @@ import {
   SPECIAL_ACTION, PARALYZED_ACTION, HIT_STREAK_THRESHOLD, isValidPlayerSubmittedAction,
   isAttack, isBlock, STARTING_STAMINA, pickEffectiveSpecialAttack,
   pickWeightedSpecialAttack, pickEnemySpecialAttack, enemySpecialAttackRequiredHitStreak,
-  rollCatchAttempt, resolveElementalMultiplierPercent,
+  rollCatchAttempt, resolveElementalMultiplierPercent, detectElementShiftsCrossed,
 } from '../server/utils/cmoonEnemyBattle.js'
 
 const baseEnemyMember = { critChanceAgainstPercent: 0, critChanceFromPercent: 0, maxHp: 5 }
@@ -940,4 +940,66 @@ test('rollCatchAttempt: non-finite/negative input is treated as 0 (never throws,
   assert.equal(rollCatchAttempt(-5), false)
   assert.equal(rollCatchAttempt(undefined), false)
   assert.equal(rollCatchAttempt(null), false)
+})
+
+// ── detectElementShiftsCrossed ──────────────────────────────────────────────────────────────────
+test('detectElementShiftsCrossed: empty/no shifts returns nothing', () => {
+  assert.deepEqual(detectElementShiftsCrossed([], { roundNumber: 5, hpBefore: 10, hpAfter: 10, maxHp: 10 }, []), { firedIds: [], shift: null })
+  assert.deepEqual(detectElementShiftsCrossed(null, { roundNumber: 5, hpBefore: 10, hpAfter: 10, maxHp: 10 }, []), { firedIds: [], shift: null })
+})
+
+test('detectElementShiftsCrossed: a ROUND shift fires once roundNumber reaches its value', () => {
+  const shifts = [{ id: 'r1', trigger: 'ROUND', value: 5, toElementId: 'water' }]
+  assert.deepEqual(detectElementShiftsCrossed(shifts, { roundNumber: 4, hpBefore: 10, hpAfter: 10, maxHp: 10 }, []), { firedIds: [], shift: null })
+  const result = detectElementShiftsCrossed(shifts, { roundNumber: 5, hpBefore: 10, hpAfter: 10, maxHp: 10 }, [])
+  assert.deepEqual(result.firedIds, ['r1'])
+  assert.equal(result.shift.toElementId, 'water')
+})
+
+test('detectElementShiftsCrossed: a ROUND shift also fires after its round has passed (e.g. a restored fight)', () => {
+  const shifts = [{ id: 'r1', trigger: 'ROUND', value: 5, toElementId: 'water' }]
+  const result = detectElementShiftsCrossed(shifts, { roundNumber: 9, hpBefore: 10, hpAfter: 10, maxHp: 10 }, [])
+  assert.deepEqual(result.firedIds, ['r1'])
+})
+
+test('detectElementShiftsCrossed: an HP_PERCENT shift fires only when HP crosses DOWNWARD through its value', () => {
+  const shifts = [{ id: 'h1', trigger: 'HP_PERCENT', value: 50, toElementId: 'fire' }]
+  // 60% -> 55%: hasn't crossed 50 yet
+  assert.deepEqual(detectElementShiftsCrossed(shifts, { roundNumber: 1, hpBefore: 6, hpAfter: 5.5, maxHp: 10 }, []), { firedIds: [], shift: null })
+  // 60% -> 40%: crosses 50
+  const result = detectElementShiftsCrossed(shifts, { roundNumber: 1, hpBefore: 6, hpAfter: 4, maxHp: 10 }, [])
+  assert.deepEqual(result.firedIds, ['h1'])
+  assert.equal(result.shift.toElementId, 'fire')
+})
+
+test('detectElementShiftsCrossed: a shift already in alreadyFiredIds never fires again, even if HP is healed back up and driven back down', () => {
+  const shifts = [{ id: 'h1', trigger: 'HP_PERCENT', value: 50, toElementId: 'fire' }]
+  const result = detectElementShiftsCrossed(shifts, { roundNumber: 2, hpBefore: 6, hpAfter: 2, maxHp: 10 }, ['h1'])
+  assert.deepEqual(result, { firedIds: [], shift: null })
+})
+
+test('detectElementShiftsCrossed: more than one row crossing in the same round all fire, the LAST one wins', () => {
+  const shifts = [
+    { id: 'h1', trigger: 'HP_PERCENT', value: 75, toElementId: 'water' },
+    { id: 'h2', trigger: 'HP_PERCENT', value: 50, toElementId: 'fire' },
+  ]
+  // A single big hit blows HP from 90% straight down to 40%, crossing both 75 and 50 at once.
+  const result = detectElementShiftsCrossed(shifts, { roundNumber: 1, hpBefore: 9, hpAfter: 4, maxHp: 10 }, [])
+  assert.deepEqual(result.firedIds, ['h1', 'h2'])
+  assert.equal(result.shift.toElementId, 'fire')
+})
+
+test('detectElementShiftsCrossed: a ROUND and an HP_PERCENT row landing on the same round both fire', () => {
+  const shifts = [
+    { id: 'h1', trigger: 'HP_PERCENT', value: 50, toElementId: 'water' },
+    { id: 'r1', trigger: 'ROUND', value: 3, toElementId: 'fire' },
+  ]
+  const result = detectElementShiftsCrossed(shifts, { roundNumber: 3, hpBefore: 6, hpAfter: 4, maxHp: 10 }, [])
+  assert.deepEqual(result.firedIds, ['h1', 'r1'])
+  assert.equal(result.shift.toElementId, 'fire')
+})
+
+test('detectElementShiftsCrossed: an unknown trigger kind never fires (defensive)', () => {
+  const shifts = [{ id: 'x1', trigger: 'BOGUS', value: 5, toElementId: 'fire' }]
+  assert.deepEqual(detectElementShiftsCrossed(shifts, { roundNumber: 5, hpBefore: 10, hpAfter: 10, maxHp: 10 }, []), { firedIds: [], shift: null })
 })

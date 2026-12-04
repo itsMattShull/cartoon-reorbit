@@ -1348,6 +1348,74 @@
             </div>
           </div>
 
+          <!-- Element shifts (CMoonEnemyElementShift) — give THIS member one or more rules that
+               swap its element mid-fight at a given round number or HP percent, to spice up a
+               long fight. Only for an already-created member, same "add one, remove one" shape
+               as the special-attack overrides block above. Works for a solo enemy or a raid boss
+               alike. -->
+          <div v-if="memberForm.id" class="pt-2 border-t space-y-2">
+            <h4 class="font-semibold text-xs">Element shifts</h4>
+            <p class="text-[10px] text-gray-500">
+              Each row swaps this enemy's element once the fight reaches a given round number, or once its
+              HP first drops to a given percent. A shift never un-fires — once it triggers, the new element
+              stays for the rest of that fight. If more than one row crosses in the same round, the row with
+              the HIGHEST priority wins.
+            </p>
+            <p v-if="memberForm.battleMode === 'SHARED_POOL'" class="text-[10px] text-amber-600">
+              This member is Shared pool — rows configured here never fire, since different players would
+              see the shared boss shift at different moments. Switch to Per player, or assign a static
+              element above instead (which does display for everyone).
+            </p>
+            <div v-if="editingMemberElementShifts.length" class="space-y-1">
+              <div v-for="s in editingMemberElementShifts" :key="s.id" class="flex items-center gap-2 text-[11px] bg-gray-50 rounded px-2 py-1">
+                <span class="flex-1 min-w-0 break-words">
+                  {{ s.trigger === 'ROUND' ? `At round ${s.value}` : `At ${s.value}% HP` }} → shift to
+                  <span class="inline-block w-2.5 h-2.5 rounded-full border flex-shrink-0 align-middle" :style="{ backgroundColor: s.toElement?.color }"></span>
+                  {{ s.toElement?.name || 'Unknown element' }}
+                  <span class="text-gray-400">(priority {{ s.sortOrder }})</span>
+                </span>
+                <button type="button" class="text-red-600 hover:underline flex-shrink-0" :disabled="deletingMemberElementShiftId === s.id" @click="removeMemberElementShift(s)">
+                  {{ deletingMemberElementShiftId === s.id ? 'Removing…' : 'Remove' }}
+                </button>
+              </div>
+            </div>
+            <p v-else class="text-gray-500">No element shifts yet — this enemy's element never changes mid-fight.</p>
+
+            <p v-if="memberElementShiftFormError" class="text-red-600">{{ memberElementShiftFormError }}</p>
+            <div class="flex gap-2 flex-wrap items-end">
+              <div class="w-40 flex-shrink-0">
+                <label class="block text-[11px] font-medium mb-1">Trigger</label>
+                <select v-model="memberElementShiftForm.trigger" class="w-full border rounded px-2 py-1">
+                  <option value="ROUND">At round number</option>
+                  <option value="HP_PERCENT">At HP %</option>
+                </select>
+              </div>
+              <div class="w-32 flex-shrink-0">
+                <label class="block text-[11px] font-medium mb-1">{{ memberElementShiftForm.trigger === 'ROUND' ? 'Round (1-500)' : 'HP % (1-99)' }}</label>
+                <input
+                  v-model.number="memberElementShiftForm.value" type="number"
+                  :min="1" :max="memberElementShiftForm.trigger === 'ROUND' ? 500 : 99"
+                  class="w-full border rounded px-2 py-1"
+                />
+              </div>
+              <div class="flex-1 min-w-[160px]">
+                <label class="block text-[11px] font-medium mb-1">Shift to element</label>
+                <select v-model="memberElementShiftForm.toElementId" class="w-full border rounded px-2 py-1">
+                  <option value="">Select…</option>
+                  <option v-for="el in elements" :key="el.id" :value="el.id">{{ el.name }}</option>
+                </select>
+              </div>
+              <div class="w-32 flex-shrink-0">
+                <label class="block text-[11px] font-medium mb-1" title="When two rows cross in the same round, the one with the HIGHER priority wins.">Priority (tie-break)</label>
+                <input v-model.number="memberElementShiftForm.sortOrder" type="number" class="w-full border rounded px-2 py-1" />
+              </div>
+              <button
+                type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+                :disabled="memberElementShiftSaving" @click="addMemberElementShift"
+              >{{ memberElementShiftSaving ? 'Adding…' : 'Add shift' }}</button>
+            </div>
+          </div>
+
           <!-- Member taunts (CMoonEnemyMemberTaunt) — this member's own unique taunt pool, merged
                with its faction's shared pool at battle time (see mergeTauntPools). Only for an
                already-created member, same shape as the faction taunts block above. -->
@@ -2353,6 +2421,7 @@ const editingMemberRewards = ref([])
 const editingMemberCaptureRewards = ref([])
 const editingMemberWindUpMoves = ref([])
 const editingMemberSpecialAttacks = ref([])
+const editingMemberElementShifts = ref([])
 const memberPendingFile = ref(null)
 const memberPendingFilePreviewUrl = ref(null)
 const memberUploadingImage = ref(false)
@@ -2471,9 +2540,11 @@ function resetMemberForm() {
   editingMemberCaptureRewards.value = []
   editingMemberWindUpMoves.value = []
   editingMemberSpecialAttacks.value = []
+  editingMemberElementShifts.value = []
   resetRewardForm()
   resetWindUpMoveForm()
   resetMemberSpecialAttackForm()
+  resetMemberElementShiftForm()
   autoBalanceResult.value = null
   autoBalanceError.value = ''
   Object.assign(memberForm, emptyMemberForm())
@@ -2545,6 +2616,7 @@ function startEditMember(m) {
   editingMemberCaptureRewards.value = m.captureRewards || []
   editingMemberWindUpMoves.value = m.windUpMoves || []
   editingMemberSpecialAttacks.value = m.specialAttacks || []
+  editingMemberElementShifts.value = m.elementShifts || []
 }
 
 function onMemberFile(ev) {
@@ -3045,6 +3117,64 @@ async function removeMemberSpecialAttack(s) {
     loadError.value = e?.data?.statusMessage || 'Failed to remove override'
   } finally {
     deletingMemberSpecialAttackId.value = ''
+  }
+}
+
+// ── Element shifts (CMoonEnemyElementShift) — give THIS member one or more rules that swap its
+// element mid-fight at a configured round number or HP percent (see that model's own schema
+// comment). Only for an already-created member, same "add one, remove one" shape as the
+// special-attack overrides block above. ───────────────────────────────────────────────────────
+const memberElementShiftSaving = ref(false)
+const memberElementShiftFormError = ref('')
+const deletingMemberElementShiftId = ref('')
+
+const emptyMemberElementShiftForm = () => ({ trigger: 'ROUND', value: 5, toElementId: '', sortOrder: 0 })
+const memberElementShiftForm = reactive(emptyMemberElementShiftForm())
+
+function resetMemberElementShiftForm() {
+  memberElementShiftFormError.value = ''
+  Object.assign(memberElementShiftForm, emptyMemberElementShiftForm())
+}
+
+async function addMemberElementShift() {
+  memberElementShiftFormError.value = ''
+  if (!memberElementShiftForm.toElementId) { memberElementShiftFormError.value = 'Pick a target element.'; return }
+  const value = Math.trunc(Number(memberElementShiftForm.value))
+  const [min, max] = memberElementShiftForm.trigger === 'ROUND' ? [1, 500] : [1, 99]
+  if (!Number.isInteger(value) || value < min || value > max) {
+    memberElementShiftFormError.value = `Value must be between ${min} and ${max} for this trigger.`
+    return
+  }
+  memberElementShiftSaving.value = true
+  try {
+    const sortOrder = Math.trunc(Number(memberElementShiftForm.sortOrder)) || 0
+    await $fetch(`/api/admin/cmoon-enemy-members/${memberForm.id}/element-shifts`, {
+      method: 'POST',
+      body: { trigger: memberElementShiftForm.trigger, value, toElementId: memberElementShiftForm.toElementId, sortOrder },
+    })
+    resetMemberElementShiftForm()
+    await load()
+    const fresh = members.value.find(m => m.id === memberForm.id)
+    if (fresh) editingMemberElementShifts.value = fresh.elementShifts || []
+  } catch (e) {
+    memberElementShiftFormError.value = e?.data?.statusMessage || 'Failed to add element shift'
+  } finally {
+    memberElementShiftSaving.value = false
+  }
+}
+
+async function removeMemberElementShift(s) {
+  if (!confirm('Remove this element shift?')) return
+  deletingMemberElementShiftId.value = s.id
+  try {
+    await $fetch(`/api/admin/cmoon-enemy-element-shifts/${s.id}`, { method: 'DELETE' })
+    await load()
+    const fresh = members.value.find(m => m.id === memberForm.id)
+    if (fresh) editingMemberElementShifts.value = fresh.elementShifts || []
+  } catch (e) {
+    loadError.value = e?.data?.statusMessage || 'Failed to remove element shift'
+  } finally {
+    deletingMemberElementShiftId.value = ''
   }
 }
 

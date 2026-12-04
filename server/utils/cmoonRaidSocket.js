@@ -84,7 +84,7 @@ import {
   buildGrantableReward, isValidPlayerSubmittedAction, rollEnemyAction, rollEnemyRewards,
   SPECIAL_ACTION, PARALYZED_ACTION, HIT_STREAK_THRESHOLD, mergeTauntPools,
   pickEffectiveSpecialAttack, SPECIAL_ATTACK_SELECT, pickWeightedSpecialAttack,
-  pickEffectiveElement, resolveElementalMultiplierPercent,
+  pickEffectiveElement, resolveElementalMultiplierPercent, detectElementShiftsCrossed,
 } from './cmoonEnemyBattle.js'
 
 // Selected on both the boss's own element (cmoonraid:start) and each participant's own
@@ -1402,6 +1402,31 @@ async function closeRound(io, raid) {
       for (const bp of milestonesCrossedNow) raid.milestonesFired.push(bp)
     }
 
+    // Mid-fight element shift (CMoonEnemyElementShift) — see detectElementShiftsCrossed's own
+    // comment. Unlike the 7 toggleable mechanics above, there's no separate enable flag: an empty
+    // raid.elementShifts list (no rows configured) is itself the off state, same as every other
+    // admin-authored row list (special attacks, wind-up moves). Mutates raid.enemyStats IN PLACE
+    // — same convention applyPhaseEscalation already uses — so every other place this raid's own
+    // elemental math/display reads raid.enemyStats.elementId/elementName/elementColor/
+    // elementMatchups (the participants map above, publicRaidView) picks up the change for free,
+    // starting NEXT round (this round's own damage already used whatever the element was before).
+    let elementShiftedNow = null
+    if (raid.elementShifts?.length) {
+      const { firedIds, shift } = detectElementShiftsCrossed(
+        raid.elementShifts,
+        { roundNumber: raid.roundNumber, hpBefore: enemyHpBeforeRound, hpAfter: raid.enemyHpRemaining, maxHp: raid.enemyStats.maxHp },
+        raid.firedElementShiftIds,
+      )
+      if (firedIds.length) raid.firedElementShiftIds.push(...firedIds)
+      if (shift) {
+        raid.enemyStats.elementId = shift.toElement.id
+        raid.enemyStats.elementName = shift.toElement.name
+        raid.enemyStats.elementColor = shift.toElement.color
+        raid.enemyStats.elementMatchups = shift.toElement.matchupsFrom || []
+        elementShiftedNow = { toElementName: shift.toElement.name, toElementColor: shift.toElement.color }
+      }
+    }
+
     raid.roundLog.push({
       round: raid.roundNumber, enemyAction, enemyDamageDealt,
       enemyHpRemaining: raid.enemyHpRemaining,
@@ -1416,6 +1441,7 @@ async function closeRound(io, raid) {
       ...(enrageTriggeredNow ? { enrageTriggered: true } : {}),
       ...(phasesCrossedNow.length ? { phasesCrossed: phasesCrossedNow } : {}),
       ...(milestonesCrossedNow.length ? { milestonesCrossed: milestonesCrossedNow } : {}),
+      ...(elementShiftedNow ? { elementShifted: elementShiftedNow } : {}),
     })
 
     // AFK kicks happen AFTER this round's own log/broadcast data is built (above) but BEFORE the
@@ -1434,6 +1460,7 @@ async function closeRound(io, raid) {
         teamCombo: teamComboTriggered ? { bonusDamage: raid.raidTeamComboBonusDamage } : null,
         momentumCharged, ultimateFired, enrageTriggered: enrageTriggeredNow,
         phasesCrossed: phasesCrossedNow, milestonesCrossed: milestonesCrossedNow,
+        elementShifted: elementShiftedNow,
       },
     })
     // Skipped for a PRIVATE raid — see postRaidRecap's own comment; a live round-by-round feed to
@@ -1868,6 +1895,10 @@ export async function restoreCMoonRaids() {
     raid.raidDamageBonus ??= 0
     raid.raidMilestonesEnabled ??= false
     raid.milestonesFired ??= []
+    // A raid predating this feature (or a restored snapshot taken before an admin added any rows)
+    // simply has nothing configured — same "empty list is the off state" stance as windUpMoves.
+    raid.elementShifts ??= []
+    raid.firedElementShiftIds ??= []
     // Predates this toggle -> solo queueing was unconditionally allowed back then, so true (not
     // false) is the correct backfill, same "preserve old behavior" reasoning as isPrivate ??= false
     // above preserving "never private" for an old snapshot.
@@ -1932,6 +1963,15 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
           // This boss's own cMoon Element (see CMoonEnemyMember.elementId's own schema comment) —
           // null unless an admin assigned one.
           element: { select: { id: true, name: true, color: true, matchupsFrom: ELEMENT_MATCHUPS_SELECT } },
+          // This boss's own mid-fight element-shift rules (see CMoonEnemyElementShift's own schema
+          // comment) — snapshotted onto raid.elementShifts below, which closeRound's own
+          // detectElementShiftsCrossed call walks every round to see if raid.enemyStats.elementId
+          // should move. Ordered so that function's own "last crossed row wins ties" rule is
+          // admin-controlled via sortOrder.
+          elementShifts: {
+            orderBy: { sortOrder: 'asc' },
+            include: { toElement: { select: { id: true, name: true, color: true, matchupsFrom: ELEMENT_MATCHUPS_SELECT } } },
+          },
         },
       })
       if (!enemyMember || !enemyMember.active || !enemyMember.faction.active) {
@@ -2026,6 +2066,12 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
           elementColor: enemyMember.element?.color || null,
           elementMatchups: enemyMember.element?.matchupsFrom || [],
         },
+        // This boss's own mid-fight element-shift rules, snapshotted at creation (see
+        // CMoonEnemyElementShift's own schema comment) — closeRound's own detectElementShiftsCrossed
+        // call walks these every round; firedElementShiftIds is the fire-once backstop, same
+        // "don't flicker on a later heal-back" reasoning phasesFired already relies on below.
+        elementShifts: enemyMember.elementShifts || [],
+        firedElementShiftIds: [],
         status: 'FORMING', enemyHpRemaining: enemyMember.maxHp, roundNumber: 1,
         currentEnemyAction: null, roundDeadlineAt: null,
         joinDeadlineAt: Date.now() + raidJoinWindowMs,

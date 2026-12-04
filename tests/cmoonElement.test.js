@@ -116,3 +116,15 @@ test('every resolveRound() call site threads the elemental multiplier params', (
     assert.ok(call.includes('playerToEnemyElementalPercent'), `${file}: resolveRound() call is missing playerToEnemyElementalPercent`)
   }
 })
+
+// Source-text contract: element-shift detection in the solo battle endpoint must stay gated
+// behind isSharedPool, or two players independently fighting the same SHARED_POOL community
+// boss (each with their own CMoonEnemyBattle row, but one shared HP pool) could see it shift to
+// different elements at different moments — exactly the inconsistency an earlier review caught.
+test('action.post.js gates element-shift detection behind isSharedPool', () => {
+  const src = fs.readFileSync(new URL('../server/api/cmoon/battle/[id]/action.post.js', import.meta.url), 'utf8')
+  const anchor = src.indexOf('detectElementShiftsCrossed(')
+  assert.ok(anchor !== -1, 'detectElementShiftsCrossed call not found')
+  const before = src.slice(Math.max(0, anchor - 200), anchor)
+  assert.ok(before.includes('isSharedPool'), 'detectElementShiftsCrossed call is not gated behind isSharedPool')
+})

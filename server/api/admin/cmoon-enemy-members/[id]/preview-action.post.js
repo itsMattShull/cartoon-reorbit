@@ -15,7 +15,11 @@
 // the player's own special attack are deliberately NOT modeled here (the latter needs a real
 // cMoon's assigned special, which an admin preview has none of), but stamina is a pure function of
 // this member's own config plus the echoed-back pool, so there's no reason for it to be the one
-// mechanic this preview still can't show.
+// mechanic this preview still can't show. Mid-fight element shifts (CMoonEnemyElementShift) are
+// also NOT modeled — this endpoint has no analogue of CMoonEnemyBattle.firedElementShiftIds to
+// persist across the client's own echoed-back state, and a preview round is never long enough for
+// an admin to need to see a shift actually fire; the enemy's element stays whatever it was
+// configured as (member.elementId) for the whole preview session.
 import { defineEventHandler, readBody, createError } from 'h3'
 import { prisma as db } from '@/server/prisma'
 import { requireAdmin, assertSameOrigin } from '@/server/utils/requireAdmin'

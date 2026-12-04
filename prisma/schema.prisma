@@ -7559,6 +7559,16 @@ model CMoonElement {
   matchupsTo   CMoonElementMatchup[] @relation("ElementMatchupOther")
   chosenByUsers User[]
   enemyMembers  CMoonEnemyMember[]
+  // Rows (on OTHER enemy members, possibly) that shift INTO this element mid-fight — see
+  // CMoonEnemyElementShift's own schema comment. Needed so this element's delete endpoint can
+  // cascade those rows too (a shift rule naming a now-deleted element makes no sense), never read
+  // directly by the shift-detection math itself (that only ever walks a member's own
+  // elementShifts, snapshotted at battle/raid start).
+  elementShiftTargets CMoonEnemyElementShift[]
+  // Battles currently overridden onto this element by a fired CMoonEnemyElementShift — see
+  // CMoonEnemyBattle.currentElementId's own schema comment. Never read directly; exists only
+  // because Prisma requires an explicit back-relation for every FK.
+  currentForBattles   CMoonEnemyBattle[]
 
   @@index([sortOrder])
 }
@@ -7598,6 +7608,52 @@ model CMoonElementMatchup {
   // endpoint's own P2002 handling.
   @@unique([elementId, otherElementId, kind])
   @@index([otherElementId])
+}
+
+enum CMoonEnemyElementShiftTrigger {
+  // Fires once the fight reaches this round number (checked as roundNumber >= value, same
+  // "crossed, never re-arms" semantics as the raid enrage timer — see shouldEnrageTrigger's own
+  // comment in cmoonEnemyRaid.js).
+  ROUND
+  // Fires once the enemy's HP first drops to or below this percent of its max — same crossed-
+  // downward, fire-once semantics as the raid phase breakpoints (detectPhaseBreakpointsCrossed),
+  // generalized in detectElementShiftsCrossed (server/utils/cmoonEnemyBattle.js) to cover both
+  // solo battles and raids with one shared function.
+  HP_PERCENT
+}
+
+// An admin-authored "mid-fight element swap" rule on a CMoonEnemyMember (solo enemy or raid
+// boss alike — unlike the raid-only "epic feel" mechanics in cmoonEnemyRaid.js, this one is
+// shared by both fight types, since both already track round number and HP and both already
+// support assigning an element at all). Many rows allowed per member, same multi-row-per-trigger
+// shape as CMoonEnemyMemberSpecialAttack/CMoonEnemyWindUpMove — each row independently fires
+// exactly once (tracked in CMoonEnemyBattle.firedElementShiftIds for solo, raid.
+// firedElementShiftIds in-memory/Redis for a raid) and, once fired, overrides the member's own
+// base elementId for the REST of that one fight/raid (CMoonEnemyBattle.currentElementId / raid.
+// enemyStats.elementId) — never un-fires even if HP is healed back up past a threshold, same
+// "don't flicker" reasoning the raid phase breakpoints already rely on.
+model CMoonEnemyElementShift {
+  id            String                         @id @default(uuid())
+  enemyMemberId String
+  enemyMember   CMoonEnemyMember               @relation(fields: [enemyMemberId], references: [id], onDelete: Cascade)
+  trigger       CMoonEnemyElementShiftTrigger
+  // ROUND: the round number (1-500) this fires at. HP_PERCENT: the HP percent (1-99) this fires
+  // at — see ELEMENT_SHIFT_ROUND_MIN/MAX and ELEMENT_SHIFT_HP_PERCENT_MIN/MAX in
+  // server/utils/cmoonEnemy.js for the exact bounds each kind is validated against.
+  value         Int
+  toElementId   String
+  toElement     CMoonElement                   @relation(fields: [toElementId], references: [id], onDelete: Cascade)
+  // Admin-controlled priority when more than one row crosses in the very same round (e.g. a
+  // single big hit blows past two HP_PERCENT thresholds at once, or a ROUND and an HP_PERCENT row
+  // land on the same round) — detectElementShiftsCrossed applies whichever crossed row sorts
+  // LAST, so a higher sortOrder wins ties. Every row that crossed is still marked fired either
+  // way, so a lower-priority one that happened to cross at the same moment never dangles to fire
+  // out of context later.
+  sortOrder     Int                             @default(0)
+  createdAt     DateTime                        @default(now())
+
+  @@index([enemyMemberId])
+  @@index([toElementId])
 }
 
 enum CMoonEnemyMapAnimation {
@@ -8058,6 +8114,7 @@ model CMoonEnemyMember {
   windUpMoves    CMoonEnemyWindUpMove[]
   taunts         CMoonEnemyMemberTaunt[]
   specialAttacks CMoonEnemyMemberSpecialAttack[]
+  elementShifts  CMoonEnemyElementShift[]
 
   @@index([active, defeatedAt, sortOrder])
 }
@@ -8399,6 +8456,19 @@ model CMoonEnemyBattle {
   // the truth).
   playerStamina        Int                      @default(0)
   playerMaxStamina     Int                      @default(0)
+  // ── Mid-fight element shift (see CMoonEnemyElementShift's own schema comment) — null means
+  // "no shift has fired yet, use the enemy member's own base elementId" (or none, if that's also
+  // null). Once a configured ROUND/HP_PERCENT shift fires, action.post.js writes the new element
+  // here and it stays in effect — overriding enemyMember.elementId for resolveElementalMultiplierPercent
+  // — for the rest of THIS battle. onDelete: SetNull, same as every other CMoonElement relation,
+  // since losing the override element simply reverts display/math to the member's own base one.
+  currentElementId     String?
+  currentElement       CMoonElement?            @relation(fields: [currentElementId], references: [id], onDelete: SetNull)
+  // Every CMoonEnemyElementShift.id already fired this battle — the fire-once backstop, same
+  // "don't flicker on a later heal-back" reasoning raid.phasesFired already relies on for the
+  // raid-only phase breakpoints. A Postgres string array rather than a join table since nothing
+  // else ever needs to query "which battles fired shift X" the other direction.
+  firedElementShiftIds String[]                 @default([])
   // [{ round, playerAction, enemyAction, playerHit, enemyHit, specials? }, ...] — audit trail for
   // the admin battle-logs page and for debugging a disputed result; never read back to resolve
   // anything. `specials`, when present, is [{ side, name, effectType, amount }] for whichever

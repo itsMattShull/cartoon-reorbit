@@ -122,6 +122,13 @@
                   {{ s.side === 'PLAYER' ? 'You' : battle?.enemy?.name || 'The enemy' }} unleashed <strong>{{ s.name }}</strong>!
                 </template>
               </p>
+              <p v-if="lastRound?.elementShifted" class="cbp-special-flash cbp-special-flash-enemy">
+                🌀 {{ battle?.enemy?.name || 'The enemy' }}'s element shifts to
+                <span
+                  class="cbp-element-badge"
+                  :style="{ backgroundColor: lastRound.elementShifted.toElementColor || '#555' }"
+                >{{ lastRound.elementShifted.toElementName }}</span>!
+              </p>
               <p v-if="comboCallout" class="cbp-combo-callout">{{ comboCallout }}</p>
               <p v-if="brokeFreeBanner" class="cbp-broke-free-banner">{{ brokeFreeBanner }}</p>
               <p v-if="currentTaunt" class="cbp-taunt">&ldquo;{{ currentTaunt }}&rdquo;</p>

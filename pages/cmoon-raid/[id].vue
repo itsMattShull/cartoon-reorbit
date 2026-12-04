@@ -328,6 +328,13 @@
                     <p v-if="lastRoundSummary.enrageTriggered" class="cr-epicfeel-event cr-epicfeel-event-danger">😡 The boss has become enraged — it hits harder and more often from here on!</p>
                     <p v-for="bp in (lastRoundSummary.phasesCrossed || [])" :key="'phase-' + bp" class="cr-epicfeel-event cr-epicfeel-event-danger">⚡ The boss drops below {{ bp }}% HP and powers up!</p>
                     <p v-for="bp in (lastRoundSummary.milestonesCrossed || [])" :key="'milestone-' + bp" class="cr-epicfeel-event">🎉 The boss drops below {{ bp }}% HP!</p>
+                    <p v-if="lastRoundSummary.elementShifted" class="cr-epicfeel-event">
+                      🌀 The boss's element shifts to
+                      <span
+                        class="cr-element-badge"
+                        :style="{ backgroundColor: lastRoundSummary.elementShifted.toElementColor || '#555' }"
+                      >{{ lastRoundSummary.elementShifted.toElementName }}</span>!
+                    </p>
                   </div>
                 </Transition>
 

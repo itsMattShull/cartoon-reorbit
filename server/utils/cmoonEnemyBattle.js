@@ -333,6 +333,40 @@ export function resolveElementalMultiplierPercent({ attackerElementId, attackerM
   return Math.round((strongPercent * weakPercent) / 100)
 }
 
+// Mid-fight element shifts (CMoonEnemyElementShift) — shared by solo battles (action.post.js) and
+// raids (cmoonRaidSocket.js's closeRound) alike, unlike the raid-only "epic feel" mechanics in
+// cmoonEnemyRaid.js, since both fight types already track round number and HP and both already
+// support assigning an element at all. `shifts` is this member's own elementShifts rows, each
+// `{ id, trigger: 'ROUND'|'HP_PERCENT', value, toElementId, toElement }` (toElement carrying
+// whatever the caller needs to apply it — see each caller's own comment). `alreadyFiredIds` is
+// that fight's own firedElementShiftIds (CMoonEnemyBattle.firedElementShiftIds for solo, raid.
+// firedElementShiftIds for a raid) — a shift already in there never fires again, same "don't
+// flicker on a later heal-back" reasoning the raid phase breakpoints (detectPhaseBreakpointsCrossed
+// in cmoonEnemyRaid.js) already rely on for HP_PERCENT; ROUND is monotonic on its own (roundNumber
+// only ever increases) but is still tracked the same way for one shared, simpler rule.
+//
+// A ROUND row fires once roundNumber reaches/passes its value (same "crossed, never re-arms"
+// shape as the raid enrage timer). An HP_PERCENT row fires once HP crosses DOWNWARD through its
+// value between hpBefore and hpAfter (same crossing test as detectPhaseBreakpointsCrossed).
+// More than one row can cross in the very same round (two HP_PERCENT thresholds a single big hit
+// blew past, or a ROUND and an HP_PERCENT row landing together) — every one of them is reported in
+// `firedIds` so none dangles to fire out of context later, but only ONE element can actually be
+// active at a time, so `shift` is whichever crossed row sorts LAST in the given (admin-ordered)
+// list, letting sortOrder double as a tie-break priority.
+export function detectElementShiftsCrossed(shifts, { roundNumber, hpBefore, hpAfter, maxHp }, alreadyFiredIds = []) {
+  if (!Array.isArray(shifts) || !shifts.length) return { firedIds: [], shift: null }
+  const pctBefore = maxHp ? (hpBefore / maxHp) * 100 : 0
+  const pctAfter = maxHp ? (hpAfter / maxHp) * 100 : 0
+  const crossed = shifts.filter(s => {
+    if (alreadyFiredIds.includes(s.id)) return false
+    if (s.trigger === 'ROUND') return roundNumber >= s.value
+    if (s.trigger === 'HP_PERCENT') return pctBefore > s.value && pctAfter <= s.value
+    return false
+  })
+  if (!crossed.length) return { firedIds: [], shift: null }
+  return { firedIds: crossed.map(s => s.id), shift: crossed[crossed.length - 1] }
+}
+
 // Composes resolveBattleRound + rollHitDamage (x2) + the player's own HP transition into one
 // step — everything a round needs EXCEPT the enemy's new HP, which is left to the caller since
 // that differs by battle mode: a PER_PLAYER battle (or a preview, which is always solo) applies
@@ -547,7 +581,11 @@ export function mergeTauntPools(memberTaunts, factionTaunts) {
 // whether to fight can see "N more empty wins until a guaranteed drop" before committing — every
 // other caller (a resumed/in-progress battle, the admin preview tool) omits it, which is also
 // correct: the streak can't change mid-fight, so there's nothing new to show there anyway.
-export function serializeEnemyForClient(member, pityEmptyWinStreak = null) {
+// `displayElement`, when given, overrides member.element for the ID-card badge ONLY — see
+// CMoonEnemyBattle.currentElementId's own schema comment. Null means "nothing has shifted yet,
+// show the member's own base element" (serializeBattleForClient passes battle.currentElement
+// here, which is exactly that: null until a configured shift actually fires).
+export function serializeEnemyForClient(member, pityEmptyWinStreak = null, displayElement = null) {
   const hp = member.battleMode === 'SHARED_POOL' ? member.currentHp : member.maxHp
   const fx = member.faction?.appearEffect
   // A member's own null sound slot falls back to its faction's matching default — see
@@ -585,8 +623,8 @@ export function serializeEnemyForClient(member, pityEmptyWinStreak = null) {
     // included `member.element` for this to resolve (every current caller does, see
     // BATTLE_INCLUDE in action.post.js and the equivalent includes in consider.post.js/
     // start.post.js/[id].get.js/preview.post.js).
-    elementName: member.element?.name || null,
-    elementColor: member.element?.color || null,
+    elementName: displayElement?.name ?? member.element?.name ?? null,
+    elementColor: displayElement?.color ?? member.element?.color ?? null,
     // Null hides the UI entirely — pity disabled for this member, or the caller didn't pass a
     // streak (see this function's own comment on who does). Never sent for a raid boss (pity is
     // solo-only — see CMoonEnemyMember.pityThreshold's own schema comment).
@@ -642,7 +680,7 @@ export function serializeBattleForClient(battle) {
     enemyHpRemaining: battle.enemyHpRemaining,
     pointsAwarded: battle.pointsAwarded || 0,
     rewardsGranted: battle.rewardsGranted || null,
-    enemy: serializeEnemyForClient(battle.enemyMember),
+    enemy: serializeEnemyForClient(battle.enemyMember, null, battle.currentElement),
     // Meter/charge state for the special-attack button — see
     // CMoonEnemyBattle.playerHitStreak/playerSpecialCharged's own schema comment.
     playerHitStreak: battle.playerHitStreak || 0,

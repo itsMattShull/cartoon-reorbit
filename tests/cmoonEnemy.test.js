@@ -43,6 +43,8 @@ import {
   RAID_TEAM_COMBO_MIN_HITTERS_MIN, RAID_TEAM_COMBO_MIN_HITTERS_MAX, RAID_TEAM_COMBO_MIN_HITTERS_DEFAULT,
   RAID_TEAM_COMBO_BONUS_DAMAGE_MIN, RAID_TEAM_COMBO_BONUS_DAMAGE_MAX, RAID_TEAM_COMBO_BONUS_DAMAGE_DEFAULT,
   RAID_DAMAGE_BONUS_MIN, RAID_DAMAGE_BONUS_MAX, RAID_DAMAGE_BONUS_DEFAULT,
+  parseElementShiftBody, isValidElementShiftTrigger, isValidElementShiftValue, ELEMENT_SHIFT_TRIGGERS,
+  ELEMENT_SHIFT_ROUND_MIN, ELEMENT_SHIFT_ROUND_MAX, ELEMENT_SHIFT_HP_PERCENT_MIN, ELEMENT_SHIFT_HP_PERCENT_MAX,
 } from '../server/utils/cmoonEnemy.js'
 
 const baseMemberBody = {
@@ -1197,4 +1199,45 @@ test('parseMemberBody: absent/null/empty-string elementId all clear it to null',
 
 test('parseMemberBody: rejects a non-string, non-nullish elementId', () => {
   assert.equal(parseMemberBody({ ...baseMemberBody, elementId: 42 }, undefined).ok, false)
+})
+
+// ── Element shifts (CMoonEnemyElementShift) ─────────────────────────────────────────────────────
+test('isValidElementShiftTrigger: only ROUND/HP_PERCENT', () => {
+  for (const t of ELEMENT_SHIFT_TRIGGERS) assert.equal(isValidElementShiftTrigger(t), true)
+  assert.equal(isValidElementShiftTrigger('BOGUS'), false)
+  assert.equal(isValidElementShiftTrigger(undefined), false)
+})
+
+test('isValidElementShiftValue: bounds differ per trigger kind', () => {
+  assert.equal(isValidElementShiftValue('ROUND', ELEMENT_SHIFT_ROUND_MIN), true)
+  assert.equal(isValidElementShiftValue('ROUND', ELEMENT_SHIFT_ROUND_MAX), true)
+  assert.equal(isValidElementShiftValue('ROUND', ELEMENT_SHIFT_ROUND_MIN - 1), false)
+  assert.equal(isValidElementShiftValue('ROUND', ELEMENT_SHIFT_ROUND_MAX + 1), false)
+  assert.equal(isValidElementShiftValue('HP_PERCENT', ELEMENT_SHIFT_HP_PERCENT_MIN), true)
+  assert.equal(isValidElementShiftValue('HP_PERCENT', ELEMENT_SHIFT_HP_PERCENT_MAX), true)
+  assert.equal(isValidElementShiftValue('HP_PERCENT', 100), false)
+  assert.equal(isValidElementShiftValue('HP_PERCENT', 0), false)
+  // A value valid for ROUND can be out of range for HP_PERCENT and vice versa.
+  assert.equal(isValidElementShiftValue('HP_PERCENT', 150), false)
+  assert.equal(isValidElementShiftValue('ROUND', 1.5), false)
+})
+
+test('parseElementShiftBody: a valid ROUND row parses with defaults', () => {
+  const result = parseElementShiftBody({ trigger: 'ROUND', value: 5, toElementId: 'water-id' })
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.data, { trigger: 'ROUND', value: 5, toElementId: 'water-id', sortOrder: 0 })
+})
+
+test('parseElementShiftBody: a valid HP_PERCENT row parses with an explicit sortOrder', () => {
+  const result = parseElementShiftBody({ trigger: 'HP_PERCENT', value: 50, toElementId: 'fire-id', sortOrder: 3 })
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.data, { trigger: 'HP_PERCENT', value: 50, toElementId: 'fire-id', sortOrder: 3 })
+})
+
+test('parseElementShiftBody: rejects a missing/invalid trigger, missing toElementId, and an out-of-range value for that trigger', () => {
+  assert.equal(parseElementShiftBody({ trigger: 'BOGUS', value: 5, toElementId: 'x' }).ok, false)
+  assert.equal(parseElementShiftBody({ trigger: 'ROUND', value: 5 }).ok, false)
+  assert.equal(parseElementShiftBody({ trigger: 'ROUND', value: 5, toElementId: '' }).ok, false)
+  assert.equal(parseElementShiftBody({ trigger: 'HP_PERCENT', value: 150, toElementId: 'x' }).ok, false)
+  assert.equal(parseElementShiftBody({ trigger: 'ROUND', value: 0, toElementId: 'x' }).ok, false)
 })

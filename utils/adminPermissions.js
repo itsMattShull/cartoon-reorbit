@@ -102,6 +102,7 @@ export const ADMIN_API_SEGMENT_PERMS = {
   'cmoon-dispersal-offers': ['cMoon'],
   'cmoon-enemy-analytics': ['cMoonEnemyAnalytics'],
   'cmoon-enemy-battle-logs': ['cMoonBattleLogs'],
+  'cmoon-enemy-element-shifts': ['cMoonEnemies'],
   'cmoon-enemy-factions': ['cMoonEnemies'],
   'cmoon-enemy-member-special-attacks': ['cMoonEnemies'],
   'cmoon-enemy-member-taunts': ['cMoonEnemies'],
