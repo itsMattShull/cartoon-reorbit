@@ -69,6 +69,16 @@ export function pickEffectiveSpecialAttack(chosenSpecialAttack, cMoonSpecialAtta
   return cMoonSpecialAttack || null
 }
 
+// This player's effective cMoon Element — their own chosen one (see User.chosenElementId), but
+// ONLY while it still has CMoonElement.playerChoice = true, re-checked live here rather than ever
+// trusted from the stale FK alone, same "re-validate at resolution" stance pickEffectiveSpecialAttack
+// takes just above. UNLIKE that function, there is no second argument/fallback: an element is a
+// purely individual choice with no cMoon-level default to fall back to, so a revoked or never-made
+// choice simply resolves to null (no elemental bonus or penalty either way).
+export function pickEffectiveElement(chosenElement) {
+  return chosenElement?.playerChoice ? chosenElement : null
+}
+
 // Weighted random pick among a list of { ...CMoonSpecialAttack fields, usePercent } — same
 // "relative weight, not a percent out of 100, never required to sum to 100" semantics as
 // CMoonEnemyMember.occurrencePercent (see pickWeightedEnemy in cmoonEnemy.js, which this mirrors
@@ -281,11 +291,46 @@ export function resolveBattleRound(playerAction, enemyAction, enemyAccuracyPerce
 // always flat 1/2 — only the enemy's own attack, via CMoonEnemyMember.baseDamage, is ever
 // configurable) — a crit always deals exactly double whatever base is passed in, preserving the
 // same "crit = 2x normal" ratio either way.
-export function rollHitDamage(hit, critChancePercent, baseDamage = NORMAL_HIT_DAMAGE) {
+// `elementalMultiplierPercent` (see resolveElementalMultiplierPercent just below) is applied to
+// the final damage AFTER the crit doubling, not to baseDamage before it — a crit against a
+// type-weak target still doubles the already-boosted hit, same "crit = 2x of whatever this hit
+// would otherwise deal" ratio every other modifier on this value already preserves. Defaults to
+// 100 (no change), so every pre-existing call site that never passes it is completely unaffected
+// — this param only does anything once a caller has actually resolved a real elemental matchup.
+export function rollHitDamage(hit, critChancePercent, baseDamage = NORMAL_HIT_DAMAGE, elementalMultiplierPercent = 100) {
   if (!hit) return { damage: 0, isCrit: false }
   const chance = Number(critChancePercent) || 0
   const isCrit = chance > 0 && Math.random() * 100 < chance
-  return { damage: isCrit ? baseDamage * 2 : baseDamage, isCrit }
+  const rawDamage = isCrit ? baseDamage * 2 : baseDamage
+  const multiplier = Number(elementalMultiplierPercent) || 100
+  const damage = multiplier === 100 ? rawDamage : Math.max(0, Math.round(rawDamage * multiplier / 100))
+  return { damage, isCrit }
+}
+
+// One admin-authored matchup row, FROM `matchups`' own element's point of view — see
+// CMoonElementMatchup's own schema comment. `matchups` is that element's own matchupsFrom array
+// (plain {otherElementId, kind, value} objects — never the full Prisma row), already fetched and
+// cached by the caller (this file stays DB-free, same stance as every other function here).
+function findMatchupPercent(matchups, otherElementId, kind) {
+  if (!otherElementId || !Array.isArray(matchups)) return 100
+  const row = matchups.find(m => m.otherElementId === otherElementId && m.kind === kind)
+  return row ? Number(row.value) || 100 : 100
+}
+
+// Combines an attack's elemental advantage/disadvantage into one percent, composing TWO
+// independent matchup facts (see CMoonElementMatchup's own schema comment on why they're
+// deliberately not auto-symmetric): the attacker's own STRONG_AGAINST row targeting the
+// defender's element, and the defender's own WEAK_TO row targeting the attacker's element. Either,
+// both, or neither may exist — each missing one contributes 100 (no change) rather than being
+// treated as an error, so an admin who only ever sets ONE side of a pairing still gets a sensible
+// result, and setting BOTH sides deliberately stacks (150% × 150% = 225%) rather than being
+// capped at whichever is larger. Returns 100 (no-op) if either side has no element at all — a
+// participant or enemy with no elementId can never trigger an elemental bonus or penalty.
+export function resolveElementalMultiplierPercent({ attackerElementId, attackerMatchups, defenderElementId, defenderMatchups }) {
+  if (!attackerElementId || !defenderElementId) return 100
+  const strongPercent = findMatchupPercent(attackerMatchups, defenderElementId, 'STRONG_AGAINST')
+  const weakPercent = findMatchupPercent(defenderMatchups, attackerElementId, 'WEAK_TO')
+  return Math.round((strongPercent * weakPercent) / 100)
 }
 
 // Composes resolveBattleRound + rollHitDamage (x2) + the player's own HP transition into one
@@ -317,6 +362,14 @@ export function resolveRound({
   playerAction, enemyMember, playerHpRemaining, playerMaxHp,
   playerAtkBonus = 0, enemyAtkBonus = 0, playerParalyzedTurns = 0, enemyParalyzedTurns = 0,
   playerStamina = 0, playerMaxStamina = 0, blockCounterDamage = 0,
+  // Each side's own elemental multiplier (see resolveElementalMultiplierPercent's own comment) —
+  // resolved by the caller (action.post.js), which alone has DB access to the player's chosen
+  // element and this enemy's own elementId. Named from each side's own perspective, same
+  // convention playerAtkBonus/enemyAtkBonus already use: enemyToPlayerElementalPercent applies to
+  // the enemy's attack landing ON the player, playerToEnemyElementalPercent to the player's
+  // attack landing ON the enemy. Both default to 100 (no change) so a battle whose enemy or
+  // player has no element assigned is completely unaffected.
+  enemyToPlayerElementalPercent = 100, playerToEnemyElementalPercent = 100,
 }) {
   const rolledEnemyAction = rollEnemyAction(enemyMember.attackChancePercent)
   const effectivePlayerAction = playerParalyzedTurns > 0 ? PARALYZED_ACTION : playerAction
@@ -325,8 +378,8 @@ export function resolveRound({
   // critChanceFromPercent is this enemy's own attacks landing critically against the player;
   // critChanceAgainstPercent is the player's attacks landing critically against this enemy — see
   // those columns' own schema comments.
-  const { damage: playerDamageBase, isCrit: playerCrit } = rollHitDamage(playerHit, enemyMember.critChanceFromPercent, enemyMember.baseDamage)
-  const { damage: enemyDamageBase, isCrit: enemyCrit } = rollHitDamage(enemyHit, enemyMember.critChanceAgainstPercent)
+  const { damage: playerDamageBase, isCrit: playerCrit } = rollHitDamage(playerHit, enemyMember.critChanceFromPercent, enemyMember.baseDamage, enemyToPlayerElementalPercent)
+  const { damage: enemyDamageBase, isCrit: enemyCrit } = rollHitDamage(enemyHit, enemyMember.critChanceAgainstPercent, NORMAL_HIT_DAMAGE, playerToEnemyElementalPercent)
   // The ENEMY's own attack bonus/penalty applies to damage it deals (landing on the player); the
   // PLAYER's own applies to damage the player deals (landing on the enemy) — named from each
   // side's own schema comment.
@@ -527,6 +580,13 @@ export function serializeEnemyForClient(member, pityEmptyWinStreak = null) {
     // points but every reward table's own drop chance does NOT take; catchRatePercent itself
     // stays server-side only.
     catchable: !!member.catchable,
+    // This enemy's own cMoon Element badge (see CMoonElement's own schema comment) — name/color
+    // only, for the ID-card display; null for a member with none assigned. The caller must have
+    // included `member.element` for this to resolve (every current caller does, see
+    // BATTLE_INCLUDE in action.post.js and the equivalent includes in consider.post.js/
+    // start.post.js/[id].get.js/preview.post.js).
+    elementName: member.element?.name || null,
+    elementColor: member.element?.color || null,
     // Null hides the UI entirely — pity disabled for this member, or the caller didn't pass a
     // streak (see this function's own comment on who does). Never sent for a raid boss (pity is
     // solo-only — see CMoonEnemyMember.pityThreshold's own schema comment).

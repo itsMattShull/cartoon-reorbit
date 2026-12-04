@@ -314,6 +314,122 @@
         </div>
       </section>
 
+      <!-- ── Elements ─────────────────────────────────────────────── -->
+      <section class="space-y-2">
+        <h2 class="font-semibold text-sm">Manage Elements</h2>
+        <p class="text-gray-600">
+          A typing system (Fire/Water/Grass-style) for combat. Each element can be configured as
+          weak to and/or strong against any other element, each with its own damage percent
+          (100 = no change) — set either side, both, or neither per pairing; both stack together
+          when both are set. Assign an element to an enemy below to show its badge on that
+          enemy's own ID card and give it real combat effect; toggle Player Choice on so players
+          can pick it for themselves in their own settings.
+        </p>
+        <div class="space-y-2">
+          <div v-for="el in elements" :key="el.id" class="bg-white rounded border p-3 space-y-2">
+            <div class="flex items-center gap-3 flex-wrap">
+              <span class="inline-block w-4 h-4 rounded-full border flex-shrink-0" :style="{ backgroundColor: el.color }"></span>
+              <div class="min-w-0 flex-1">
+                <div class="font-semibold break-words">{{ el.name }}</div>
+                <div class="text-[11px] text-gray-600">
+                  {{ el.color }}
+                  <span v-if="el.playerChoice"> · player choice</span>
+                  <span v-if="el.playerUsageCount || el.enemyMemberUsageCount">
+                    · used by {{ el.playerUsageCount }} player(s), {{ el.enemyMemberUsageCount }} enemy member(s)
+                  </span>
+                </div>
+              </div>
+              <div class="flex items-center gap-3 flex-shrink-0">
+                <button type="button" class="text-indigo-600 hover:underline" @click="startEditElement(el)">Edit</button>
+                <button
+                  type="button" class="text-red-600 hover:underline disabled:opacity-40 disabled:cursor-not-allowed"
+                  :disabled="deletingElementId === el.id" @click="removeElement(el)"
+                >{{ deletingElementId === el.id ? 'Deleting…' : 'Delete' }}</button>
+              </div>
+            </div>
+
+            <div v-if="el.matchups.length" class="text-[11px] text-gray-700 space-y-1 pl-7">
+              <div v-for="m in el.matchups" :key="m.id" class="flex items-center gap-2">
+                <span>{{ m.kind === 'WEAK_TO' ? 'Weak to' : 'Strong against' }}</span>
+                <span class="inline-block w-2.5 h-2.5 rounded-full border flex-shrink-0" :style="{ backgroundColor: m.otherElementColor }"></span>
+                <span class="font-medium">{{ m.otherElementName }}</span>
+                <span>— {{ m.value }}%</span>
+                <button
+                  type="button" class="text-red-600 hover:underline disabled:opacity-40"
+                  :disabled="deletingMatchupId === m.id" @click="removeMatchup(m.id)"
+                >{{ deletingMatchupId === m.id ? 'Removing…' : 'Remove' }}</button>
+              </div>
+            </div>
+
+            <div class="flex items-end gap-2 flex-wrap pl-7">
+              <div class="w-36 flex-shrink-0">
+                <label class="block text-[10px] font-medium mb-1">Kind</label>
+                <select v-model="draftFor(el.id).kind" class="w-full border rounded px-2 py-1 text-xs">
+                  <option value="WEAK_TO">Weak to</option>
+                  <option value="STRONG_AGAINST">Strong against</option>
+                </select>
+              </div>
+              <div class="flex-1 min-w-[140px]">
+                <label class="block text-[10px] font-medium mb-1">Other element</label>
+                <select v-model="draftFor(el.id).otherElementId" class="w-full border rounded px-2 py-1 text-xs">
+                  <option value="" disabled>Pick one…</option>
+                  <option v-for="other in elements.filter(o => o.id !== el.id)" :key="other.id" :value="other.id">{{ other.name }}</option>
+                </select>
+              </div>
+              <div class="w-24 flex-shrink-0">
+                <label class="block text-[10px] font-medium mb-1">Value %</label>
+                <input v-model.number="draftFor(el.id).value" type="number" min="1" max="500" class="w-full border rounded px-2 py-1 text-xs" />
+              </div>
+              <button
+                type="button" class="px-2 py-1 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+                :disabled="matchupSavingByElement[el.id]" @click="addMatchup(el.id)"
+              >{{ matchupSavingByElement[el.id] ? 'Adding…' : 'Add matchup' }}</button>
+            </div>
+            <p v-if="matchupErrorByElement[el.id]" class="text-red-600 text-[11px] pl-7">{{ matchupErrorByElement[el.id] }}</p>
+          </div>
+          <p v-if="!loading && !elements.length" class="text-gray-500">No elements yet.</p>
+        </div>
+
+        <div class="bg-white border rounded p-3 space-y-3">
+          <h3 class="font-semibold text-sm">{{ elementForm.id ? 'Edit element' : 'New element' }}</h3>
+          <p v-if="elementFormError" class="text-red-600">{{ elementFormError }}</p>
+
+          <div class="flex gap-2 flex-wrap">
+            <div class="flex-1 min-w-[160px]">
+              <label class="block text-xs font-medium mb-1">Name</label>
+              <input v-model="elementForm.name" maxlength="40" class="w-full border rounded px-2 py-1" placeholder="e.g. Fire" />
+            </div>
+            <div class="w-28 flex-shrink-0">
+              <label class="block text-xs font-medium mb-1">Color</label>
+              <input v-model="elementForm.color" type="color" class="w-full border rounded px-2 py-1 h-[34px]" />
+            </div>
+            <div class="w-28 flex-shrink-0">
+              <label class="block text-xs font-medium mb-1">Sort order</label>
+              <input v-model.number="elementForm.sortOrder" type="number" class="w-full border rounded px-2 py-1" />
+            </div>
+          </div>
+
+          <label class="flex items-start gap-2">
+            <input type="checkbox" v-model="elementForm.playerChoice" class="mt-0.5" />
+            <span>
+              <span class="text-xs font-medium">Player Choice</span>
+              <p class="text-[10px] text-gray-500 mt-0.5">
+                Lets a player pick this element for themselves in their own settings page — the picker there only
+                offers elements with this on.
+              </p>
+            </span>
+          </label>
+
+          <div class="flex items-center gap-3 flex-wrap pt-1">
+            <button
+              type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+              :disabled="elementSaving" @click="saveElement"
+            >{{ elementSaving ? 'Saving…' : (elementForm.id ? 'Save changes' : 'Create element') }}</button>
+            <button type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md border hover:bg-gray-50" @click="resetElementForm">Cancel</button>
+          </div>
+        </div>
+      </section>
+
       <!-- ── Factions ─────────────────────────────────────────────── -->
       <section class="space-y-2">
         <h2 class="font-semibold text-sm">Factions</h2>
@@ -910,6 +1026,26 @@
             </div>
           </div>
 
+          <div class="flex gap-2 items-end">
+            <div class="w-52 flex-shrink-0">
+              <label class="block text-xs font-medium mb-1">Element</label>
+              <div class="flex items-center gap-2">
+                <span
+                  v-if="memberForm.elementId" class="inline-block w-4 h-4 rounded-full border flex-shrink-0"
+                  :style="{ backgroundColor: elements.find(e => e.id === memberForm.elementId)?.color || '#ccc' }"
+                ></span>
+                <select v-model="memberForm.elementId" class="w-full border rounded px-2 py-1">
+                  <option value="">None</option>
+                  <option v-for="el in elements" :key="el.id" :value="el.id">{{ el.name }}</option>
+                </select>
+              </div>
+              <p class="text-[10px] text-gray-500 mt-1">
+                Shown as a badge on this enemy's own ID card and used for elemental damage bonuses/penalties
+                against whichever element the player has chosen (see Manage Elements above).
+              </p>
+            </div>
+          </div>
+
           <div class="flex gap-2">
             <div class="flex-1 min-w-0">
               <label class="block text-xs font-medium mb-1">Attack chance (0-100%)</label>
@@ -1306,6 +1442,7 @@ const packsCatalog = ref([])
 const joinEffects = ref([])
 const specialAttacks = ref([])
 const enemyMaps = ref([])
+const elements = ref([])
 const loading = ref(false)
 const loadError = ref('')
 
@@ -1486,7 +1623,7 @@ async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    const [factionsData, membersData, backgroundsData, avatarsData, ctoonsData, joinEffectsData, cmoonsData, specialAttacksData, packsData, enemyMapsData] = await Promise.all([
+    const [factionsData, membersData, backgroundsData, avatarsData, ctoonsData, joinEffectsData, cmoonsData, specialAttacksData, packsData, enemyMapsData, elementsData] = await Promise.all([
       $fetch('/api/admin/cmoon-enemy-factions'),
       $fetch('/api/admin/cmoon-enemy-members'),
       $fetch('/api/admin/backgrounds'),
@@ -1497,6 +1634,7 @@ async function load() {
       $fetch('/api/admin/cmoon-special-attacks'),
       $fetch('/api/admin/packs', { query: { limit: 200 } }),
       $fetch('/api/admin/cmoon-enemy-maps'),
+      $fetch('/api/admin/cmoon-elements'),
     ])
     factions.value = factionsData?.factions || []
     members.value = membersData?.members || []
@@ -1515,6 +1653,7 @@ async function load() {
     captureMusicPath.value = cmoonsData?.cMoonEnemyCaptureMusicPath || ''
     specialAttacks.value = specialAttacksData?.attacks || []
     enemyMaps.value = enemyMapsData?.maps || []
+    elements.value = elementsData?.elements || []
   } catch (e) {
     loadError.value = e?.data?.statusMessage || 'Failed to load cMoon enemies'
   } finally {
@@ -1697,6 +1836,125 @@ async function removeSpecialAttack(a) {
     loadError.value = e?.data?.statusMessage || 'Failed to delete special attack'
   } finally {
     deletingSpecialAttackId.value = ''
+  }
+}
+
+// ── Elements (typing catalog — weak-to/strong-against matchups, assigned by id on the enemy
+// member form below and chosen by players in their own settings) ─────────────────────────────
+const elementSaving = ref(false)
+const elementFormError = ref('')
+const deletingElementId = ref('')
+// Keyed per element id (same reasoning as matchupDrafts below) — an in-flight add or a
+// validation error on one element's own mini-form must never disable the button or show an
+// error message on every OTHER element's card too.
+const matchupSavingByElement = reactive({})
+const matchupErrorByElement = reactive({})
+const deletingMatchupId = ref('')
+
+const emptyElementForm = () => ({ id: '', name: '', color: '#e67e22', playerChoice: false, sortOrder: 0 })
+const elementForm = reactive(emptyElementForm())
+
+// A fresh "add a matchup" row, keyed per element id so each element card's own inline add-matchup
+// mini-form has an independent draft — typing into one card must never leak into, or be submitted
+// from, another card's inputs.
+const emptyMatchupDraft = () => ({ otherElementId: '', kind: 'WEAK_TO', value: 150 })
+const matchupDrafts = reactive({})
+function draftFor(elementId) {
+  if (!matchupDrafts[elementId]) matchupDrafts[elementId] = emptyMatchupDraft()
+  return matchupDrafts[elementId]
+}
+
+function resetElementForm() {
+  elementFormError.value = ''
+  Object.assign(elementForm, emptyElementForm())
+}
+
+function startEditElement(el) {
+  resetElementForm()
+  elementForm.id = el.id
+  elementForm.name = el.name
+  elementForm.color = el.color
+  elementForm.playerChoice = !!el.playerChoice
+  elementForm.sortOrder = el.sortOrder ?? 0
+}
+
+async function saveElement() {
+  elementFormError.value = ''
+  if (!elementForm.name.trim()) { elementFormError.value = 'Name is required.'; return }
+  if (!/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(elementForm.color.trim())) {
+    elementFormError.value = 'Color must be a hex value like #e67e22.'
+    return
+  }
+  const sortOrder = Math.trunc(Number(elementForm.sortOrder)) || 0
+
+  elementSaving.value = true
+  try {
+    const body = { name: elementForm.name.trim(), color: elementForm.color.trim(), playerChoice: elementForm.playerChoice, sortOrder }
+    if (elementForm.id) {
+      await $fetch(`/api/admin/cmoon-elements/${elementForm.id}`, { method: 'PUT', body })
+    } else {
+      const res = await $fetch('/api/admin/cmoon-elements', { method: 'POST', body })
+      elementForm.id = res.id
+    }
+    resetElementForm()
+    await load()
+  } catch (e) {
+    elementFormError.value = e?.data?.statusMessage || 'Failed to save element'
+  } finally {
+    elementSaving.value = false
+  }
+}
+
+async function removeElement(el) {
+  const usage = []
+  if (el.playerUsageCount) usage.push(`${el.playerUsageCount} player(s)`)
+  if (el.enemyMemberUsageCount) usage.push(`${el.enemyMemberUsageCount} enemy member(s)`)
+  const usageNote = usage.length ? ` ${usage.join(' and ')} currently have it chosen/assigned — they'll simply lose it.` : ''
+  if (!confirm(`Delete element "${el.name}"? This can't be undone.${usageNote}`)) return
+  deletingElementId.value = el.id
+  try {
+    await $fetch(`/api/admin/cmoon-elements/${el.id}`, { method: 'DELETE' })
+    if (elementForm.id === el.id) resetElementForm()
+    await load()
+  } catch (e) {
+    loadError.value = e?.data?.statusMessage || 'Failed to delete element'
+  } finally {
+    deletingElementId.value = ''
+  }
+}
+
+async function addMatchup(elementId) {
+  matchupErrorByElement[elementId] = ''
+  const draft = draftFor(elementId)
+  const value = Math.trunc(Number(draft.value))
+  if (!draft.otherElementId) { matchupErrorByElement[elementId] = 'Pick the other element.'; return }
+  if (!Number.isInteger(value) || value < 1 || value > 500) {
+    matchupErrorByElement[elementId] = 'Value must be between 1 and 500.'
+    return
+  }
+  matchupSavingByElement[elementId] = true
+  try {
+    await $fetch(`/api/admin/cmoon-elements/${elementId}/matchups`, {
+      method: 'POST', body: { otherElementId: draft.otherElementId, kind: draft.kind, value },
+    })
+    Object.assign(draft, emptyMatchupDraft())
+    await load()
+  } catch (e) {
+    matchupErrorByElement[elementId] = e?.data?.statusMessage || 'Failed to add matchup'
+  } finally {
+    matchupSavingByElement[elementId] = false
+  }
+}
+
+async function removeMatchup(matchupId) {
+  deletingMatchupId.value = matchupId
+  try {
+    await $fetch(`/api/admin/cmoon-element-matchups/${matchupId}`, { method: 'DELETE' })
+    await load()
+  } catch (e) {
+    loadError.value = e?.data?.statusMessage || 'Failed to remove matchup'
+  } finally {
+    deletingMatchupId.value = ''
   }
 }
 
@@ -2180,7 +2438,7 @@ const emptyMemberForm = () => ({
   id: '', factionId: '', name: '', maxHp: 5, battleMode: 'PER_PLAYER', rank: 'GOON', minPriorDefeats: 0,
   occurrencePercent: 50,
   cMoonPointsReward: 10, critChanceAgainstPercent: 0, critChanceFromPercent: 0,
-  attackAccuracyPercent: 100, baseDamage: 1,
+  attackAccuracyPercent: 100, baseDamage: 1, elementId: '',
   attackChancePercent: 50, pityThreshold: 0, firstWinBonusPoints: 0,
   active: true, sortOrder: 0,
   isRaidBoss: false, raidAnnouncementText: '', raidOneTime: false, raidCooldownMinutes: 0,
@@ -2255,7 +2513,7 @@ function startEditMember(m) {
     cMoonPointsReward: m.cMoonPointsReward, critChanceAgainstPercent: m.critChanceAgainstPercent ?? 0,
     critChanceFromPercent: m.critChanceFromPercent ?? 0,
     attackAccuracyPercent: m.attackAccuracyPercent ?? 100,
-    baseDamage: m.baseDamage ?? 1,
+    baseDamage: m.baseDamage ?? 1, elementId: m.elementId || '',
     attackChancePercent: m.attackChancePercent ?? 50, pityThreshold: m.pityThreshold ?? 0,
     firstWinBonusPoints: m.firstWinBonusPoints ?? 0,
     active: !!m.active, sortOrder: m.sortOrder,
@@ -2459,6 +2717,7 @@ async function saveMember() {
       critChanceFromPercent,
       attackAccuracyPercent,
       baseDamage,
+      elementId: memberForm.elementId || null,
       attackChancePercent,
       pityThreshold,
       firstWinBonusPoints,

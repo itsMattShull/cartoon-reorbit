@@ -26,7 +26,14 @@ import {
   SPECIAL_ACTION, HIT_STREAK_THRESHOLD, shouldForcePityReward, forcePickOneReward, grantSummaryIsEmpty,
   isAttack, isBlock, pickEffectiveSpecialAttack, SPECIAL_ATTACK_SELECT, applySoloCleanseSelfHeal,
   pickEnemySpecialAttack, enemySpecialAttackRequiredHitStreak, rollCatchAttempt,
+  pickEffectiveElement, resolveElementalMultiplierPercent,
 } from '@/server/utils/cmoonEnemyBattle'
+
+// Selected on both the enemy's own element and the player's chosenElement below — just
+// otherElementId/kind/value, the only shape resolveElementalMultiplierPercent ever reads (never
+// the full CMoonElementMatchup row, same "plain data in, plain data out" stance this whole file's
+// DB-free combat math takes).
+const ELEMENT_MATCHUPS_SELECT = { select: { otherElementId: true, kind: true, value: true } }
 
 // `user: { chosenSpecialAttack }` — this player's own special-attack choice (see
 // User.chosenSpecialAttackId), re-validated against CMoonSpecialAttack.playerChoice by
@@ -48,10 +55,21 @@ const BATTLE_INCLUDE = {
       // cmoonEnemyBattle.js) — when any exist, they ALWAYS win over the faction's shared
       // specialAttack above, "regardless of their faction's special attack."
       specialAttacks: { include: { specialAttack: true }, orderBy: { sortOrder: 'asc' } },
+      // This enemy's own cMoon Element (see CMoonElement/CMoonEnemyMember.elementId's own schema
+      // comments) — null unless an admin assigned one, in which case resolveElementalMultiplierPercent
+      // below reads its matchupsFrom to see if it's STRONG_AGAINST the player's own element.
+      element: { select: { id: true, matchupsFrom: ELEMENT_MATCHUPS_SELECT } },
     },
   },
   cMoon: { include: { specialAttack: true } },
-  user: { select: { chosenSpecialAttack: { select: SPECIAL_ATTACK_SELECT } } },
+  user: {
+    select: {
+      chosenSpecialAttack: { select: SPECIAL_ATTACK_SELECT },
+      // `playerChoice` selected here (not just assumed from the FK) so pickEffectiveElement can
+      // re-validate it live, same stance chosenSpecialAttack's own playerChoice re-check takes.
+      chosenElement: { select: { id: true, playerChoice: true, matchupsFrom: ELEMENT_MATCHUPS_SELECT } },
+    },
+  },
 }
 
 export default defineEventHandler(async (event) => {
@@ -266,6 +284,20 @@ export default defineEventHandler(async (event) => {
   // isBlock treat that as "neither attacks nor blocks", so this call can never ALSO score a lane
   // hit for the player on a special-attack round (no double-counting against totalEnemyDamage
   // below), while the enemy still rolls (and lands, if not paralyzed) normally. ───────────────
+  // Resolved ONCE per round from this battle's already-fetched enemyMember.element/
+  // user.chosenElement (see BATTLE_INCLUDE above) — not re-fetched, this battle's enemy and the
+  // player's own choice can't change mid-round. pickEffectiveElement re-validates playerChoice
+  // live, same stance pickEffectiveSpecialAttack already takes above.
+  const effectiveElement = pickEffectiveElement(battle.user?.chosenElement)
+  const enemyToPlayerElementalPercent = resolveElementalMultiplierPercent({
+    attackerElementId: battle.enemyMember.elementId, attackerMatchups: battle.enemyMember.element?.matchupsFrom,
+    defenderElementId: effectiveElement?.id, defenderMatchups: effectiveElement?.matchupsFrom,
+  })
+  const playerToEnemyElementalPercent = resolveElementalMultiplierPercent({
+    attackerElementId: effectiveElement?.id, attackerMatchups: effectiveElement?.matchupsFrom,
+    defenderElementId: battle.enemyMember.elementId, defenderMatchups: battle.enemyMember.element?.matchupsFrom,
+  })
+
   const {
     roundEntry: roundCore, newPlayerHp, enemyHit, enemyBlocked, enemyDamage,
     newPlayerParalyzedTurns, newEnemyParalyzedTurns, newPlayerStamina,
@@ -273,6 +305,7 @@ export default defineEventHandler(async (event) => {
     playerAction, enemyMember: battle.enemyMember, playerHpRemaining: playerHp, playerMaxHp: battle.playerMaxHp,
     playerAtkBonus, enemyAtkBonus, playerParalyzedTurns, enemyParalyzedTurns,
     playerStamina, playerMaxStamina: battle.playerMaxStamina, blockCounterDamage,
+    enemyToPlayerElementalPercent, playerToEnemyElementalPercent,
   })
   playerHp = newPlayerHp
   playerParalyzedTurns = newPlayerParalyzedTurns

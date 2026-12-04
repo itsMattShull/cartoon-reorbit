@@ -133,7 +133,7 @@
 
 import {
   resolveBattleRound, rollHitDamage, isKnownAction, isBlock, PLAYER_MAX_HP, HEAL_ON_SUCCESSFUL_BLOCK,
-  HIT_STREAK_THRESHOLD,
+  HIT_STREAK_THRESHOLD, NORMAL_HIT_DAMAGE,
 } from './cmoonEnemyBattle.js'
 
 // FORMING -> auto-starts combat, whoever has joined by then. Only the hardcoded fallback now —
@@ -289,7 +289,17 @@ export function resolveRaidRound({ enemyAction, enemyMember, participants, party
   if (!isKnownAction(enemyAction)) throw new Error(`Invalid enemy action: ${enemyAction}`)
 
   let enemyDamageDealt = 0
-  const perParticipant = participants.map(({ userId, action, hpRemaining, maxHp }) => {
+  // `playerToEnemyElementalPercent`/`enemyToPlayerElementalPercent` on each participant (see
+  // resolveRound's own identically-named params in cmoonEnemyBattle.js) are resolved PER
+  // PARTICIPANT by the caller (cmoonRaidSocket.js's closeRound) rather than once for the whole
+  // round — unlike the boss, which has exactly one element, different party members can have
+  // chosen entirely different ones, so the same boss attack can be elementally super-effective
+  // against one participant and ordinary against another in the SAME round. Both default to 100
+  // (no change) via the destructure below, same as resolveRound's own defaults.
+  const perParticipant = participants.map(({
+    userId, action, hpRemaining, maxHp,
+    playerToEnemyElementalPercent = 100, enemyToPlayerElementalPercent = 100,
+  }) => {
     if (!isKnownAction(action)) throw new Error(`Invalid action for ${userId}: ${action}`)
     // enemyMember.attackAccuracyPercent (see that column's own schema comment) is rolled
     // INDEPENDENTLY per participant here — the boss's one shared action this round can land on
@@ -299,8 +309,8 @@ export function resolveRaidRound({ enemyAction, enemyMember, participants, party
     // critChanceFromPercent is the enemy's own attack landing critically against A player;
     // critChanceAgainstPercent is a player's attack landing critically against the enemy — same
     // naming as the solo battle, see CMoonEnemyMember's own schema comment on these columns.
-    const { damage: playerDamageBase, isCrit: playerCrit } = rollHitDamage(playerHit, enemyMember.critChanceFromPercent, enemyMember.baseDamage)
-    const { damage: enemyDamageBase, isCrit: enemyCrit } = rollHitDamage(enemyHit, enemyMember.critChanceAgainstPercent)
+    const { damage: playerDamageBase, isCrit: playerCrit } = rollHitDamage(playerHit, enemyMember.critChanceFromPercent, enemyMember.baseDamage, enemyToPlayerElementalPercent)
+    const { damage: enemyDamageBase, isCrit: enemyCrit } = rollHitDamage(enemyHit, enemyMember.critChanceAgainstPercent, NORMAL_HIT_DAMAGE, playerToEnemyElementalPercent)
     // See this function's own header comment on why tauntedUserId joins partyShielded here —
     // everyone but the named taunter is protected exactly as if the whole party were shielded.
     const protectedFromHit = partyShielded || (tauntedUserId != null && userId !== tauntedUserId)

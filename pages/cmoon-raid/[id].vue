@@ -16,7 +16,14 @@
               <span v-else class="text-gray-400 text-[10px]">No art</span>
             </div>
             <div class="min-w-0">
-              <h1 class="font-bold text-lg break-words">{{ raid.enemyName }}</h1>
+              <h1 class="font-bold text-lg break-words">
+                {{ raid.enemyName }}
+                <span
+                  v-if="raid.enemyElementName"
+                  class="cr-element-badge"
+                  :style="{ backgroundColor: raid.enemyElementColor || '#555' }"
+                >{{ raid.enemyElementName }}</span>
+              </h1>
               <p class="text-xs text-gray-500">
                 Raid boss · {{ raid.participants.length }}/{{ raid.maxParticipants }} joined
                 <span v-if="raid.isPrivate"> · 🔒 Private</span>
@@ -1286,6 +1293,21 @@ onUnmounted(() => {
   font-weight: 800;
   letter-spacing: 0.03em;
   animation: cr-crit-pop 0.35s ease-out;
+}
+
+/* Element badge next to the boss's name — color is admin-assigned per CMoonElement, text always
+   white since admins pick arbitrary hex values and a fixed light color reads reliably across them. */
+.cr-element-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 10px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  vertical-align: middle;
+  color: #fff;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.35);
 }
 
 .cr-reveal-enter-active, .cr-reveal-leave-active { transition: opacity 0.2s ease; }

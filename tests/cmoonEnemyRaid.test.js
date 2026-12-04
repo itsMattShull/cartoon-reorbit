@@ -519,6 +519,50 @@ test('resolveRaidRound: partyShielded still protects everyone, including a non-t
   }
 })
 
+// ── Per-participant elemental multipliers ───────────────────────────────────────────────────────
+test('resolveRaidRound: enemyToPlayerElementalPercent/playerToEnemyElementalPercent are resolved INDEPENDENTLY per participant', () => {
+  const heavyEnemy = { ...baseEnemyMember, baseDamage: 10, critChanceFromPercent: 0 }
+  const bigHp = 1000
+  const participants = [
+    { userId: 'boosted', action: 'BLOCK_LOW', hpRemaining: bigHp, maxHp: bigHp, enemyToPlayerElementalPercent: 200 },
+    { userId: 'plain', action: 'BLOCK_LOW', hpRemaining: bigHp, maxHp: bigHp },
+  ]
+  let sawBoostedHit = false
+  let sawPlainHit = false
+  for (let i = 0; i < 100; i++) {
+    const result = resolveRaidRound({ enemyAction: 'ATTACK_HIGH', enemyMember: heavyEnemy, participants })
+    for (const p of result.perParticipant) {
+      if (!p.playerHit) continue
+      if (p.userId === 'boosted') { sawBoostedHit = true; assert.equal(p.playerDamage, 20) }
+      else { sawPlainHit = true; assert.equal(p.playerDamage, 10) }
+    }
+  }
+  assert.equal(sawBoostedHit, true)
+  assert.equal(sawPlainHit, true)
+})
+
+test('resolveRaidRound: playerToEnemyElementalPercent scales a participant\'s own damage dealt to the boss', () => {
+  const participants = [{ userId: 'a', action: 'ATTACK_HIGH', hpRemaining: PLAYER_MAX_HP, maxHp: PLAYER_MAX_HP, playerToEnemyElementalPercent: 300 }]
+  let sawAHit = false
+  for (let i = 0; i < 100; i++) {
+    const result = resolveRaidRound({ enemyAction: 'ATTACK_LOW', enemyMember: baseEnemyMember, participants })
+    const [p] = result.perParticipant
+    if (p.enemyHit) { sawAHit = true; assert.equal(p.enemyDamage, NORMAL_HIT_DAMAGE * 3) }
+  }
+  assert.equal(sawAHit, true)
+})
+
+test('resolveRaidRound: omitting elemental percents on a participant defaults to 100 (no change)', () => {
+  const participants = [{ userId: 'a', action: 'ATTACK_HIGH', hpRemaining: PLAYER_MAX_HP, maxHp: PLAYER_MAX_HP }]
+  let sawAHit = false
+  for (let i = 0; i < 50; i++) {
+    const result = resolveRaidRound({ enemyAction: 'ATTACK_LOW', enemyMember: baseEnemyMember, participants })
+    const [p] = result.perParticipant
+    if (p.enemyHit) { sawAHit = true; assert.equal(p.enemyDamage, NORMAL_HIT_DAMAGE) }
+  }
+  assert.equal(sawAHit, true)
+})
+
 // ── enemyMember.attackAccuracyPercent (see that column's own schema comment) ───────────────────
 test('resolveRaidRound: attackAccuracyPercent 0 means the boss\'s attack always misses a participant it would otherwise hit', () => {
   const participants = [{ userId: 'a', action: 'BLOCK_LOW', hpRemaining: PLAYER_MAX_HP, maxHp: PLAYER_MAX_HP }] // wrong lane -- would land

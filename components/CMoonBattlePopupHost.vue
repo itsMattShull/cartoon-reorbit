@@ -31,6 +31,7 @@
           <h2 id="cbp-title" class="cbp-title">
             {{ enemy?.name || 'An enemy appears!' }}
             <span v-if="enemy?.rank" class="cbp-rank-badge" :class="'cbp-rank-' + enemy.rank">{{ RANK_LABELS[enemy.rank] }}</span>
+            <span v-if="enemy?.elementName" class="cbp-element-badge" :style="{ backgroundColor: enemy.elementColor || '#555' }">{{ enemy.elementName }}</span>
           </h2>
           <p class="cbp-sub">
             {{ enemy?.faction?.name ? `${enemy.faction.name} · ` : '' }}
@@ -72,6 +73,8 @@
             :enemy-name="battle?.enemy?.name"
             :enemy-rank="battle?.enemy?.rank"
             :enemy-image-path="battle?.enemy?.imagePath"
+            :element-name="battle?.enemy?.elementName"
+            :element-color="battle?.enemy?.elementColor"
             :enemy-max-hp="battle?.enemy?.maxHp"
             :enemy-hp-remaining="battle?.enemyHpRemaining"
             :player-hp-remaining="battle?.playerHpRemaining ?? 0"
@@ -1045,6 +1048,21 @@ watch(() => route.path, maybeCheck)
 .cbp-rank-ENFORCER { background: #1d4ed8; color: #dbeafe; }
 .cbp-rank-UNDERBOSS { background: #7e22ce; color: #f3e8ff; }
 .cbp-rank-FINAL_BOSS { background: #b91c1c; color: #fee2e2; }
+
+/* Element badge on the OFFER screen — mirrors CMoonBattleCard.vue's own .cbc-element-badge
+   (the FIGHT/RESULT screens render through that shared component instead). */
+.cbp-element-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 10px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  vertical-align: middle;
+  color: #fff;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.35);
+}
 
 /* ── Special attack button ────────────────────────────────────────────────────────────────
    Dormant (flat, muted) until charged, then lights up gold/epic. --cbp-special-fill (set inline

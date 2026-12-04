@@ -50,6 +50,9 @@ export default defineEventHandler(async (event) => {
       // When non-empty, these ALWAYS win over the faction's shared specialAttack (see
       // pickEnemySpecialAttack in cmoonEnemyBattle.js).
       specialAttacks: { orderBy: { sortOrder: 'asc' }, include: { specialAttack: { select: { id: true, name: true } } } },
+      // This member's own cMoon Element — name/color only, the picker/ID-card list needs nothing
+      // else (see CMoonEnemyMember.elementId's own schema comment).
+      element: { select: { id: true, name: true, color: true } },
     },
   })
 
@@ -71,6 +74,9 @@ export default defineEventHandler(async (event) => {
       critChanceFromPercent: m.critChanceFromPercent,
       attackAccuracyPercent: m.attackAccuracyPercent,
       baseDamage: m.baseDamage,
+      elementId: m.elementId,
+      elementName: m.element?.name || null,
+      elementColor: m.element?.color || null,
       attackChancePercent: m.attackChancePercent,
       pityThreshold: m.pityThreshold,
       firstWinBonusPoints: m.firstWinBonusPoints,

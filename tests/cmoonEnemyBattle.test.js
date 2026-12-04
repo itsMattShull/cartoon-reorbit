@@ -8,7 +8,7 @@ import {
   SPECIAL_ACTION, PARALYZED_ACTION, HIT_STREAK_THRESHOLD, isValidPlayerSubmittedAction,
   isAttack, isBlock, STARTING_STAMINA, pickEffectiveSpecialAttack,
   pickWeightedSpecialAttack, pickEnemySpecialAttack, enemySpecialAttackRequiredHitStreak,
-  rollCatchAttempt,
+  rollCatchAttempt, resolveElementalMultiplierPercent,
 } from '../server/utils/cmoonEnemyBattle.js'
 
 const baseEnemyMember = { critChanceAgainstPercent: 0, critChanceFromPercent: 0, maxHp: 5 }
@@ -70,6 +70,41 @@ test('resolveRound: a custom enemyMember.baseDamage sets the enemy\'s landed-hit
     }
     // The player's own damage against the enemy is untouched by the enemy's baseDamage.
     if (result.roundEntry.enemyHit) assert.equal(result.roundEntry.enemyDamage, NORMAL_HIT_DAMAGE)
+  }
+  assert.equal(sawAHit, true)
+})
+
+test('resolveRound: enemyToPlayerElementalPercent scales the enemy\'s own landed-hit damage against the player', () => {
+  const heavyEnemy = { ...baseEnemyMember, baseDamage: 10, critChanceFromPercent: 0 }
+  let sawAHit = false
+  for (let i = 0; i < 200; i++) {
+    const bigHp = 1000
+    const result = resolveRound({
+      playerAction: 'BLOCK_HIGH', enemyMember: heavyEnemy, playerHpRemaining: bigHp, playerMaxHp: bigHp,
+      enemyToPlayerElementalPercent: 150,
+    })
+    if (result.newPlayerHp < bigHp) { sawAHit = true; assert.equal(bigHp - result.newPlayerHp, 15) }
+  }
+  assert.equal(sawAHit, true)
+})
+
+test('resolveRound: playerToEnemyElementalPercent scales the player\'s own landed-hit damage against the enemy', () => {
+  let sawAHit = false
+  for (let i = 0; i < 200; i++) {
+    const result = resolveRound({
+      playerAction: 'ATTACK_HIGH', enemyMember: baseEnemyMember, playerHpRemaining: PLAYER_MAX_HP, playerMaxHp: PLAYER_MAX_HP,
+      playerToEnemyElementalPercent: 300,
+    })
+    if (result.roundEntry.enemyHit) { sawAHit = true; assert.equal(result.roundEntry.enemyDamage, NORMAL_HIT_DAMAGE * 3) }
+  }
+  assert.equal(sawAHit, true)
+})
+
+test('resolveRound: omitting either elemental percent defaults to 100 (no change)', () => {
+  let sawAHit = false
+  for (let i = 0; i < 100; i++) {
+    const result = resolveRound({ playerAction: 'ATTACK_HIGH', enemyMember: baseEnemyMember, playerHpRemaining: PLAYER_MAX_HP, playerMaxHp: PLAYER_MAX_HP })
+    if (result.roundEntry.enemyHit) { sawAHit = true; assert.equal(result.roundEntry.enemyDamage, NORMAL_HIT_DAMAGE) }
   }
   assert.equal(sawAHit, true)
 })
@@ -245,6 +280,77 @@ test('rollHitDamage: a custom baseDamage is used for a normal hit, and doubled f
 
 test('rollHitDamage: a miss never deals damage regardless of baseDamage', () => {
   assert.deepEqual(rollHitDamage(false, 100, 40), { damage: 0, isCrit: false })
+})
+
+// ── elementalMultiplierPercent (4th param) ──────────────────────────────────────────────────────
+test('rollHitDamage: elementalMultiplierPercent of 100 (or omitted) changes nothing', () => {
+  assert.deepEqual(rollHitDamage(true, 0, 10, 100), { damage: 10, isCrit: false })
+  assert.deepEqual(rollHitDamage(true, 0, 10), { damage: 10, isCrit: false })
+})
+
+test('rollHitDamage: elementalMultiplierPercent scales the FINAL damage, after crit doubling', () => {
+  assert.deepEqual(rollHitDamage(true, 0, 10, 150), { damage: 15, isCrit: false })
+  assert.deepEqual(rollHitDamage(true, 100, 10, 150), { damage: 30, isCrit: true }) // (10*2)*1.5
+})
+
+test('rollHitDamage: elementalMultiplierPercent rounds to the nearest whole number and floors at 0', () => {
+  assert.deepEqual(rollHitDamage(true, 0, 1, 150), { damage: 2, isCrit: false }) // 1.5 -> 2
+  assert.deepEqual(rollHitDamage(true, 0, 1, 10), { damage: 0, isCrit: false }) // 0.1 -> 0, floored not negative
+})
+
+test('rollHitDamage: a miss never deals damage regardless of elementalMultiplierPercent', () => {
+  assert.deepEqual(rollHitDamage(false, 0, 10, 500), { damage: 0, isCrit: false })
+})
+
+// ── resolveElementalMultiplierPercent ───────────────────────────────────────────────────────────
+test('resolveElementalMultiplierPercent: 100 (no effect) when either side has no element', () => {
+  assert.equal(resolveElementalMultiplierPercent({ attackerElementId: null, attackerMatchups: [], defenderElementId: 'fire', defenderMatchups: [] }), 100)
+  assert.equal(resolveElementalMultiplierPercent({ attackerElementId: 'water', attackerMatchups: [], defenderElementId: null, defenderMatchups: [] }), 100)
+  assert.equal(resolveElementalMultiplierPercent({ attackerElementId: null, attackerMatchups: [], defenderElementId: null, defenderMatchups: [] }), 100)
+})
+
+test('resolveElementalMultiplierPercent: 100 when both elements exist but neither has a matching matchup row', () => {
+  assert.equal(resolveElementalMultiplierPercent({
+    attackerElementId: 'fire', attackerMatchups: [{ otherElementId: 'grass', kind: 'STRONG_AGAINST', value: 150 }],
+    defenderElementId: 'water', defenderMatchups: [],
+  }), 100)
+})
+
+test('resolveElementalMultiplierPercent: uses only the attacker\'s own STRONG_AGAINST row when the defender has no WEAK_TO row', () => {
+  assert.equal(resolveElementalMultiplierPercent({
+    attackerElementId: 'fire', attackerMatchups: [{ otherElementId: 'grass', kind: 'STRONG_AGAINST', value: 150 }],
+    defenderElementId: 'grass', defenderMatchups: [],
+  }), 150)
+})
+
+test('resolveElementalMultiplierPercent: uses only the defender\'s own WEAK_TO row when the attacker has no STRONG_AGAINST row', () => {
+  assert.equal(resolveElementalMultiplierPercent({
+    attackerElementId: 'fire', attackerMatchups: [],
+    defenderElementId: 'grass', defenderMatchups: [{ otherElementId: 'fire', kind: 'WEAK_TO', value: 150 }],
+  }), 150)
+})
+
+test('resolveElementalMultiplierPercent: composes BOTH matchups multiplicatively when both exist, rather than capping at either', () => {
+  assert.equal(resolveElementalMultiplierPercent({
+    attackerElementId: 'fire', attackerMatchups: [{ otherElementId: 'grass', kind: 'STRONG_AGAINST', value: 150 }],
+    defenderElementId: 'grass', defenderMatchups: [{ otherElementId: 'fire', kind: 'WEAK_TO', value: 150 }],
+  }), 225) // 150% * 150% = 225%
+})
+
+test('resolveElementalMultiplierPercent: a STRONG_AGAINST row on the WRONG element id (not the defender\'s) is ignored', () => {
+  assert.equal(resolveElementalMultiplierPercent({
+    attackerElementId: 'fire', attackerMatchups: [{ otherElementId: 'water', kind: 'STRONG_AGAINST', value: 150 }],
+    defenderElementId: 'grass', defenderMatchups: [],
+  }), 100)
+})
+
+test('resolveElementalMultiplierPercent: a STRONG_AGAINST row targeting the right element but wrong kind (WEAK_TO instead) does not count as strong', () => {
+  // Fire is itself WEAK_TO Grass (an odd admin choice, but valid) -- this must not be read as
+  // Fire being STRONG_AGAINST Grass just because the otherElementId matches.
+  assert.equal(resolveElementalMultiplierPercent({
+    attackerElementId: 'fire', attackerMatchups: [{ otherElementId: 'grass', kind: 'WEAK_TO', value: 150 }],
+    defenderElementId: 'grass', defenderMatchups: [],
+  }), 100)
 })
 
 test('rollEnemyRewards: a 100% chance row always hits, a 0% row never does', () => {

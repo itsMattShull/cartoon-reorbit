@@ -476,6 +476,13 @@ export function parseMemberBody(body, existing) {
   const baseDamage = body?.baseDamage === undefined
     ? (existing ? existing.baseDamage : BASE_DAMAGE_DEFAULT)
     : toNumber(body.baseDamage)
+  // This enemy's own cMoon Element — see CMoonEnemyMember.elementId's own schema comment. Same
+  // nullable-FK shape as overrideMapId below: absent/null/'' clears it, a non-empty string sets
+  // it (re-checked actually exists by the calling endpoint, same "this file is DB-free" stance
+  // every other FK field here already takes).
+  const elementId = body?.elementId === undefined
+    ? (existing ? (existing.elementId ?? null) : null)
+    : toOptionalId(body.elementId)
   const attackChancePercent = body?.attackChancePercent === undefined
     ? (existing ? existing.attackChancePercent : ATTACK_CHANCE_DEFAULT)
     : toNumber(body.attackChancePercent)
@@ -651,6 +658,9 @@ export function parseMemberBody(body, existing) {
   if (windUpEnabled === null) {
     return { ok: false, message: 'windUpEnabled must be true or false' }
   }
+  if (elementId === undefined) {
+    return { ok: false, message: 'elementId must be a string id' }
+  }
   if (overrideMapId === undefined) {
     return { ok: false, message: 'overrideMapId must be a string id' }
   }
@@ -722,7 +732,7 @@ export function parseMemberBody(body, existing) {
     ok: true,
     data: {
       factionId, name, maxHp, battleMode, rank, minPriorDefeats, occurrencePercent, cMoonPointsReward,
-      critChanceAgainstPercent, critChanceFromPercent, attackAccuracyPercent, baseDamage, attackChancePercent, pityThreshold, firstWinBonusPoints,
+      critChanceAgainstPercent, critChanceFromPercent, attackAccuracyPercent, baseDamage, elementId, attackChancePercent, pityThreshold, firstWinBonusPoints,
       active, sortOrder,
       isRaidBoss, raidAnnouncementText, raidOneTime, raidCooldownMinutes, maxParticipants, raidRoundLimit, windUpEnabled, overrideMapId,
       catchable, catchRatePercent,

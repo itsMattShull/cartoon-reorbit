@@ -973,6 +973,17 @@ model User {
   chosenSpecialAttackId String?
   chosenSpecialAttack   CMoonSpecialAttack? @relation(fields: [chosenSpecialAttackId], references: [id], onDelete: SetNull)
 
+  // This player's own pick of cMoon Element (see CMoonElement's own schema comment) — purely an
+  // individual preference, unlike chosenSpecialAttackId above there is no cMoon-level default to
+  // fall back to; a player with no choice simply has no elemental bonus/penalty either way (every
+  // lookup against a null elementId is a no-op, see resolveElementalMultiplierPercent in
+  // server/utils/cmoonEnemyBattle.js). Only takes effect while the target element still has
+  // CMoonElement.playerChoice = true (re-checked live, never trusted from this stale FK alone —
+  // see choose-element.post.js). onDelete: SetNull for the same "cosmetic/gameplay preference, not
+  // an economically consequential grant" reasoning chosenSpecialAttackId's own comment gives.
+  chosenElementId String?
+  chosenElement   CMoonElement? @relation(fields: [chosenElementId], references: [id], onDelete: SetNull)
+
   cZones                      CZone[]
   clashDecks                  ClashDeck[]
   logins                      LoginLog[]
@@ -7511,6 +7522,84 @@ model CMoonSpecialAttack {
   enemyMemberLinks CMoonEnemyMemberSpecialAttack[]
 }
 
+// A reusable "typing" catalog (Fire/Water/Grass-style) for cMoon combat. An element has no
+// mechanical effect on its own — it only does anything once admin-authored CMoonElementMatchup
+// rows connect it to OTHER elements it deals bonus damage to ("strong against") or takes bonus
+// damage from ("weak to"), each with its own admin-editable percent. Assignable to a
+// CMoonEnemyMember (its own elementId) and, independently, to a player via User.chosenElementId
+// (gated by playerChoice below) — these are two entirely separate assignment points, resolved
+// against each other at damage-roll time by resolveElementalMultiplierPercent
+// (server/utils/cmoonEnemyBattle.js). Shown on an enemy's own ID card as a small badge using
+// `color` below, same "admin picks the color, the UI just renders it" convention CMoon.color
+// already uses for team identity.
+model CMoonElement {
+  id   String @id @default(uuid())
+  name String @unique
+  // Hex color (e.g. "#e67e22") for this element's ID-card badge — validated in
+  // isValidElementColor (server/utils/cmoonElement.js), same "admin picks any color" freedom
+  // CMoon.color already has, just scoped to elements instead of teams.
+  color String
+  // Lets a player pick THIS element for themselves (see User.chosenElementId) — off by default so
+  // shipping a freshly-created element never changes what's selectable until an admin opts it in,
+  // same stance CMoonSpecialAttack.playerChoice already takes for special attacks.
+  playerChoice Boolean @default(false)
+  // Display-order only (admin list + the player's own picker) — no gameplay meaning.
+  sortOrder    Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // This element's OWN weak-to/strong-against rows (the "elementId" side of each matchup) — see
+  // CMoonElementMatchup's own schema comment for why these are deliberately NOT auto-symmetric
+  // with the matching element's own rows.
+  matchupsFrom CMoonElementMatchup[] @relation("ElementMatchupSelf")
+  // Rows where SOME OTHER element named this one as its own weak-to/strong-against target —
+  // needed so deleting this element can cascade those rows too (see CMoonElementMatchup's own
+  // onDelete), never read directly by the damage-roll math itself (that only ever walks
+  // matchupsFrom, off whichever element is actually attacking or defending).
+  matchupsTo   CMoonElementMatchup[] @relation("ElementMatchupOther")
+  chosenByUsers User[]
+  enemyMembers  CMoonEnemyMember[]
+
+  @@index([sortOrder])
+}
+
+enum CMoonElementMatchupKind {
+  // THIS element (elementId) takes bonus damage FROM otherElementId — read when otherElementId is
+  // the ATTACKER and elementId is the DEFENDER.
+  WEAK_TO
+  // THIS element (elementId) deals bonus damage TO otherElementId — read when elementId is the
+  // ATTACKER and otherElementId is the DEFENDER.
+  STRONG_AGAINST
+}
+
+// One admin-authored matchup fact, FROM elementId's own point of view, TOWARD otherElementId.
+// Deliberately NOT auto-symmetric: configuring "Fire is STRONG_AGAINST Grass" does not also
+// create "Grass is WEAK_TO Fire" — an admin who wants both effects adds both rows (with their own
+// independent values), and resolveElementalMultiplierPercent composes WHICHEVER of the two
+// matchups (attacker's STRONG_AGAINST, defender's WEAK_TO) actually exist, multiplicatively, so
+// one row, the other, both, or neither all produce a sensible result. `value` is a percent of
+// normal damage (100 = no change) — stored per row rather than reusing CMoonSpecialAttack's
+// reflectPercent-style single shared constant, since each pairing is its own admin call.
+model CMoonElementMatchup {
+  id             String                   @id @default(uuid())
+  elementId      String
+  element        CMoonElement             @relation("ElementMatchupSelf", fields: [elementId], references: [id], onDelete: Cascade)
+  otherElementId String
+  otherElement   CMoonElement             @relation("ElementMatchupOther", fields: [otherElementId], references: [id], onDelete: Cascade)
+  kind           CMoonElementMatchupKind
+  // Percent of normal damage — 1-500, same generous-but-bounded range CMoonSpecialAttack.
+  // reflectPercent already uses for "can genuinely punish harder than a normal hit, not just
+  // cancel it out."
+  value     Int
+  createdAt DateTime @default(now())
+
+  // At most one WEAK_TO row and one STRONG_AGAINST row per (element, other element) pair — a
+  // second admin attempt to add the same kind again is an update, not a duplicate; see that
+  // endpoint's own P2002 handling.
+  @@unique([elementId, otherElementId, kind])
+  @@index([otherElementId])
+}
+
 enum CMoonEnemyMapAnimation {
   GLOW
   SMOKE
@@ -7758,6 +7847,17 @@ model CMoonEnemyMember {
   // applies to THIS enemy's own attack landing on the player — never to the player's own damage
   // against the enemy, which is unaffected and still flat 1/2.
   baseDamage               Int                  @default(1)
+  // This enemy's own cMoon Element (see CMoonElement's own schema comment) — shown on its ID card
+  // alongside the element's admin-assigned color, and read by resolveElementalMultiplierPercent
+  // (server/utils/cmoonEnemyBattle.js) on EVERY damage roll either direction, in both a solo
+  // battle (action.post.js) and a raid (cmoonRaidSocket.js) — never in PvP, which has no NPC
+  // enemy for an element to even apply to. Null (the default) means this enemy has no element at
+  // all: every matchup lookup against a null elementId is a no-op, so shipping this column
+  // changes nothing until an admin assigns one. onDelete: SetNull, same "cosmetic/gameplay
+  // preference, not an economically consequential grant" reasoning CMoonSpecialAttack's own
+  // relation on this model takes.
+  elementId                String?
+  element                  CMoonElement?        @relation(fields: [elementId], references: [id], onDelete: SetNull)
   // Whether a "Throw Pokeball" special attack (CMoonSpecialAttack.effectType = CATCH_ATTEMPT) can
   // actually capture THIS member — SOLO BATTLES ONLY, same scope note as pityThreshold/
   // firstWinBonusPoints above (a raid/PvP context never reads either of these two columns at

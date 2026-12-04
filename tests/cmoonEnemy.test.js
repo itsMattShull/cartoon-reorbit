@@ -1172,3 +1172,29 @@ test('parseMemberBody: an update with no epic-feel fields in the body keeps the 
   assert.equal(result.data.raidPhasesEnabled, true)
   assert.equal(result.data.raidPhaseAttackChanceStep, 25)
 })
+
+// ── elementId ────────────────────────────────────────────────────────────────────────────────
+test('parseMemberBody: elementId defaults to null on create when omitted', () => {
+  const result = parseMemberBody(baseMemberBody, undefined)
+  assert.equal(result.ok, true)
+  assert.equal(result.data.elementId, null)
+})
+
+test('parseMemberBody: accepts an explicit elementId', () => {
+  const result = parseMemberBody({ ...baseMemberBody, elementId: 'fire-id' }, undefined)
+  assert.equal(result.ok, true)
+  assert.equal(result.data.elementId, 'fire-id')
+})
+
+test('parseMemberBody: absent/null/empty-string elementId all clear it to null', () => {
+  const existing = { ...baseMemberBody, rank: 'GOON', active: true, sortOrder: 0, critChanceAgainstPercent: 0, critChanceFromPercent: 0, attackAccuracyPercent: 100, baseDamage: 1, elementId: 'fire-id' }
+  assert.equal(parseMemberBody({ elementId: null }, existing).data.elementId, null)
+  assert.equal(parseMemberBody({ elementId: '' }, existing).data.elementId, null)
+  // Omitted entirely -> keeps the existing value, same "undefined means unchanged" convention
+  // every other field here follows.
+  assert.equal(parseMemberBody({ name: 'Renamed' }, existing).data.elementId, 'fire-id')
+})
+
+test('parseMemberBody: rejects a non-string, non-nullish elementId', () => {
+  assert.equal(parseMemberBody({ ...baseMemberBody, elementId: 42 }, undefined).ok, false)
+})

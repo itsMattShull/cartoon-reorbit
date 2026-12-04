@@ -24,6 +24,8 @@
           :enemy-name="enemy.name"
           :enemy-rank="enemy.rank"
           :enemy-image-path="enemy.imagePath"
+          :element-name="enemy.elementName"
+          :element-color="enemy.elementColor"
           :enemy-max-hp="enemy.maxHp"
           :enemy-hp-remaining="state.enemyHpRemaining"
           :player-hp-remaining="state.playerHpRemaining"

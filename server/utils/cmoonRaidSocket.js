@@ -84,7 +84,14 @@ import {
   buildGrantableReward, isValidPlayerSubmittedAction, rollEnemyAction, rollEnemyRewards,
   SPECIAL_ACTION, PARALYZED_ACTION, HIT_STREAK_THRESHOLD, mergeTauntPools,
   pickEffectiveSpecialAttack, SPECIAL_ATTACK_SELECT, pickWeightedSpecialAttack,
+  pickEffectiveElement, resolveElementalMultiplierPercent,
 } from './cmoonEnemyBattle.js'
+
+// Selected on both the boss's own element (cmoonraid:start) and each participant's own
+// chosenElement (loadParticipantProfile) — just otherElementId/kind/value, the only shape
+// resolveElementalMultiplierPercent ever reads, same "plain data in, plain data out" stance this
+// whole combat-math pipeline already takes.
+const ELEMENT_MATCHUPS_SELECT = { select: { otherElementId: true, kind: true, value: true } }
 import { resolveMemberSoundPaths, RAID_ROUND_LIMIT_MIN, RAID_ROUND_LIMIT_MAX } from './cmoonEnemy.js'
 import { resolveMapForRaid } from './cmoonEnemyMap.js'
 import { markEnemyOfferAccepted } from './cmoonEnemyAnalytics.js'
@@ -326,6 +333,11 @@ function publicRaidView(raid) {
     startedAt: raid.startedAt,
     enemyName: raid.enemyName,
     enemyImagePath: raid.enemyImagePath,
+    // The boss's own cMoon Element badge (see CMoonElement's own schema comment) — name/color
+    // only, for the ID-card display; null for a boss with none assigned, same as every other
+    // optional cosmetic field here.
+    enemyElementName: raid.enemyStats.elementName || null,
+    enemyElementColor: raid.enemyStats.elementColor || null,
     // Snapshotted once at creation (see the `raid` object's own shape comment below) — six
     // optional battle sounds (already resolved against the faction's own defaults, see
     // resolveMemberSoundPaths) plus the faction's looping battle music, so the raid page can give
@@ -582,15 +594,18 @@ async function loadParticipantProfile(userId, cMoonId) {
       where: { id: cMoonId },
       select: { id: true, name: true, color: true, avatarPath: true, specialAttack: true, isPrestigeCMoon: true },
     }),
-    // Also selects chosenSpecialAttack here (merged into the SAME User row lookup rather than a
-    // second findUnique via resolveEffectiveSpecialAttack in cmoon.js) — one query per
-    // participant on every raid join/start instead of two.
+    // Also selects chosenSpecialAttack/chosenElement here (merged into the SAME User row lookup
+    // rather than separate findUniques) — one query per participant on every raid join/start
+    // instead of two or three.
     db.user.findUnique({
       where: { id: userId },
       select: {
         currentCMoonRank: { select: { name: true, cMoonId: true, tierId: true, tier: { select: { name: true } } } },
         chosenSpecialAttack: { select: SPECIAL_ATTACK_SELECT },
         prestigeLevel: true,
+        // `playerChoice` selected so pickEffectiveElement can re-validate it live below, same
+        // stance chosenSpecialAttack's own playerChoice re-check already takes.
+        chosenElement: { select: { id: true, playerChoice: true, matchupsFrom: ELEMENT_MATCHUPS_SELECT } },
       },
     }),
     loadRankTiers().catch(() => []),
@@ -607,6 +622,12 @@ async function loadParticipantProfile(userId, cMoonId) {
   // assigned special, exactly like the solo battle now resolves it (see pickEffectiveSpecialAttack
   // in server/utils/cmoonEnemyBattle.js). Snapshotted once here, same as the rest of this profile.
   const specialAttack = pickEffectiveSpecialAttack(user?.chosenSpecialAttack, cMoon.specialAttack)
+  // This participant's own effective cMoon Element — their own chosen one if it's still
+  // playerChoice-enabled, else none at all (see pickEffectiveElement's own comment on why there
+  // is no cMoon-level fallback the way specialAttack has one). Snapshotted once here, same as
+  // the rest of this profile, so a mid-raid change to the player's own choice never retroactively
+  // changes an already-joined raid's math.
+  const effectiveElement = pickEffectiveElement(user?.chosenElement)
   return {
     cMoonId: cMoon.id,
     cMoonName: cMoon.name,
@@ -627,6 +648,8 @@ async function loadParticipantProfile(userId, cMoonId) {
     rankTierLevel: rank ? rankTierLevel(tiers, rank.tierId) : 0,
     rankTierCount: tiers.length,
     specialAttack: specialAttack || null,
+    elementId: effectiveElement?.id || null,
+    elementMatchups: effectiveElement?.matchupsFrom || [],
   }
 }
 
@@ -687,6 +710,11 @@ function addParticipant(raid, { userId, username, isInitiator, maxHp, profile = 
     cMoonIsPrestige: false, prestigeLevel: 0,
     rankName: null, rankTierName: null, rankTierLevel: 0, rankTierCount: 0,
     specialAttack: null,
+    // This participant's own effective cMoon Element (see loadParticipantProfile's own comment) —
+    // null/[] here is the correct default for a profile that somehow carries neither (never
+    // expected once this feature ships, same defensive-default stance every other field above
+    // already takes).
+    elementId: null, elementMatchups: [],
     ...(profile || {}),
   })
   raidByUser.set(userId, raid.id)
@@ -1083,10 +1111,23 @@ async function closeRound(io, raid) {
     const { enemyAction, perParticipant, enemyDamageDealt } = resolveRaidRound({
       enemyAction: effectiveEnemyAction,
       enemyMember: raid.enemyStats,
+      // playerToEnemyElementalPercent/enemyToPlayerElementalPercent (see resolveRaidRound's own
+      // comment) are resolved HERE, per participant, rather than once for the whole round — the
+      // boss has exactly one element (raid.enemyStats), but different party members can have
+      // chosen entirely different ones, so the same boss attack can land harder on one
+      // participant than another in the very same round.
       participants: alive.map(p => ({
         userId: p.userId,
         action: partyParalyzedThisRound ? PARALYZED_ACTION : p.pendingAction,
         hpRemaining: p.hpRemaining, maxHp: p.maxHp,
+        playerToEnemyElementalPercent: resolveElementalMultiplierPercent({
+          attackerElementId: p.elementId, attackerMatchups: p.elementMatchups,
+          defenderElementId: raid.enemyStats.elementId, defenderMatchups: raid.enemyStats.elementMatchups,
+        }),
+        enemyToPlayerElementalPercent: resolveElementalMultiplierPercent({
+          attackerElementId: raid.enemyStats.elementId, attackerMatchups: raid.enemyStats.elementMatchups,
+          defenderElementId: p.elementId, defenderMatchups: p.elementMatchups,
+        }),
       })),
       // Effective bonus = the permanent component (LOWER_OPPONENT_ATTACK only, stacking) plus
       // whichever attack-raise buff is currently active (RAISE_ALLY_ATTACK, non-stacking, cleared
@@ -1700,7 +1741,12 @@ export async function restoreCMoonRaids() {
     raid.participants = new Map(raid.participants.map(p => ([
       p.userId, {
         hitStreak: 0, specialCharged: false, isCaptain: false, poisonAmount: 0, poisonTurnsRemaining: 0,
-        consecutiveAfkRounds: 0, ...p,
+        consecutiveAfkRounds: 0,
+        // Predates the Element feature -> null/[] is the correct backfill (an old snapshot's
+        // participant never had a chosen element in the first place) — same defensive-default
+        // reasoning every other field in this object already follows.
+        elementId: null, elementMatchups: [],
+        ...p,
         // A snapshot from before cross-cMoon raids has no per-participant special; every member
         // was then on the initiator's cMoon, so theirs IS raid.cMoonSpecialAttack.
         specialAttack: 'specialAttack' in p ? p.specialAttack : (raid.cMoonSpecialAttack ?? null),
@@ -1883,6 +1929,9 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
           // This member's OWN special-attack overrides — when any exist, they ALWAYS win over the
           // faction's shared specialAttack above (see pickRaidEnemySpecialAttack).
           specialAttacks: { include: { specialAttack: true }, orderBy: { sortOrder: 'asc' } },
+          // This boss's own cMoon Element (see CMoonEnemyMember.elementId's own schema comment) —
+          // null unless an admin assigned one.
+          element: { select: { id: true, name: true, color: true, matchupsFrom: ELEMENT_MATCHUPS_SELECT } },
         },
       })
       if (!enemyMember || !enemyMember.active || !enemyMember.faction.active) {
@@ -1967,6 +2016,15 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
           // Display-only for the lobby ("requires N prior wins"); the real gate is re-checked
           // against the database in loadEligibility on every join.
           minPriorDefeats: enemyMember.minPriorDefeats || 0,
+          // This boss's own cMoon Element — name/color are display-only (the ID card badge,
+          // see publicRaidView), elementId/elementMatchups feed closeRound's own
+          // resolveElementalMultiplierPercent call every round. null/[] (an undefined elementId
+          // behaves identically — resolveElementalMultiplierPercent treats either as "no
+          // element") for a boss with none assigned, same as before this feature existed.
+          elementId: enemyMember.element?.id || null,
+          elementName: enemyMember.element?.name || null,
+          elementColor: enemyMember.element?.color || null,
+          elementMatchups: enemyMember.element?.matchupsFrom || [],
         },
         status: 'FORMING', enemyHpRemaining: enemyMember.maxHp, roundNumber: 1,
         currentEnemyAction: null, roundDeadlineAt: null,
