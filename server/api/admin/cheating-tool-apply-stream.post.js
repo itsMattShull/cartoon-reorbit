@@ -2,6 +2,7 @@ import { defineEventHandler, readBody, getRequestHeader, createError, createEven
 import { prisma } from '@/server/prisma'
 import { logAdminChange, buildSeizureAuditPayload } from '@/server/utils/adminChangeLog'
 import { withdrawPendingTradeOffersForUserCtoon } from '@/server/utils/tradeOffer'
+import { getOfficialUsername } from '@/server/utils/systemAccounts'
 
 const FALLBACK_RARITY_PRICES = {
   'Common':       100,
@@ -65,12 +66,13 @@ export default defineEventHandler(async (event) => {
   ;(async () => {
     try {
       // ── 1. Resolve users ────────────────────────────────────────────────
+      const officialUsername = getOfficialUsername()
       const users = await prisma.user.findMany({
-        where: { username: { in: [target, 'CartoonReOrbitOfficial', ...suspects] } },
+        where: { username: { in: [target, officialUsername, ...suspects] } },
         select: { id: true, username: true }
       })
       const idByName = new Map(users.map(u => [u.username, u.id]))
-      const missing = [target, 'CartoonReOrbitOfficial', ...suspects].filter(n => !idByName.has(n))
+      const missing = [target, officialUsername, ...suspects].filter(n => !idByName.has(n))
       if (missing.length) {
         await push({ type: 'error', message: `Unknown username(s): ${missing.join(', ')}` })
         await stream.close()
@@ -78,7 +80,7 @@ export default defineEventHandler(async (event) => {
       }
 
       const targetId   = idByName.get(target)
-      const officialId = idByName.get('CartoonReOrbitOfficial')
+      const officialId = idByName.get(officialUsername)
       const suspectIds = suspects.map(n => idByName.get(n))
       const suspectSet = new Set(suspectIds)
 
@@ -306,7 +308,7 @@ export default defineEventHandler(async (event) => {
           target,
           involvedAccounts: suspects,
           pointsRemoved,
-          pointsRecipient: 'CartoonReOrbitOfficial',
+          pointsRecipient: officialUsername,
           ctoons: transferredCtoons
         })
       })

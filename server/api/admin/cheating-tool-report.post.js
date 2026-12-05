@@ -1,5 +1,6 @@
 import { defineEventHandler, readBody, getRequestHeader, createError } from 'h3'
 import { prisma } from '@/server/prisma'
+import { getOfficialUsername } from '@/server/utils/systemAccounts'
 
 const FALLBACK_RARITY_PRICES = {
   'Common':       100,
@@ -58,7 +59,7 @@ export default defineEventHandler(async (event) => {
   if (!suspects.length) throw createError({ statusCode: 400, statusMessage: 'at least one suspect is required' })
 
   // resolve users
-  const allNames = [target, 'CartoonReOrbitOfficial', ...suspects]
+  const allNames = [target, getOfficialUsername(), ...suspects]
   const users = await prisma.user.findMany({
     where: { username: { in: allNames } },
     select: { id: true, username: true, points: true }

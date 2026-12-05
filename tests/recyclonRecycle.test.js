@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   getCirculatingCount, isRecycleEligible, gridPlacement, resolveDonationMilestones,
-  DEFAULT_RECYCLON_CIRCULATION_FLOOR, CANVAS_W, CANVAS_H, TOON_SIZE
+  resolveMilestoneProgress, DEFAULT_RECYCLON_CIRCULATION_FLOOR, CANVAS_W, CANVAS_H, TOON_SIZE
 } from '../server/utils/recyclonRecycle.js'
 
 test('getCirculatingCount: totalMinted minus recyclonRecycledCount, never negative, tolerates missing fields', () => {
@@ -71,4 +71,18 @@ test('resolveDonationMilestones: zero, negative or non-finite counts/thresholds 
   assert.deepEqual(resolveDonationMilestones(0, [{ threshold: 25 }]), [])
   assert.deepEqual(resolveDonationMilestones(-25, [{ threshold: 25 }]), [])
   assert.deepEqual(resolveDonationMilestones(25, rewards), [])
+})
+
+test('resolveMilestoneProgress: counts full firings and progress toward the next one', () => {
+  assert.deepEqual(resolveMilestoneProgress(0, 25), { timesReached: 0, progress: 0, remaining: 25 })
+  assert.deepEqual(resolveMilestoneProgress(18, 25), { timesReached: 0, progress: 18, remaining: 7 })
+  assert.deepEqual(resolveMilestoneProgress(25, 25), { timesReached: 1, progress: 0, remaining: 25 })
+  assert.deepEqual(resolveMilestoneProgress(63, 25), { timesReached: 2, progress: 13, remaining: 12 })
+})
+
+test('resolveMilestoneProgress: invalid/non-positive thresholds never throw, always zeroed out', () => {
+  assert.deepEqual(resolveMilestoneProgress(10, 0), { timesReached: 0, progress: 0, remaining: 0 })
+  assert.deepEqual(resolveMilestoneProgress(10, -5), { timesReached: 0, progress: 0, remaining: 0 })
+  assert.deepEqual(resolveMilestoneProgress(10, NaN), { timesReached: 0, progress: 0, remaining: 0 })
+  assert.deepEqual(resolveMilestoneProgress(-10, 25), { timesReached: 0, progress: 0, remaining: 25 })
 })

@@ -184,8 +184,9 @@ run('a user who completes every enabled task and has a cMoon advances the streak
   assert.equal(scoreLog.points, REWARD_CMOON_POINTS)
   assert.equal(user.cMoonPoints, REWARD_CMOON_POINTS)
 
-  const claim = await prisma.dailyStreakClaim.findUnique({ where: { userId_streakDay: { userId, streakDay: 1 } } })
+  const claim = await prisma.dailyStreakClaim.findUnique({ where: { userId_boundary: { userId, boundary } } })
   assert.ok(claim)
+  assert.equal(claim.streakDay, 1)
 })
 
 run('a user with no current cMoon still gets every other reward for the day, but silently skips the CMOON_POINTS portion', async () => {
@@ -253,7 +254,7 @@ run('a streak day past maxDay with repeat disabled still advances the counter, b
   assert.equal(user.dailyStreakLastBoundary?.getTime(), boundary.getTime())
   assert.equal(await pointsOf(prisma, userId), startingPoints) // nothing to grant
 
-  const claim = await prisma.dailyStreakClaim.findUnique({ where: { userId_streakDay: { userId, streakDay: maxDay + 1 } } })
+  const claim = await prisma.dailyStreakClaim.findUnique({ where: { userId_boundary: { userId, boundary } } })
   assert.equal(claim, null)
 })
 
@@ -270,7 +271,7 @@ run('running processDailyStreaks twice for the same boundary never double-grants
   assert.equal(await pointsOf(prisma, userId), startingPoints + REWARD_POINTS)
 })
 
-run('the DailyStreakClaim unique constraint blocks a duplicate grant for the same (user, streakDay) even if the per-boundary stamp is lost', async () => {
+run('the DailyStreakClaim unique constraint blocks a duplicate grant for the same (user, boundary) even if the per-boundary stamp is lost', async () => {
   const userId = await mkStreakUser()
 
   await completeTasks(userId)
@@ -282,20 +283,82 @@ run('the DailyStreakClaim unique constraint blocks a duplicate grant for the sam
   // Simulate the per-boundary stamp AND the counter itself reverting to their pre-grant values
   // while the DailyStreakClaim row survives (this can't happen in production -- the claim and
   // the counter bump commit in the very same transaction -- but it's exactly the scenario the
-  // claim's own unique constraint exists to guard against as a backstop): without resetting
-  // dailyStreakCount too, the retry would recompute streakDay as 2, not 1, and never even
-  // reach the existing claim.
+  // claim's own unique constraint exists to guard against as a backstop). This retries the SAME
+  // `now`/boundary, not a later night -- see the cross-night rebuild test below for the case the
+  // claim must NOT block.
   await prisma.user.update({ where: { id: userId }, data: { dailyStreakCount: 0, dailyStreakLastBoundary: null } })
   await processDailyStreaks(now)
 
-  // advanceOneUserStreak recomputes streakDay = dailyStreakCount(0) + 1 = 1 again, collides with
-  // the existing DailyStreakClaim(userId, 1) row, and the WHOLE transaction (claim insert AND the
+  // advanceOneUserStreak retries the SAME boundary, collides with the existing
+  // DailyStreakClaim(userId, boundary) row, and the WHOLE transaction (claim insert AND the
   // counter bump) rolls back together -- so dailyStreakCount stays at its pre-retry value rather
-  // than silently granting the reward a second time.
+  // than silently granting the reward a second time for the same night.
   const afterRetry = await prisma.user.findUnique({ where: { id: userId }, select: { dailyStreakCount: true } })
   assert.equal(afterRetry.dailyStreakCount, 0)
   assert.equal(await pointsOf(prisma, userId), pointsAfterFirst)
 
-  const claims = await prisma.dailyStreakClaim.findMany({ where: { userId, streakDay: 1 } })
+  const claims = await prisma.dailyStreakClaim.findMany({ where: { userId, boundary } })
   assert.equal(claims.length, 1)
+})
+
+run('a player who breaks and rebuilds a streak through a previously-claimed milestone day advances and re-grants, instead of jamming forever', async () => {
+  // Reproduces a real player report: the streak appeared permanently stuck at the same day after
+  // a reset. Night 1 reaches streakDay 1 (REWARD_DAY) and claims its reward normally. The streak
+  // then breaks (simulated directly, same as the reset-on-miss test above) and gets rebuilt on a
+  // GENUINELY LATER night, landing on streakDay 1 again -- a legitimate second visit to the same
+  // cumulative day, which must advance and re-grant, not collide with night 1's claim forever.
+  const userId = await mkStreakUser()
+  const startingPoints = await pointsOf(prisma, userId)
+
+  await completeTasks(userId)
+  await processDailyStreaks(now)
+  const afterNight1 = await prisma.user.findUnique({ where: { id: userId }, select: { dailyStreakCount: true } })
+  assert.equal(afterNight1.dailyStreakCount, 1)
+  assert.equal(await pointsOf(prisma, userId), startingPoints + REWARD_POINTS)
+
+  // The streak breaks (a real miss, or any other reset path) -- genuinely back to 0.
+  await prisma.user.update({ where: { id: userId }, data: { dailyStreakCount: 0, dailyStreakLastBoundary: null, dailyStreakPendingBoundary: null } })
+
+  // A later, distinct night -- its own boundary/morning window, not a retry of night 1's.
+  const asOfNight3 = new Date(now.getTime() + 2 * 24 * 60 * 60 * 1000)
+  const boundaryNight3 = getChicagoDailyBoundary(asOfNight3)
+  const morningWindowStartNight3 = getChicagoMorningWindowStart(new Date(boundaryNight3.getTime() - 1))
+  const evening = new Date(boundaryNight3.getTime() - 60_000)
+  await prisma.pointsLog.create({ data: { userId, points: 500, total: 500, method: 'Daily Login', direction: 'increase', createdAt: evening } })
+  if (thresholds.czoneVisitMaxPerDay > 0) {
+    await prisma.pointsLog.createMany({
+      data: Array.from({ length: thresholds.czoneVisitMaxPerDay }, () => ({ userId, points: 20, total: 20, method: 'cZone Visit', direction: 'increase', createdAt: evening }))
+    })
+  }
+  if (thresholds.dailyPointLimit > 0) {
+    await prisma.gamePointLog.create({ data: { userId, points: thresholds.dailyPointLimit, gameName: null, createdAt: evening } })
+  }
+  if (thresholds.tkoDailyPointLimit > 0) {
+    await prisma.gamePointLog.create({ data: { userId, points: thresholds.tkoDailyPointLimit, gameName: COMBAT_POOL_GAME_NAMES[0], createdAt: evening } })
+  }
+  if (thresholds.winwheelMaxDailySpins > 0) {
+    const morning = new Date(morningWindowStartNight3.getTime() + 60_000)
+    await prisma.wheelSpinLog.createMany({
+      data: Array.from({ length: thresholds.winwheelMaxDailySpins }, () => ({ userId, status: 'completed', result: 'points', createdAt: morning }))
+    })
+  }
+  if (thresholds.lottoCountPerDay > 0) {
+    await prisma.lottoUser.upsert({
+      where: { userId },
+      create: { userId, purchasesToday: thresholds.lottoCountPerDay, lastReset: morningWindowStartNight3 },
+      update: { purchasesToday: thresholds.lottoCountPerDay, lastReset: morningWindowStartNight3 }
+    })
+  }
+
+  await processDailyStreaks(asOfNight3)
+
+  // Before the (userId, boundary) fix, this collided with night 1's DailyStreakClaim(userId,
+  // streakDay=1) row, rolled back the whole transaction, and left dailyStreakCount frozen at 0
+  // forever on every subsequent run.
+  const afterNight3 = await prisma.user.findUnique({ where: { id: userId }, select: { dailyStreakCount: true } })
+  assert.equal(afterNight3.dailyStreakCount, 1, 'must advance again, not jam at the pre-reset value')
+  assert.equal(await pointsOf(prisma, userId), startingPoints + REWARD_POINTS * 2, 'the milestone reward must re-grant on this genuinely later night')
+
+  const claims = await prisma.dailyStreakClaim.findMany({ where: { userId }, orderBy: { boundary: 'asc' } })
+  assert.equal(claims.length, 2, 'one claim per genuinely distinct night, even though both share streakDay 1')
 })

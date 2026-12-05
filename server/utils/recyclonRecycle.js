@@ -90,3 +90,18 @@ export function resolveDonationMilestones(newCount, rewardRows = []) {
     return Number.isInteger(threshold) && threshold > 0 && count % threshold === 0
   })
 }
+
+/**
+ * Display-only progress toward a single donation-milestone threshold, for the player-facing
+ * "what do I get for recycling" status page (server/api/czone/recyclon/status.get.js) — NOT used
+ * by recycle.post.js's actual grant logic, which is resolveDonationMilestones above plus the
+ * ReOrbitRecyclonDonationClaim unique-constraint race guard. `timesReached` is how many times
+ * this threshold has already fired for the user (floor(count / threshold)); `progress`/
+ * `remaining` describe how close the NEXT firing is (count % threshold, out of threshold).
+ */
+export function resolveMilestoneProgress(donationCount, threshold) {
+  const count = Math.max(0, Number(donationCount) || 0)
+  const t = Number(threshold)
+  if (!Number.isInteger(t) || t <= 0) return { timesReached: 0, progress: 0, remaining: 0 }
+  return { timesReached: Math.floor(count / t), progress: count % t, remaining: t - (count % t) }
+}

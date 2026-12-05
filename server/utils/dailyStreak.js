@@ -36,7 +36,7 @@ const CANDIDATE_BATCH_SIZE = 2000
  * do). `effectiveDay` null, or no rows configured for it, means "nothing to grant" — the counter
  * still advances, with no DailyStreakClaim row written (see that branch's own comment).
  * Returns `{ advanced, cmoonPointsGranted }` — `advanced` is false if a concurrent run already
- * claimed this exact streakDay first (see the DailyStreakClaim unique constraint); the caller
+ * claimed this exact boundary first (see the DailyStreakClaim unique constraint); the caller
  * batches `recomputeCMoonPointsForUsers` itself across every user `cmoonPointsGranted` names,
  * rather than this function doing one recompute round trip per user (see processDailyStreaks'
  * own comment on why — the same batching recordDailyTaskCompletions/runDailyCMoonScoring already
@@ -82,7 +82,7 @@ async function advanceOneUserStreak({ userId, cMoonId, streakDay, effectiveDay, 
   // with nothing to grant, there's nothing for it to protect, and inserting one anyway here would
   // leave one permanent, otherwise-unread row per active player per day, forever, for a feature
   // whose rewards are often configured on only a handful of milestone days. The counter bump
-  // itself needs no such protection either way — writing the same idempotent (streakDay, boundary)
+  // itself needs no such protection either way — writing the same idempotent (userId, boundary)
   // pair twice from two overlapping runs is harmless.
   if (rewardRows.length === 0) {
     await db.user.update({ where: { id: userId }, data: { dailyStreakCount: streakDay, dailyStreakLastBoundary: boundary, dailyStreakPendingBoundary: null } })
@@ -92,12 +92,14 @@ async function advanceOneUserStreak({ userId, cMoonId, streakDay, effectiveDay, 
   let txResult
   try {
     txResult = await db.$transaction(async (tx) => {
-      // Claimed FIRST, before any reward work: the unique (userId, streakDay) constraint is the
+      // Claimed FIRST, before any reward work: the unique (userId, boundary) constraint is the
       // real idempotency backstop (belt-and-suspenders under the GlobalGameConfig cron lease,
       // which already should prevent two runs from ever reaching this point for the same
       // boundary) — failing fast here means a duplicate attempt never touches points/ctoons/
-      // packs/cMoon points at all, and the whole transaction rolls back cleanly.
-      await tx.dailyStreakClaim.create({ data: { userId, streakDay } })
+      // packs/cMoon points at all, and the whole transaction rolls back cleanly. Keyed on
+      // boundary, NOT streakDay — a player who breaks and rebuilds a streak legitimately revisits
+      // the same cumulative streakDay more than once, and that must re-grant, not jam forever.
+      await tx.dailyStreakClaim.create({ data: { userId, streakDay, boundary } })
 
       const granted = (bundle.points || bundle.ctoons.length || bundle.packs.length)
         ? await grantRewardInTx(tx, userId, bundle, 'DAILY_STREAK', 'DAILY_STREAK')
@@ -121,7 +123,7 @@ async function advanceOneUserStreak({ userId, cMoonId, streakDay, effectiveDay, 
       return { ...granted, cmoonPointsGranted }
     })
   } catch (err) {
-    if (err?.code === 'P2002') return { advanced: false, cmoonPointsGranted: false } // already claimed this exact streak day - no-op
+    if (err?.code === 'P2002') return { advanced: false, cmoonPointsGranted: false } // already claimed this exact boundary - no-op
     throw err
   }
 
@@ -138,7 +140,7 @@ async function advanceOneUserStreak({ userId, cMoonId, streakDay, effectiveDay, 
  * verdict is deferred (User.dailyStreakPendingBoundary) for resolvePendingDailyStreaks (below) to
  * finish once that window has actually closed. Only once both groups are confirmed complete does
  * this advance the streak and grant whatever that day's effective milestone carries. Idempotent
- * per (user, boundary) via User.dailyStreakLastBoundary, and per (user, streakDay) via
+ * per (user, boundary) via User.dailyStreakLastBoundary, and per (user, boundary) again via
  * DailyStreakClaim for the reward grant specifically — safe to re-run.
  */
 export async function processDailyStreaks(asOf = new Date()) {
