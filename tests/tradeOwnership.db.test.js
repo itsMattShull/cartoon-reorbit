@@ -5,15 +5,23 @@ import assert from 'node:assert/strict'
 import { skipUnlessDb, boot, mkUser, mkCtoon, mkUserCtoon, ownerOf, pointsOf, startApi } from './helpers/dbKit.js'
 
 const run = skipUnlessDb ? test.skip : test
-let prisma, api
+let prisma, api, official
+const prevOfficialUsername = process.env.OFFICIAL_USERNAME
 
 before(async () => {
   if (skipUnlessDb) return
+  // Random per-file username, same convention recyclonBulkAdminEndpoints.db.test.js uses, so this
+  // file's Official-account fixture can never collide with another test file's own fixture.
+  process.env.OFFICIAL_USERNAME = `CartoonReOrbitOfficial_${Math.random().toString(36).slice(2, 8)}`
   ;({ prisma } = await boot())
   const accept = (await import('../server/api/trade/offers/[id]/accept.post.js')).default
   api = await startApi([{ method: 'post', path: '/api/trade/offers/:id/accept', handler: accept }])
+  official = await mkUser(prisma, { username: process.env.OFFICIAL_USERNAME })
 })
-after(async () => { await api?.close() })
+after(async () => {
+  await api?.close()
+  process.env.OFFICIAL_USERNAME = prevOfficialUsername
+})
 
 /** Two traders, each with one cToon, and a pending offer from `a` to `b`. */
 async function setup({ aPoints = 1000, bPoints = 1000, pointsOffered = 0, pointsRequested = 0, offer = true, request = true } = {}) {
@@ -217,4 +225,44 @@ run('a burned cToon cannot be traded away', async () => {
   assert.ok(res.status >= 400)
   assert.equal(await ownerOf(prisma, aCard.id), a.id)
   assert.equal(await ownerOf(prisma, bCard.id), b.id)
+})
+
+run('a recycled copy the Official account trades away leaves Henry Orbit\'s Recyclon — isRecycled/isFlushed reset to false', async () => {
+  const recipient = await mkUser(prisma, { points: 1000 })
+  const ctoon = await mkCtoon(prisma)
+  const recycledCard = await mkUserCtoon(prisma, official.id, ctoon.id, { isRecycled: true, isFlushed: true })
+  const offer = await prisma.tradeOffer.create({
+    data: {
+      initiatorId: official.id, recipientId: recipient.id,
+      ctoons: { create: [{ userCtoonId: recycledCard.id, role: 'OFFERED' }] }
+    }
+  })
+
+  const res = await accept(offer.id, recipient.id)
+  assert.equal(res.status, 200, JSON.stringify(res.body))
+
+  const after = await prisma.userCtoon.findUnique({ where: { id: recycledCard.id } })
+  assert.equal(after.userId, recipient.id)
+  assert.equal(after.isRecycled, false, 'leaving the Official account takes it out of the Recyclon')
+  assert.equal(after.isFlushed, false)
+})
+
+run('a copy the Official account receives (not sends) keeps its flags untouched', async () => {
+  const sender = await mkUser(prisma, { points: 1000 })
+  const ctoon = await mkCtoon(prisma)
+  const senderCard = await mkUserCtoon(prisma, sender.id, ctoon.id)
+  const offer = await prisma.tradeOffer.create({
+    data: {
+      initiatorId: sender.id, recipientId: official.id,
+      ctoons: { create: [{ userCtoonId: senderCard.id, role: 'OFFERED' }] }
+    }
+  })
+
+  const res = await accept(offer.id, official.id)
+  assert.equal(res.status, 200, JSON.stringify(res.body))
+
+  const after = await prisma.userCtoon.findUnique({ where: { id: senderCard.id } })
+  assert.equal(after.userId, official.id)
+  assert.equal(after.isRecycled, false, 'was never recycled — must not be touched either way')
+  assert.equal(after.isFlushed, null)
 })

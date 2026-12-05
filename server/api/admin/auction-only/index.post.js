@@ -7,7 +7,8 @@ import { scheduleAuctionOnlyStart, bestEffort } from '@/server/utils/queues'
 import { logAuctionOnlyError } from '@/server/utils/auctionOnlyErrorLog'
 import { selectAuctionOnlyBatch } from '@/server/utils/auctionOnlySchedule'
 import { FEATURED_OWN_LIMIT_OPTIONS, DEFAULT_FEATURED_OWN_LIMIT } from '@/server/utils/featuredEligibility'
-const OWNER_USERNAME = process.env.OFFICIAL_USERNAME || 'CartoonReOrbitOfficial'
+import { getOfficialUsername } from '@/server/utils/systemAccounts'
+const OWNER_USERNAME = getOfficialUsername()
 
 export default defineEventHandler(async (event) => {
   try {
@@ -81,10 +82,11 @@ async function handleAuctionOnlyCreate(event) {
   let ctoonId = ctoonIdIn || null
 
   // If a userCtoonId was passed, verify ownership and resolve ctoonId
+  let pickedUc = null
   if (ucIdIn) {
     const uc = await prisma.userCtoon.findFirst({
       where: { id: ucIdIn },
-      select: { id: true, userId: true, ctoonId: true }
+      select: { id: true, userId: true, ctoonId: true, mintNumber: true, createdAt: true, isRecycled: true }
     })
     if (!uc || uc.userId !== owner.id) {
       throw createError({ statusCode: 400, statusMessage: 'UserCtoon not owned by official account' })
@@ -100,6 +102,7 @@ async function handleAuctionOnlyCreate(event) {
       throw createError({ statusCode: 400, statusMessage: 'This cToon is already queued for a dissolve auction.' })
     }
     ctoonId = uc.ctoonId
+    pickedUc = uc
   }
 
   if (!ctoonId) throw createError({ statusCode: 400, statusMessage: 'ctoonId required' })
@@ -119,8 +122,11 @@ async function handleAuctionOnlyCreate(event) {
       client.dissolveAuctionQueue.findMany({ select: { userCtoonId: true } })
     ])
     const excludedIds = [...pending.map(p => p.userCtoonId), ...dissolveQueued.map(d => d.userCtoonId)]
+    // isRecycled copies never enter the automated/bulk-by-count pool — a specific recycled copy
+    // can still be chosen deliberately via ucIdIn, which is force-included into the pool below
+    // regardless of this filter.
     return client.userCtoon.findMany({
-      where: { userId: owner.id, ctoonId, id: { notIn: excludedIds } },
+      where: { userId: owner.id, ctoonId, isRecycled: false, id: { notIn: excludedIds } },
       orderBy: [{ mintNumber: 'asc' }, { createdAt: 'asc' }],
       select: { id: true, mintNumber: true, createdAt: true }
     })
@@ -144,7 +150,10 @@ async function handleAuctionOnlyCreate(event) {
     : Math.max(0, Number(ctoonRow.quantity) - Number(ctoonRow.totalMinted))
 
   const availablePre = await loadAvailable(prisma)
-  const availableCountPre = availablePre.length
+  // Same forcing the transaction's pool does below — otherwise picking the one and only copy of a
+  // cToon, when that copy happens to be isRecycled:true, would wrongly trip the shortfall/mint
+  // decision modal instead of simply scheduling the one copy the admin explicitly chose.
+  const availableCountPre = availablePre.length + (pickedUc && !availablePre.some(p => p.id === pickedUc.id) ? 1 : 0)
 
   // Shortfall without a decision → tell the client so it can show the modal.
   if (availableCountPre < count && mintMode !== 'mint' && mintMode !== 'availableOnly') {
@@ -170,6 +179,13 @@ async function handleAuctionOnlyCreate(event) {
     const available = await loadAvailable(tx)
     const availableCount = available.length
     const pool = [...available]
+
+    // The admin's explicitly-picked copy is always part of the batch (selectAuctionOnlyBatch
+    // promotes it to the front below) even when isRecycled:true kept it out of the automated
+    // pool above — force it in here so it isn't silently dropped.
+    if (pickedUc && !pool.some(p => p.id === pickedUc.id)) {
+      pool.push({ id: pickedUc.id, mintNumber: pickedUc.mintNumber, createdAt: pickedUc.createdAt })
+    }
 
     let minted = 0
     if (mintMode === 'mint') {
@@ -235,6 +251,15 @@ async function handleAuctionOnlyCreate(event) {
       where: { userCtoonId: { in: userCtoonIds }, isStarted: false },
       select: { id: true, startsAt: true }
     })
+
+    // Manually adding a recycled copy to a featured auction takes it back out of the Recyclon —
+    // it's circulating again the moment an admin schedules a real auction for it.
+    if (pickedUc?.isRecycled && userCtoonIds.includes(pickedUc.id)) {
+      await tx.userCtoon.update({
+        where: { id: pickedUc.id },
+        data: { isRecycled: false, isFlushed: false }
+      })
+    }
     return { count: created.count, minted, requested: count, createdRows }
   }, { timeout: 30000, maxWait: 10000 })
 

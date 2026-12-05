@@ -6,6 +6,7 @@ import {
 } from 'h3'
 import { prisma } from '@/server/prisma'
 import { frozenAmong, FROZEN_OWN_MESSAGE } from '@/server/utils/ogGtoonTournamentFreeze'
+import { getOfficialUsername } from '@/server/utils/systemAccounts'
 import { useRuntimeConfig } from '#imports'
 import fetch from 'node-fetch'
 import { scheduleAuctionClose } from '@/server/utils/queues'
@@ -238,7 +239,7 @@ export default defineEventHandler(async (event) => {
   if (createInitialBid) {
     if (bet === expectedInitialBet) {
       const initialBidder = await prisma.user.findUnique({
-        where: { username: 'CartoonReOrbitOfficial' }
+        where: { username: getOfficialUsername() }
       })
       if (initialBidder) {
         await prisma.bid.create({
