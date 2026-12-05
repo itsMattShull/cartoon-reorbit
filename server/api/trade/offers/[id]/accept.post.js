@@ -285,8 +285,10 @@ export default defineEventHandler(async (event) => {
 
       // Any copy the Official account sends away is leaving Henry Orbit's Recyclon for good —
       // back in circulation the moment it changes hands, same as the manual auction-only pick.
+      // recycle.post.js also sets isTradeable:false when a player recycles a copy, so that has
+      // to be undone here too or the new owner would receive a permanently untradeable copy.
       const data = from === officialId
-        ? { userId: to, isRecycled: false, isFlushed: false }
+        ? { userId: to, isRecycled: false, isFlushed: false, isTradeable: true }
         : { userId: to }
 
       const moved = await tx.userCtoon.updateMany({

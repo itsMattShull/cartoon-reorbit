@@ -230,7 +230,8 @@ run('a burned cToon cannot be traded away', async () => {
 run('a recycled copy the Official account trades away leaves Henry Orbit\'s Recyclon — isRecycled/isFlushed reset to false', async () => {
   const recipient = await mkUser(prisma, { points: 1000 })
   const ctoon = await mkCtoon(prisma)
-  const recycledCard = await mkUserCtoon(prisma, official.id, ctoon.id, { isRecycled: true, isFlushed: true })
+  // isTradeable:false matches what recycle.post.js actually sets at recycle time.
+  const recycledCard = await mkUserCtoon(prisma, official.id, ctoon.id, { isRecycled: true, isFlushed: true, isTradeable: false })
   const offer = await prisma.tradeOffer.create({
     data: {
       initiatorId: official.id, recipientId: recipient.id,
@@ -245,6 +246,7 @@ run('a recycled copy the Official account trades away leaves Henry Orbit\'s Recy
   assert.equal(after.userId, recipient.id)
   assert.equal(after.isRecycled, false, 'leaving the Official account takes it out of the Recyclon')
   assert.equal(after.isFlushed, false)
+  assert.equal(after.isTradeable, true, 'recycle.post.js sets isTradeable:false — must be restored so the new owner can use it')
 })
 
 run('a copy the Official account receives (not sends) keeps its flags untouched', async () => {

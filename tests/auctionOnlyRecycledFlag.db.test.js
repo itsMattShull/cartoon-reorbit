@@ -94,6 +94,30 @@ run('explicitly picking a recycled copy (ucIdIn) is allowed and resets isRecycle
   assert.equal(after.isFlushed, false)
 })
 
+run('explicitly re-picking a copy already scheduled in another pending AuctionOnly row is rejected, not duplicated', async () => {
+  const admin = await mkAdmin(prisma)
+  const ctoon = await mkCtoon(prisma)
+  const alreadyScheduled = await mkUserCtoon(prisma, official.id, ctoon.id)
+  await prisma.auctionOnly.create({
+    data: {
+      userCtoonId: alreadyScheduled.id,
+      pricePoints: 50,
+      startsAt: new Date(Date.now() + 3600000),
+      endsAt: new Date(Date.now() + 7200000),
+      isStarted: false
+    }
+  })
+
+  const res = await api.call('post', '/api/admin/auction-only', {
+    userId: admin.id,
+    body: basePayload({ userCtoonId: alreadyScheduled.id })
+  })
+  assert.equal(res.status, 400, JSON.stringify(res.body))
+
+  const rows = await prisma.auctionOnly.findMany({ where: { userCtoonId: alreadyScheduled.id } })
+  assert.equal(rows.length, 1, 'must not create a second AuctionOnly row for the same copy')
+})
+
 run('explicitly picking a non-recycled copy leaves its flags alone', async () => {
   const admin = await mkAdmin(prisma)
   const ctoon = await mkCtoon(prisma)

@@ -101,6 +101,15 @@ async function handleAuctionOnlyCreate(event) {
     if (alreadyDissolveQueued) {
       throw createError({ statusCode: 400, statusMessage: 'This cToon is already queued for a dissolve auction.' })
     }
+    // Already scheduled in another pending (not yet started) AuctionOnly row — picking it here
+    // would create a duplicate auction for the same copy. Mirrors the dissolve-queue check above.
+    const alreadyPending = await prisma.auctionOnly.findFirst({
+      where: { userCtoonId: ucIdIn, isStarted: false },
+      select: { id: true }
+    })
+    if (alreadyPending) {
+      throw createError({ statusCode: 400, statusMessage: 'This cToon is already scheduled in a pending featured auction.' })
+    }
     ctoonId = uc.ctoonId
     pickedUc = uc
   }
@@ -153,7 +162,7 @@ async function handleAuctionOnlyCreate(event) {
   // Same forcing the transaction's pool does below — otherwise picking the one and only copy of a
   // cToon, when that copy happens to be isRecycled:true, would wrongly trip the shortfall/mint
   // decision modal instead of simply scheduling the one copy the admin explicitly chose.
-  const availableCountPre = availablePre.length + (pickedUc && !availablePre.some(p => p.id === pickedUc.id) ? 1 : 0)
+  const availableCountPre = availablePre.length + (pickedUc?.isRecycled && !availablePre.some(p => p.id === pickedUc.id) ? 1 : 0)
 
   // Shortfall without a decision → tell the client so it can show the modal.
   if (availableCountPre < count && mintMode !== 'mint' && mintMode !== 'availableOnly') {
@@ -182,8 +191,11 @@ async function handleAuctionOnlyCreate(event) {
 
     // The admin's explicitly-picked copy is always part of the batch (selectAuctionOnlyBatch
     // promotes it to the front below) even when isRecycled:true kept it out of the automated
-    // pool above — force it in here so it isn't silently dropped.
-    if (pickedUc && !pool.some(p => p.id === pickedUc.id)) {
+    // pool above — force it in here so it isn't silently dropped. Gated on isRecycled
+    // specifically (not just "missing from the pool") so a copy excluded for any other reason —
+    // e.g. already pending in another AuctionOnly row, guarded against above — is never forced
+    // back in, which would otherwise create a duplicate auction for the same copy.
+    if (pickedUc?.isRecycled && !pool.some(p => p.id === pickedUc.id)) {
       pool.push({ id: pickedUc.id, mintNumber: pickedUc.mintNumber, createdAt: pickedUc.createdAt })
     }
 
