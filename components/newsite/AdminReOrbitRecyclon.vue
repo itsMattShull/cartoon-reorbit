@@ -168,6 +168,79 @@
           :disabled="rewardSaving" @click="addReward"
         >{{ rewardSaving ? 'Adding…' : 'Add reward' }}</button>
       </div>
+
+      <!-- ── Bulk recycle Official's inventory ─────────────────────────── -->
+      <div class="bg-white border rounded p-3 space-y-3">
+        <h2 class="font-semibold text-sm">Bulk recycle Official's inventory</h2>
+        <p class="text-gray-500">
+          Takes copies the Official account already owns (give-to-official grants, insta-bid wins,
+          dissolve payouts, etc. — never a copy a player already recycled here) permanently out of
+          circulation. A copy in an active auction or a pending trade is skipped and reported; a
+          copy merely queued for a future featured auction (not yet started) has that queue entry
+          cancelled so it can be recycled. This bypasses the circulation floor above — it's for
+          clearing the Official account's own dead stock, not a player donation.
+        </p>
+
+        <div class="flex items-center gap-2">
+          <input
+            v-model="bulkSearch" type="text" placeholder="Filter by cToon name…"
+            class="flex-1 border rounded px-2 py-1"
+          />
+          <button
+            type="button" class="px-2 py-1 text-[11px] font-semibold rounded-md bg-gray-200 hover:bg-gray-300 disabled:opacity-50"
+            :disabled="bulkLoading" @click="loadBulkSummary"
+          >{{ bulkLoading ? 'Loading…' : 'Refresh' }}</button>
+        </div>
+
+        <p v-if="bulkLoadError" class="text-red-600">{{ bulkLoadError }}</p>
+        <p v-else-if="!bulkLoading && !filteredBulkItems.length" class="text-gray-500">
+          {{ bulkItems.length ? 'No cToons match that filter.' : "The Official account has nothing eligible to bulk-recycle right now." }}
+        </p>
+
+        <div v-else class="space-y-2 max-h-96 overflow-y-auto">
+          <div v-for="item in filteredBulkItems" :key="item.ctoonId" class="border rounded p-2 space-y-1.5">
+            <div class="flex items-center gap-2 flex-wrap">
+              <img v-if="item.assetPath" :src="item.assetPath" class="w-8 h-8 object-cover rounded flex-shrink-0 bg-gray-100" />
+              <div class="flex-1 min-w-0">
+                <p class="font-semibold text-[11px] break-words">{{ item.name }}</p>
+                <p class="text-[10px] text-gray-500">
+                  In circulation: {{ item.circulatingCount }} · Official holds {{ item.eligibleCount }} eligible
+                </p>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 flex-wrap">
+              <label class="flex items-center gap-1 text-[11px]">
+                <input type="radio" :name="`bulk-mode-${item.ctoonId}`" value="all" v-model="rowState(item).mode" />
+                All ({{ item.eligibleCount }})
+              </label>
+              <label class="flex items-center gap-1 text-[11px]">
+                <input type="radio" :name="`bulk-mode-${item.ctoonId}`" value="specific" v-model="rowState(item).mode" />
+                Specific amount
+              </label>
+              <input
+                v-if="rowState(item).mode === 'specific'"
+                v-model.number="rowState(item).quantity" type="number" min="1" :max="item.eligibleCount"
+                class="w-20 border rounded px-2 py-1 text-[11px]"
+              />
+              <button
+                type="button" class="px-2 py-1 text-[11px] font-semibold rounded-md bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
+                :disabled="rowState(item).running" @click="recycleRow(item)"
+              >{{ rowState(item).running ? 'Recycling…' : 'Recycle' }}</button>
+            </div>
+
+            <p v-if="rowState(item).running" class="text-[11px] text-gray-500">
+              {{ rowState(item).progressDone }}/{{ rowState(item).progressTotal }}…
+            </p>
+            <p v-if="rowState(item).result" class="text-[11px]" :class="rowState(item).result.hasErrors ? 'text-amber-700' : 'text-green-700'">
+              Recycled {{ rowState(item).result.recycledCount }}/{{ rowState(item).result.totalAttempted }}
+              <span v-if="rowState(item).result.removedFromQueueCount">· {{ rowState(item).result.removedFromQueueCount }} removed from a featured-auction queue</span>
+              <span v-if="rowState(item).result.hasErrors">· {{ rowState(item).result.errors.length }} skipped (conflict)</span>
+            </p>
+            <p v-if="rowState(item).error" class="text-[11px] text-red-600">{{ rowState(item).error }}</p>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -354,6 +427,115 @@ async function removeReward(r) {
   }
 }
 
+// ── Bulk recycle Official's inventory ──────────────────────────────────
+const bulkItems = ref([])
+const bulkLoading = ref(false)
+const bulkLoadError = ref('')
+const bulkSearch = ref('')
+const bulkRowStates = reactive({})
+
+function rowState(item) {
+  if (!bulkRowStates[item.ctoonId]) {
+    bulkRowStates[item.ctoonId] = { mode: 'all', quantity: item.eligibleCount, running: false, progressDone: 0, progressTotal: 0, result: null, error: '' }
+  }
+  return bulkRowStates[item.ctoonId]
+}
+
+const filteredBulkItems = computed(() => {
+  const v = bulkSearch.value.trim().toLowerCase()
+  if (!v) return bulkItems.value
+  return bulkItems.value.filter(i => i.name?.toLowerCase().includes(v))
+})
+
+async function loadBulkSummary() {
+  bulkLoading.value = true
+  bulkLoadError.value = ''
+  try {
+    const res = await $fetch('/api/admin/reorbit-recyclon-bulk/summary')
+    bulkItems.value = res?.items || []
+  } catch (e) {
+    bulkLoadError.value = e?.data?.statusMessage || "Failed to load the Official account's inventory"
+  } finally {
+    bulkLoading.value = false
+  }
+}
+
+async function recycleRow(item) {
+  const state = rowState(item)
+  const quantity = state.mode === 'all' ? 'all' : Math.trunc(Number(state.quantity))
+  if (state.mode === 'specific' && (!Number.isInteger(quantity) || quantity < 1)) {
+    state.error = 'Enter a quantity of at least 1.'
+    return
+  }
+  const label = state.mode === 'all' ? `all ${item.eligibleCount}` : quantity
+  if (!confirm(`Recycle ${label} copies of "${item.name}" from the Official account? This cannot be undone.`)) return
+
+  state.running = true
+  state.error = ''
+  state.result = null
+  state.progressDone = 0
+  state.progressTotal = 0
+
+  try {
+    const res = await fetch('/api/admin/reorbit-recyclon-bulk/recycle-stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ ctoonId: item.ctoonId, quantity })
+    })
+    if (!res.ok) {
+      const j = await res.json().catch(() => ({}))
+      state.error = j?.statusMessage || `HTTP ${res.status}`
+      state.running = false
+      return
+    }
+
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const parts = buffer.split('\n\n')
+      buffer = parts.pop()
+      for (const part of parts) {
+        for (const line of part.split('\n')) {
+          if (!line.startsWith('data: ')) continue
+          try { handleBulkStreamEvent(state, JSON.parse(line.slice(6))) } catch {}
+        }
+      }
+    }
+    for (const line of buffer.split('\n')) {
+      if (!line.startsWith('data: ')) continue
+      try { handleBulkStreamEvent(state, JSON.parse(line.slice(6))) } catch {}
+    }
+  } catch (e) {
+    state.error = e.message
+  } finally {
+    state.running = false
+    await loadBulkSummary()
+  }
+}
+
+function handleBulkStreamEvent(state, data) {
+  if (data.type === 'start') {
+    state.progressTotal = data.totalSteps
+    return
+  }
+  if (data.type === 'step') {
+    state.progressDone++
+    return
+  }
+  if (data.type === 'complete') {
+    state.result = data
+    return
+  }
+  if (data.type === 'error') {
+    state.error = data.message
+  }
+}
+
 // ── Load ───────────────────────────────────────────────────────────────
 async function load() {
   loading.value = true
@@ -376,6 +558,7 @@ async function load() {
     backgroundsCatalog.value = Array.isArray(backgroundsData) ? backgroundsData : (backgroundsData?.items || [])
     avatarsCatalog.value = Array.isArray(avatarsData) ? avatarsData : (avatarsData?.items || [])
     await loadRewards()
+    await loadBulkSummary()
   } catch (e) {
     loadError.value = e?.data?.statusMessage || "Failed to load Henry Orbit's Recyclon settings"
   } finally {

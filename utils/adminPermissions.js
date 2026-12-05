@@ -122,6 +122,7 @@ export const ADMIN_API_SEGMENT_PERMS = {
   'daily-streak-rewards': ['dailyStreak'],
   'daily-streak-settings': ['dailyStreak'],
   'recyclon-donation-rewards': ['reorbitRecyclon'],
+  'reorbit-recyclon-bulk': ['reorbitRecyclon'],
   'reorbit-recyclon-settings': ['reorbitRecyclon'],
   'reorbit-recyclon-sound': ['reorbitRecyclon'],
   'cmoon-pvp-tournaments': ['cMoonPvp'],
