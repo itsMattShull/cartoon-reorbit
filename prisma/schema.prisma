@@ -1364,16 +1364,25 @@ model DailyStreakReward {
 // the real backstop against a double-grant (a cron overlap slipping past the GlobalGameConfig
 // lease, or any future manual re-run), not just a display convenience. `streakDay` is the raw
 // cumulative streak count at grant time (e.g. 28 on a repeat cycle), never the modded/effective
-// day a reward actually matched — see resolveDailyStreakEffectiveDay.
+// day a reward actually matched — see resolveDailyStreakEffectiveDay. It is NOT part of the
+// uniqueness key: a player who breaks a streak and rebuilds it will legitimately pass through
+// the same cumulative streakDay value more than once in their lifetime (e.g. hitting day 3 again
+// after a reset), and a reward is meant to re-grant every time that milestone is genuinely
+// reached, same as a repeat-cycle re-grant. `boundary` — the exact 8pm Chicago boundary this
+// grant was decided for — is the real idempotency key instead: it can only ever be processed
+// once per player, which is the actual invariant this row protects (one grant per processed
+// night), without permanently blocking every later night that happens to land on a previously
+// -seen streakDay.
 model DailyStreakClaim {
   id        String   @id @default(uuid())
   userId    String
   streakDay Int
+  boundary  DateTime
   createdAt DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, streakDay])
+  @@unique([userId, boundary])
 }
 
 model ClaimCode {
