@@ -7,6 +7,7 @@
       <GreenButton @click="$router.push('/allCtoons')">All cToons</GreenButton>
       <GreenButton @click="$router.push('/myachievements')">Achievements</GreenButton>
       <GreenButton @click="openWishlist">My Wishlist</GreenButton>
+      <GreenButton @click="$router.push('/recyclon')">Recyclon</GreenButton>
     </div>
     <div class="mcw-content">
       <MyWishlist v-if="showWishlist" />
