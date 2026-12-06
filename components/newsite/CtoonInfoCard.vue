@@ -1362,7 +1362,13 @@ function formatDate(value) {
   border-radius: 8px;
   max-width: 480px;
   width: 100%;
-  max-height: 100%;
+  /* 100% here resolves against .ctic-overlay (position: fixed; inset: 0), which on mobile
+     Chrome can be sized against the large/layout viewport rather than the actually-visible
+     one when the address bar is showing — the panel then renders taller than the real screen,
+     pushing the footer (Lock/Recycle live there) below the fold with nothing to scroll it into
+     view, since .ctic-overlay itself never scrolls. 100dvh tracks the visible viewport instead,
+     same fix AuctionModal.vue's own .am-modal already uses for the identical symptom. */
+  max-height: calc(100dvh - 24px);
   display: flex;
   flex-direction: column;
   overflow: visible;

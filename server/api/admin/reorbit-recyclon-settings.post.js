@@ -62,6 +62,13 @@ export default defineEventHandler(async (event) => {
     data.circulationFloor = floor
   }
 
+  // Whether cMoon points earned from recycling count toward cMoon Prestige eligibility (they
+  // always count toward the normal cMoon rank/score either way) — see cmoonPrestige.js's own
+  // getPrestigeEligiblePoints comment.
+  if (body?.recyclonCMoonPointsCountTowardPrestige !== undefined) {
+    data.recyclonCMoonPointsCountTowardPrestige = !!body.recyclonCMoonPointsCountTowardPrestige
+  }
+
   const updated = await db.reOrbitRecyclonConfig.upsert({
     where: { id: 'singleton' },
     create: { id: 'singleton', ...data },
@@ -76,13 +83,15 @@ export default defineEventHandler(async (event) => {
       perDonationRewardType: existing.perDonationRewardType,
       perDonationRewardAmount: existing.perDonationRewardAmount,
       emptyCooldownSeconds: existing.emptyCooldownSeconds,
-      circulationFloor: existing.circulationFloor
+      circulationFloor: existing.circulationFloor,
+      recyclonCMoonPointsCountTowardPrestige: existing.recyclonCMoonPointsCountTowardPrestige
     } : null,
     newValue: {
       perDonationRewardType: updated.perDonationRewardType,
       perDonationRewardAmount: updated.perDonationRewardAmount,
       emptyCooldownSeconds: updated.emptyCooldownSeconds,
-      circulationFloor: updated.circulationFloor
+      circulationFloor: updated.circulationFloor,
+      recyclonCMoonPointsCountTowardPrestige: updated.recyclonCMoonPointsCountTowardPrestige
     }
   })
 
@@ -91,6 +100,7 @@ export default defineEventHandler(async (event) => {
     perDonationRewardAmount: updated.perDonationRewardAmount,
     emptyCooldownSeconds: updated.emptyCooldownSeconds,
     recycleSoundPath: updated.recycleSoundPath || null,
-    circulationFloor: updated.circulationFloor
+    circulationFloor: updated.circulationFloor,
+    recyclonCMoonPointsCountTowardPrestige: updated.recyclonCMoonPointsCountTowardPrestige
   }
 })
