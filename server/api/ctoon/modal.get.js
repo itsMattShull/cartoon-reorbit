@@ -1,4 +1,4 @@
-import { defineEventHandler, getQuery, getRequestHeader, createError } from 'h3'
+import { defineEventHandler, getQuery, getRequestHeader, createError, setHeader } from 'h3'
 import { prisma } from '@/server/prisma'
 import { resolveUserCtoonId } from '@/server/utils/userCtoonId'
 import { isSyntheticUserCtoonId, encodeUserCtoonId } from '@/server/utils/userCtoonToken'
@@ -205,6 +205,12 @@ export default defineEventHandler(async (event) => {
       medianSale: uRow.median_bid != null ? Number(uRow.median_bid) : null
     }
   }
+
+  // See server/api/auth/me.get.js's own comment: this response is per-viewer (isOwner/
+  // canRecycle/userCtoonId all depend on who's asking), so it must never be served out of a
+  // browser's HTTP disk cache on a later request with the same URL/query but a different —
+  // or by-then-revalidated — session.
+  setHeader(event, 'Cache-Control', 'no-store')
 
   return {
     ctoon: {

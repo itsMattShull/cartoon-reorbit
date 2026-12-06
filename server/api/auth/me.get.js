@@ -1,5 +1,5 @@
 // server/api/auth/me.get.js
-import { defineEventHandler, createError, getCookie } from 'h3'
+import { defineEventHandler, createError, getCookie, setHeader } from 'h3'
 import jwt from 'jsonwebtoken'
 import { prisma } from '@/server/prisma'
 import { refreshDiscordTokenAndRoles } from '../../utils/refreshDiscordTokenAndRoles.js'
@@ -123,6 +123,20 @@ export default defineEventHandler(async (event) => {
   const uniqueCtoonCount = ctoonCountRows[0]?.unique ?? 0
   const lockedPoints = lockAgg._sum.amount || 0
   const grossPoints  = user.points?.points || 0
+
+  // Without this, a browser's HTTP disk cache is free to serve a previous response (even a
+  // previous 401, from before login, or from a now-stale session) instead of hitting the
+  // network on a later identical GET — nothing else about this request varies by cookie from
+  // the cache's point of view. Android Chrome leans on exactly that cache when fast-restoring a
+  // tab it froze or discarded under memory pressure (routine on lower-RAM devices), which is
+  // what made this endpoint intermittently hand back a stale/unauthenticated result right after
+  // backgrounding and returning to the app — wiping composables/useAuth.js's `user.value` (see
+  // its own fetchSelf() comment) and, downstream, hiding owner-only UI like the Lock Copy/
+  // Recycle buttons on a cToon info card until the player logged out and back in. Every other
+  // per-user dynamic GET in this codebase already sets this (see e.g.
+  // server/api/collection/self/summary.get.js) — this route, hit on nearly every authenticated
+  // request via the internal re-fetch pattern noted above, was simply missing it.
+  setHeader(event, 'Cache-Control', 'no-store')
 
   // Return full session data
   return {
