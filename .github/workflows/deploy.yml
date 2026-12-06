@@ -74,6 +74,13 @@ jobs:
     needs: test
     if: ${{ github.ref_name == 'master' }}
     runs-on: ubuntu-latest
+    # Deliberately has no SeedOfficialAccount.js step (see deploy_development, below, which does).
+    # Merging dev into master brings that line along textually, but it stays inert here: this
+    # job's `if` is keyed on which branch triggered THIS push, not on what the workflow file
+    # contains, so a master push can never execute deploy_development's script no matter what
+    # dev has merged into it. It also runs over entirely separate SSH secrets/host/working
+    # directory (SSH_* vs DEV_SSH_*, /var/www/cartoon-reorbit vs /var/www/dev.cartoon-reorbit) —
+    # there's no path by which this job could reach the dev box, or vice versa.
     steps:
       - name: Write key and known_hosts
         run: |
