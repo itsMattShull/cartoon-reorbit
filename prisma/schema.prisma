@@ -292,6 +292,9 @@ model ReOrbitRecyclonConfig {
   // Uploaded via the same admin-upload convention as MyOrbitRoom.ambientSoundPath — played
   // client-side the moment a recycle succeeds, for whichever player just recycled.
   recycleSoundPath         String?
+  // Same convention as recycleSoundPath above, for the Empty button instead (empty.post.js) —
+  // played client-side for whichever player just emptied the Recyclon's display.
+  emptySoundPath           String?
   // How many copies of a cToon must remain in circulation before it stops being recycle-eligible
   // (server/utils/recyclonRecycle.js's isRecycleEligible — circulation must be STRICTLY GREATER
   // than this). Originally a fixed, non-admin-configurable 500 (see that file's old comment);

@@ -16,6 +16,7 @@ export default defineEventHandler(async (event) => {
     perDonationRewardAmount: config?.perDonationRewardAmount ?? null,
     emptyCooldownSeconds: config?.emptyCooldownSeconds ?? 60,
     recycleSoundPath: config?.recycleSoundPath || null,
+    emptySoundPath: config?.emptySoundPath || null,
     circulationFloor: config?.circulationFloor ?? DEFAULT_RECYCLON_CIRCULATION_FLOOR,
     recyclonCMoonPointsCountTowardPrestige: config?.recyclonCMoonPointsCountTowardPrestige ?? true
   }

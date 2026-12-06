@@ -88,6 +88,28 @@
         <p v-if="recycleSound.error" class="text-red-600">{{ recycleSound.error }}</p>
       </div>
 
+      <!-- ── Empty sound ──────────────────────────────────────────────── -->
+      <div class="bg-white border rounded p-3 space-y-2">
+        <h2 class="font-semibold text-sm">Empty sound effect</h2>
+        <p class="text-[11px] text-gray-500">Plays for whichever player just pressed Empty.</p>
+        <div class="flex items-center gap-2 flex-wrap">
+          <audio v-if="emptySound.savedPath" :src="emptySound.savedPath" controls class="h-8 flex-shrink-0" style="max-width: 220px;" />
+          <span v-else class="text-[10px] text-gray-400 flex-shrink-0">No sound set</span>
+          <button
+            v-if="emptySound.savedPath" type="button" class="text-red-600 hover:underline text-[11px]"
+            @click="removeEmptySound"
+          >Remove</button>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <input type="file" accept="audio/mpeg,audio/ogg,audio/wav,.mp3,.ogg,.wav" class="text-[11px]" @change="onEmptySoundFile" />
+          <button
+            type="button" class="px-2 py-1 text-[11px] font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+            :disabled="!emptySound.pendingFile || emptySound.uploading" @click="uploadEmptySound"
+          >{{ emptySound.uploading ? 'Uploading…' : 'Upload' }}</button>
+        </div>
+        <p v-if="emptySound.error" class="text-red-600">{{ emptySound.error }}</p>
+      </div>
+
       <!-- ── Donation milestone rewards ───────────────────────────────── -->
       <div class="bg-white border rounded p-3 space-y-3">
         <h2 class="font-semibold text-sm">Donation milestone rewards</h2>
@@ -276,6 +298,7 @@ async function saveSettings() {
     const res = await $fetch('/api/admin/reorbit-recyclon-settings', { method: 'POST', body: { ...settings } })
     Object.assign(settings, res)
     recycleSound.value.savedPath = res.recycleSoundPath || ''
+    emptySound.value.savedPath = res.emptySoundPath || ''
   } catch (e) {
     settingsError.value = e?.data?.statusMessage || 'Failed to save settings'
   } finally {
@@ -326,6 +349,52 @@ async function removeRecycleSound() {
     recycleSound.value.savedPath = ''
   } catch (e) {
     recycleSound.value.error = e?.data?.statusMessage || 'Failed to remove sound.'
+  }
+}
+
+// ── Empty sound ──────────────────────────────────────────────────────
+const emptySound = ref({ savedPath: '', pendingFile: null, uploading: false, error: '' })
+
+function onEmptySoundFile(ev) {
+  const f = ev.target.files?.[0] || null
+  emptySound.value.error = ''
+  if (f && !/audio\/(mpeg|ogg|wav)/.test(f.type) && !/\.(mp3|ogg|wav)$/i.test(f.name)) {
+    emptySound.value.error = 'Only MP3, OGG, or WAV audio is allowed.'
+    ev.target.value = ''
+    return
+  }
+  if (f && f.size > 3 * 1024 * 1024) {
+    emptySound.value.error = 'Audio must be 3MB or smaller.'
+    ev.target.value = ''
+    return
+  }
+  emptySound.value.pendingFile = f
+}
+
+async function uploadEmptySound() {
+  if (!emptySound.value.pendingFile) return
+  emptySound.value.uploading = true
+  emptySound.value.error = ''
+  try {
+    const fd = new FormData()
+    fd.append('audio', emptySound.value.pendingFile)
+    const res = await $fetch('/api/admin/reorbit-recyclon-empty-sound', { method: 'POST', body: fd })
+    emptySound.value.savedPath = res.emptySoundPath || emptySound.value.savedPath
+    emptySound.value.pendingFile = null
+  } catch (e) {
+    emptySound.value.error = e?.data?.statusMessage || 'Upload failed.'
+  } finally {
+    emptySound.value.uploading = false
+  }
+}
+
+async function removeEmptySound() {
+  emptySound.value.error = ''
+  try {
+    await $fetch('/api/admin/reorbit-recyclon-empty-sound', { method: 'DELETE' })
+    emptySound.value.savedPath = ''
+  } catch (e) {
+    emptySound.value.error = e?.data?.statusMessage || 'Failed to remove sound.'
   }
 }
 
@@ -582,6 +651,7 @@ async function load() {
     ])
     Object.assign(settings, { perDonationRewardType: settingsData.perDonationRewardType, perDonationRewardAmount: settingsData.perDonationRewardAmount, emptyCooldownSeconds: settingsData.emptyCooldownSeconds, circulationFloor: settingsData.circulationFloor, recyclonCMoonPointsCountTowardPrestige: settingsData.recyclonCMoonPointsCountTowardPrestige })
     recycleSound.value.savedPath = settingsData.recycleSoundPath || ''
+    emptySound.value.savedPath = settingsData.emptySoundPath || ''
     ctoonsCatalog.value = ctoonsData || []
     packsCatalog.value = packsData?.items || []
     backgroundsCatalog.value = Array.isArray(backgroundsData) ? backgroundsData : (backgroundsData?.items || [])

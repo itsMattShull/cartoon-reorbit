@@ -70,6 +70,24 @@ run('throttles a second empty from the same player within the configured cooldow
   assert.equal(third.status, 200)
 })
 
+run('returns the configured empty sound path on success, null when none is set', async () => {
+  const player = await mkUser(prisma)
+  const noSound = await api.call('post', '/api/czone/recyclon/empty', { userId: player.id })
+  assert.equal(noSound.status, 200)
+  assert.equal(noSound.body.soundPath, null)
+
+  await prisma.reOrbitRecyclonConfig.update({ where: { id: 'singleton' }, data: { emptySoundPath: '/reorbit-recyclon/empty.mp3' } })
+  try {
+    await prisma.reOrbitRecyclonConfig.update({ where: { id: 'singleton' }, data: { emptyCooldownSeconds: 0 } })
+    const player2 = await mkUser(prisma)
+    const withSound = await api.call('post', '/api/czone/recyclon/empty', { userId: player2.id })
+    assert.equal(withSound.status, 200)
+    assert.equal(withSound.body.soundPath, '/reorbit-recyclon/empty.mp3')
+  } finally {
+    await prisma.reOrbitRecyclonConfig.update({ where: { id: 'singleton' }, data: { emptySoundPath: null, emptyCooldownSeconds: 60 } })
+  }
+})
+
 run('a cooldown of 0 disables throttling entirely', async () => {
   await prisma.reOrbitRecyclonConfig.update({ where: { id: 'singleton' }, data: { emptyCooldownSeconds: 0 } })
   try {

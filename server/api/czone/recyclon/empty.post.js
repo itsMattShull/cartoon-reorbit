@@ -33,7 +33,7 @@ export default defineEventHandler(async (event) => {
   if (!userId) throw createError({ statusCode: 401, statusMessage: 'Unauthorized' })
   assertSameOrigin(event)
 
-  const config = await db.reOrbitRecyclonConfig.findUnique({ where: { id: 'singleton' }, select: { emptyCooldownSeconds: true } })
+  const config = await db.reOrbitRecyclonConfig.findUnique({ where: { id: 'singleton' }, select: { emptyCooldownSeconds: true, emptySoundPath: true } })
   const cooldownSeconds = Math.max(0, config?.emptyCooldownSeconds ?? 60)
 
   if (cooldownSeconds > 0) {
@@ -61,5 +61,5 @@ export default defineEventHandler(async (event) => {
     data: { isFlushed: true }
   })
 
-  return { success: true }
+  return { success: true, soundPath: config?.emptySoundPath || null }
 })
