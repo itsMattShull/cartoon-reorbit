@@ -4213,6 +4213,12 @@ model GtoonTournamentPlayerRecord {
 enum BackgroundVisibility {
   PUBLIC
   CODE_ONLY
+  // Never listed as PUBLIC and never grantable through a ClaimCode — the only way one of these
+  // rows is ever owned is the auto-grant in server/api/admin/backgrounds.post.js/[id].patch.js,
+  // which gives a UserBackground row to the Official account (see systemAccounts.js) the moment
+  // a row becomes OFFICIAL_ONLY. That reuses the exact same "PUBLIC or owned" visibility check
+  // backgrounds-available.get.js already does for every other background — no new query needed.
+  OFFICIAL_ONLY
 }
 
 // ── New table ─────────────────────────────────────────────────────────

@@ -68,6 +68,11 @@ export default defineEventHandler(async (event) => {
     })
   }
 
+  // Henry Orbit's Recyclon account — computed here (rather than down where the zone-0 derived
+  // view is built) because viewerIsOwner/isAdminEditable below both need it too.
+  const officialUsername = getOfficialUsername()
+  const isOfficial = user.username === officialUsername
+
   // The per-toon `id` field on the public payload is the UserCtoon
   // record ID. Anyone visiting another user's cZone could harvest those
   // IDs and feed them into ownership-mutating endpoints (this was the
@@ -75,7 +80,19 @@ export default defineEventHandler(async (event) => {
   // owner viewing their own cZone — the layout still renders for
   // everyone else from `ctoonId`, `mintNumber`, asset, etc.
   const viewerId = event.context.userId || event.context.user?.id || null
-  const viewerIsOwner = !!viewerId && viewerId === user.id
+  // Nobody ever logs in as the Official account (see getOfficialUsername's own header comment),
+  // so an admin edits its cZone (background + non-zero zones' toon placement) from THIS page
+  // directly instead — see save.post.js's own targetUsername comment for the other half of this.
+  // A direct, explicit lookup (not event.context.user, which guild-check middleware only ever
+  // populates for a user with a discordId) so this never depends on a second middleware's own
+  // unrelated gating — and it only runs at all for the one rare page (isOfficial) that needs it,
+  // so every other cZone view on this hot route still pays nothing extra.
+  const viewerIsAdmin = (isOfficial && viewerId)
+    ? await prisma.user.findUnique({ where: { id: viewerId }, select: { isAdmin: true, banned: true, active: true } })
+        .then(row => !!row?.isAdmin && !row.banned && row.active !== false)
+    : false
+  const isAdminEditable = isOfficial && viewerIsAdmin
+  const viewerIsOwner = !!viewerId && (viewerId === user.id || isAdminEditable)
 
   // Independent lookups run concurrently — this route already treats latency as
   // worth engineering around (see the ownedUserCtoons comment above). isFavorited
@@ -123,8 +140,6 @@ export default defineEventHandler(async (event) => {
   // position (gridPlacement) is computed every time rather than stored, since there is no
   // persisted layout to drift from any more (see recycle.post.js/empty.post.js's own comments on
   // why the old manual-placement mechanism is gone).
-  const officialUsername = getOfficialUsername()
-  const isOfficial = user.username === officialUsername
   // RecyclonRecycle has no `userCtoon` relation field (only the scalar, unique userCtoonId — see
   // that model's own schema comment), so this can't be one nested-relation query. Filter to THIS
   // account's own still-pending copies first (indexed on [userId, isRecycled, isFlushed], and
@@ -371,6 +386,10 @@ export default defineEventHandler(async (event) => {
     // account on every view of its own page — nobody ever signs in as it, so this is never
     // gated on viewerIsOwner the way a normal player's own controls would be.
     isReOrbitRecyclon: isOfficial,
+    // Lets MyCzone.vue show Build controls for an admin here even though isOwnZone (computed
+    // client-side from the logged-in username) is never true for the Official account — see this
+    // route's own isAdminEditable comment above.
+    isAdminEditable,
     isBooster: user.isBooster,
     isFavorited,
     lastActivity: user.lastActivity ?? null,

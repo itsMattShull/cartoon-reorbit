@@ -35,7 +35,7 @@
     <!-- ── Top bar ─────────────────────────────────────────── -->
     <div class="cz-topbar" ref="topbarEl">
       <div class="cz-topbar-left">
-        <OrangeButton v-if="isOwnZone" @click="toggleBuild">
+        <OrangeButton v-if="canEditZone" @click="toggleBuild">
           {{ cz.buildMode ? 'Exit Build' : 'Build' }}
         </OrangeButton>
         <NuxtLink v-else-if="viewedUsername" :to="`/trade?username=${encodeURIComponent(viewedUsername)}`" style="text-decoration:none;display:contents;">
@@ -1634,6 +1634,12 @@ function goToSearchedCzone(username) {
 
 const currentZone = computed(() => cz.value.zones?.[cz.value.activeZone] ?? { background: '', toons: [] })
 const isOwnZone   = computed(() => !!user.value && viewedUsername.value === user.value.username)
+// An admin can also edit the Official account's own cZone (background + non-zero zones' toon
+// placement) straight from this page, since nobody ever logs in as it — see server/api/czone/
+// [username].get.js's own isAdminEditable comment. Gates Build/save/clear the same way isOwnZone
+// does everywhere else; personal cosmetics (borders/glows/main-zone) stay isOwnZone-only below,
+// since those belong to whichever account is actually logged in, not whichever is being edited.
+const canEditZone = computed(() => isOwnZone.value || !!viewedOwner.value?.isAdminEditable)
 
 watch(holidaySignal, async () => {
   if (holidayRedeem.value?.reward?.name) {
@@ -1770,7 +1776,8 @@ async function loadZone(username, { keepActiveZone = false } = {}) {
     cz.value.activeZone    = sameZone && cz.value.zones?.[previousZone]
       ? previousZone
       : cz.value.mainZoneIndex
-    viewedOwner.value     = { username: data.ownerName, avatar: data.avatar, lastActivity: data.lastActivity ?? null, cMoon: data.cMoon ?? null, cMoonRankName: data.cMoonRankName ?? null, border: data.border ?? null, glow: data.glow ?? null, isReOrbitRecyclon: !!data.isReOrbitRecyclon }
+    viewedOwner.value     = { username: data.ownerName, avatar: data.avatar, lastActivity: data.lastActivity ?? null, cMoon: data.cMoon ?? null, cMoonRankName: data.cMoonRankName ?? null, border: data.border ?? null, glow: data.glow ?? null, isReOrbitRecyclon: !!data.isReOrbitRecyclon, isAdminEditable: !!data.isAdminEditable }
+    cz.value.targetUsername = data.ownerName
     applyHighlightFromQuery()
     isFavorited.value      = !!data.isFavorited
     loadCzoneSearchItems()
@@ -1827,7 +1834,7 @@ function goToMyCzone() {
 }
 
 async function toggleBuild() {
-  if (!isOwnZone.value) return
+  if (!canEditZone.value) return
   buildSession++
   if (cz.value.buildMode) {
     // Exit build mode: save first, then switch
@@ -1849,7 +1856,10 @@ async function toggleBuild() {
     // always re-fetched fresh, so a stale copy from a previous session is cleared first. Backgrounds
     // are NOT fetched here — CzoneEdit loads them the first time the Background tab is opened.
     const session = buildSession
-    const username = user.value?.username
+    // viewedUsername when an admin is editing the Official account's cZone, the logged-in
+    // user's own otherwise — these only ever differ in that one admin-editing case, since
+    // Build was never reachable for anyone else's zone before canEditZone existed.
+    const username = viewedUsername.value || user.value?.username
     cz.value.collection = []
     cz.value.backgrounds = []
     cz.value.loadingCollection = !!username
@@ -2307,12 +2317,17 @@ function closeCaptureModal() {
 
 // ── Save / Clear (called from CzoneEdit emits via page) ───────
 async function save() {
-  if (!isOwnZone.value) return
+  if (!canEditZone.value) return
   cz.value.saving = true
   try {
     await $fetch('/api/czone/save', {
       method: 'POST',
-      body: { zones: cz.value.zones.map(z => ({ background: z.background, toons: z.toons })) },
+      body: {
+        zones: cz.value.zones.map(z => ({ background: z.background, toons: z.toons })),
+        // Only ever sent for the admin-editing-the-Official-account case — see save.post.js's
+        // own targetUsername comment. Never sent for an ordinary self-edit.
+        ...(isOwnZone.value ? {} : { targetUsername: viewedUsername.value }),
+      },
     })
   } catch (e) {
     console.error('MyCzone: save failed', e)
@@ -2322,7 +2337,7 @@ async function save() {
 }
 
 function clearZone() {
-  if (!isOwnZone.value) return
+  if (!canEditZone.value) return
   currentZone.value.toons = []
 }
 
