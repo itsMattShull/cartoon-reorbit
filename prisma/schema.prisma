@@ -91,6 +91,9 @@ enum PackSource {
   // A PACK reward on an Achievement (its own auto-grant reward or a claim option) — see the
   // `reward.packs` block in grantRewardInTx (server/utils/achievements.js) and AchievementRewardPack.
   ACHIEVEMENT
+  // A PACK-type ReOrbitRecyclonDonationReward row, granted on reaching a configured lifetime
+  // donation-count threshold — see server/api/czone/recyclon/recycle.post.js.
+  RECYCLON_DONATION_MILESTONE
 }
 
 /// What an Auction row is selling. Exactly one of Auction.userCtoonId / Auction.userPackId is set,
@@ -237,6 +240,120 @@ model CZone {
   updatedAt  DateTime @updatedAt
 }
 
+// ── Henry Orbit's Recyclon ──────────────────────────────────────────────────────────────────
+// Players can "recycle" an owned copy of an over-minted cToon to the ReOrbit Recyclon system
+// account (see server/utils/recyclonRecycle.js for the username lookup — mirrors the existing
+// CartoonReOrbitOfficial account convention). Recycling REASSIGNS the UserCtoon row's ownership —
+// it is never deleted, so the copy stays fully traceable and every OTHER mint keeps its original
+// mint number forever. See Ctoon.recyclonRecycledCount's own comment for why "in circulation" is
+// a derived display number rather than ever touching Ctoon.totalMinted itself.
+
+// Permanent one-row-per-recycle audit log. Also what server/utils/recyclonRecycle.js counts to
+// get a user's lifetime donation total, for both the achievement criterion
+// (Achievement.recyclonDonationsGte) and the milestone reward thresholds below — there is
+// deliberately no separate counter column to keep in sync, since this table IS the count's
+// source of truth.
+model RecyclonRecycle {
+  id          String   @id @default(uuid())
+  userId      String // who recycled it
+  ctoonId     String
+  userCtoonId String   @unique // the specific owned copy, now owned by the Recyclon account
+  mintNumber  Int // preserved for display — this specific copy's mint number never changes
+  recycledAt  DateTime @default(now())
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ctoon Ctoon @relation(fields: [ctoonId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([ctoonId])
+  // The Official cZone's zone-0 Recyclon display (server/api/czone/[username].get.js) does a
+  // plain ORDER BY recycledAt DESC LIMIT 40 with no WHERE at all — this index is what keeps that
+  // a cheap top-N lookup instead of a full-table sort as this permanent audit log grows.
+  @@index([recycledAt])
+}
+
+enum RecyclonPerDonationRewardType {
+  NONE
+  POINTS
+  CMOON_POINTS
+}
+
+// Singleton settings row (id always "singleton", same convention as GlobalGameConfig) — the
+// flat, non-escalating reward every single recycle grants (as opposed to the milestone tiers in
+// ReOrbitRecyclonDonationReward below), plus the Empty cooldown and the admin-uploadable recycle
+// sound effect.
+model ReOrbitRecyclonConfig {
+  id                       String                        @id @default("singleton")
+  perDonationRewardType    RecyclonPerDonationRewardType @default(NONE)
+  perDonationRewardAmount  Int?
+  // How many seconds a visitor must wait between their own Empty clicks — a courtesy throttle,
+  // not a security boundary (Empty only clears a cosmetic display; nothing is destroyed).
+  emptyCooldownSeconds     Int                           @default(60)
+  // Uploaded via the same admin-upload convention as MyOrbitRoom.ambientSoundPath — played
+  // client-side the moment a recycle succeeds, for whichever player just recycled.
+  recycleSoundPath         String?
+  // How many copies of a cToon must remain in circulation before it stops being recycle-eligible
+  // (server/utils/recyclonRecycle.js's isRecycleEligible — circulation must be STRICTLY GREATER
+  // than this). Originally a fixed, non-admin-configurable 500 (see that file's old comment);
+  // this column is what makes it adjustable, with 400 as this column's own default for a fresh
+  // config row — kept in sync with DEFAULT_RECYCLON_CIRCULATION_FLOOR, the fallback that same
+  // file uses before any config row exists at all (i.e. before an admin has ever saved these
+  // settings once). No upper/lower bound enforced here — server/api/admin/
+  // reorbit-recyclon-settings.post.js is the only writer and bounds it to a sane admin-input
+  // range (0-1000000), but this column itself can hold any non-negative value a migration or a
+  // future admin tool might want.
+  circulationFloor         Int                           @default(400)
+  updatedAt                DateTime                      @updatedAt
+}
+
+enum RecyclonDonationRewardType {
+  CTOON
+  PACK
+  POINTS
+  CMOON_POINTS
+  BACKGROUND
+  AVATAR
+}
+
+// Admin-configured milestone rewards, keyed by a donation-count THRESHOLD that refires every
+// multiple of itself (donation #25, #50, #75, ... for a threshold of 25) — see
+// resolveDonationMilestones in server/utils/recyclonRecycle.js. Multiple reward rows may share
+// the same threshold (a pack AND points at 25, say), mirroring CMoonEnemyReward/DailyStreakReward's
+// own one-row-per-trigger shape elsewhere in this codebase.
+model ReOrbitRecyclonDonationReward {
+  id         String                      @id @default(uuid())
+  threshold  Int
+  rewardType RecyclonDonationRewardType
+  ctoonId      String?
+  packId       String?
+  amount       Int? // points / cMoon points amount, OR ctoon/pack quantity
+  backgroundId String?
+  avatarId     String?
+  createdAt  DateTime                    @default(now())
+  updatedAt  DateTime                    @updatedAt
+
+  ctoon      Ctoon?      @relation(fields: [ctoonId], references: [id], onDelete: Restrict)
+  pack       Pack?       @relation(fields: [packId], references: [id], onDelete: Restrict)
+  background Background? @relation(fields: [backgroundId], references: [id], onDelete: Restrict)
+  avatar     Avatar?     @relation(fields: [avatarId], references: [id], onDelete: Restrict)
+
+  @@index([threshold])
+}
+
+// Idempotency/audit guard so a given (user, threshold, donationCount) can only ever grant once —
+// same backstop shape as DailyStreakClaim.
+model ReOrbitRecyclonDonationClaim {
+  id            String   @id @default(uuid())
+  userId        String
+  threshold     Int
+  donationCount Int // the lifetime donation count this fired at (a multiple of threshold)
+  createdAt     DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, threshold, donationCount])
+}
+
 model CZoneSearch {
   id                    String                    @id @default(uuid())
   name                  String                    @default("")
@@ -358,6 +475,17 @@ model Ctoon {
   set             String?
   characters      String[]
   totalMinted     Int       @default(0)
+
+  // How many copies of this cToon have been recycled to the ReOrbit Recyclon account (see
+  // server/utils/recyclonRecycle.js and the RecyclonRecycle model below). Deliberately NOT
+  // subtracted from totalMinted itself: totalMinted is the authoritative high-water mark that
+  // gates cMart sold-out state and assigns the next mint number, and reducing it would silently
+  // reopen sales for a sold-out cToon and risk a future mint colliding with a still-existing
+  // (just recyclon-owned) mint number. The "in circulation" count shown to players is computed as
+  // totalMinted - recyclonRecycledCount wherever that matters (see getCirculatingCount) — the
+  // recycled UserCtoon rows themselves are never deleted or renumbered, only reassigned to the
+  // Recyclon account, so every other mint keeps its original number forever.
+  recyclonRecycledCount Int @default(0)
 
   // Number of distinct CZones with this cToon placed anywhere in their layout.
   // Precomputed daily by server/cron/czone-display-count.js — read directly,
@@ -491,6 +619,9 @@ model Ctoon {
   lastAuctionSoldPrice Int?
   lastAuctionSoldAt    DateTime?
 
+  recyclonRecycles          RecyclonRecycle[]
+  recyclonDonationRewards   ReOrbitRecyclonDonationReward[]
+
   @@index([isSecondEdition])
   @@index([name])
   @@index([cMoonId])
@@ -543,6 +674,30 @@ model UserCtoon {
   /// HOT-update path for every lock toggle on this very hot table.
   lockedByUserId String?
 
+  /// Henry Orbit's Recyclon (see server/utils/recyclonRecycle.js) — true once a copy is recycled
+  /// to the Official account (server/api/czone/recyclon/recycle.post.js), regardless of isFlushed
+  /// below. Only unset — back to false, alongside isFlushed — when the copy leaves the Official
+  /// account again on purpose: an admin explicitly scheduling it into a featured auction
+  /// (server/api/admin/auction-only/index.post.js) or the Official account sending it away in an
+  /// accepted trade (server/api/trade/offers/[id]/accept.post.js). Either way it's circulating
+  /// again, so the flags no longer apply. The automated/bulk-by-count featured-auction pool and
+  /// the dissolve-auction queue both exclude isRecycled:true copies outright (never pick one
+  /// automatically) — only a specific, deliberately-picked copy can leave this way. The Official
+  /// account's OWN non-recycled cToons (from give-to-official, insta-bid, etc.) always have this
+  /// false — it is what the Official cZone's zone-0 query (server/api/czone/[username].get.js)
+  /// filters on to show ONLY recycled copies, never the account's ordinary collection.
+  isRecycled Boolean @default(false)
+
+  /// Null until a visitor clicks "Empty" (server/api/czone/recyclon/empty.post.js), which sets
+  /// this true on every THEN-pending (isRecycled && isFlushed IS NULL) copy. Reset back to null
+  /// in lockstep with isRecycled above, in the same two cases — never set true again afterward on
+  /// its own. Drives the Official cZone's zone-0 query: only isRecycled && isFlushed IS NULL
+  /// copies show there, so a flushed copy drops out of the display for as long as it stays owned
+  /// by the Official account. Deliberately nullable rather than a second plain boolean — "never
+  /// flushed" (null) and "flushed" (true) are the only two states a copy cycles through while it
+  /// remains recycled; there is no "un-flushed" to revert to within that window.
+  isFlushed Boolean?
+
   user     User      @relation(fields: [userId], references: [id])
   ctoon    Ctoon     @relation(fields: [ctoonId], references: [id])
   userPack UserPack? @relation(fields: [userPackId], references: [id])
@@ -566,6 +721,9 @@ model UserCtoon {
   @@index([userId, isTradeable, burnedAt])
   // Pack analytics and the ownership investigator join mintedCtoons on this; it had no index.
   @@index([userPackId])
+  // The Official cZone's zone-0 Recyclon display (server/api/czone/[username].get.js) filters on
+  // exactly this triple every time that public page loads.
+  @@index([userId, isRecycled, isFlushed])
 }
 
 model UserPoints {
@@ -821,6 +979,17 @@ model User {
   chosenSpecialAttackId String?
   chosenSpecialAttack   CMoonSpecialAttack? @relation(fields: [chosenSpecialAttackId], references: [id], onDelete: SetNull)
 
+  // This player's own pick of cMoon Element (see CMoonElement's own schema comment) — purely an
+  // individual preference, unlike chosenSpecialAttackId above there is no cMoon-level default to
+  // fall back to; a player with no choice simply has no elemental bonus/penalty either way (every
+  // lookup against a null elementId is a no-op, see resolveElementalMultiplierPercent in
+  // server/utils/cmoonEnemyBattle.js). Only takes effect while the target element still has
+  // CMoonElement.playerChoice = true (re-checked live, never trusted from this stale FK alone —
+  // see choose-element.post.js). onDelete: SetNull for the same "cosmetic/gameplay preference, not
+  // an economically consequential grant" reasoning chosenSpecialAttackId's own comment gives.
+  chosenElementId String?
+  chosenElement   CMoonElement? @relation(fields: [chosenElementId], references: [id], onDelete: SetNull)
+
   cZones                      CZone[]
   clashDecks                  ClashDeck[]
   logins                      LoginLog[]
@@ -1028,6 +1197,10 @@ model User {
   cMoonPvpParticipations    CMoonPvpParticipant[]
   cMoonPvpTournamentEntries CMoonPvpTournamentEntryMember[]
 
+  // Henry Orbit's Recyclon
+  recyclonRecycles        RecyclonRecycle[]
+  recyclonDonationClaims  ReOrbitRecyclonDonationClaim[]
+
   @@unique([discordId, active]) // at most one active user per Discord ID
   @@index([cMoonId])
   @@index([cMoonId, cMoonRoleGrantedAt])
@@ -1191,16 +1364,25 @@ model DailyStreakReward {
 // the real backstop against a double-grant (a cron overlap slipping past the GlobalGameConfig
 // lease, or any future manual re-run), not just a display convenience. `streakDay` is the raw
 // cumulative streak count at grant time (e.g. 28 on a repeat cycle), never the modded/effective
-// day a reward actually matched — see resolveDailyStreakEffectiveDay.
+// day a reward actually matched — see resolveDailyStreakEffectiveDay. It is NOT part of the
+// uniqueness key: a player who breaks a streak and rebuilds it will legitimately pass through
+// the same cumulative streakDay value more than once in their lifetime (e.g. hitting day 3 again
+// after a reset), and a reward is meant to re-grant every time that milestone is genuinely
+// reached, same as a repeat-cycle re-grant. `boundary` — the exact 8pm Chicago boundary this
+// grant was decided for — is the real idempotency key instead: it can only ever be processed
+// once per player, which is the actual invariant this row protects (one grant per processed
+// night), without permanently blocking every later night that happens to land on a previously
+// -seen streakDay.
 model DailyStreakClaim {
   id        String   @id @default(uuid())
   userId    String
   streakDay Int
+  boundary  DateTime
   createdAt DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, streakDay])
+  @@unique([userId, boundary])
 }
 
 model ClaimCode {
@@ -1463,6 +1645,7 @@ model Pack {
   cMoonDispersalClaims   CMoonDispersalClaim[]
   ogGtoonsWinConfigs     GameConfig[]            @relation("OgGtoonsWinPack")
   ogGtoonPackAwards      OgGtoonPackAward[]
+  recyclonDonationRewards ReOrbitRecyclonDonationReward[]
 }
 
 model PackRarityConfig {
@@ -2815,6 +2998,27 @@ model TradeReversal {
   @@index([createdAt])
 }
 
+/// Admin "Auctions Administration" tool: one row per reversed auction sale (server/utils/auctionReversal.js). The
+/// unique auctionId is what stops a sale being reversed twice. The Auction row itself is left as it closed (CLOSED,
+/// winnerId set), so this row is also how anything tells a reversed sale from a standing one.
+model AuctionReversal {
+  id             String   @id @default(uuid())
+  auctionId      String   @unique
+  adminId        String
+  adminUsername  String? // snapshot, survives renames
+  reason         String?
+  amount         Int // points moved back from the seller to the winner
+  winnerId       String
+  winnerUsername String? // snapshot
+  sellerId       String
+  sellerUsername String? // snapshot
+  createdAt      DateTime @default(now())
+
+  auction Auction @relation(fields: [auctionId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt])
+}
+
 /// Admin "Ban Trades/Auctions" tool: two users who may not trade with each other or bid on each other's auctions,
 /// until an admin deletes the ban. The ban is symmetric, so the pair is stored once with userAId < userBId (see the
 /// CHECK constraint "TradeAuctionBan_pair_order_check" and server/utils/tradeAuctionBanRules.js orderBanPair); the
@@ -2933,6 +3137,7 @@ model Auction {
 
   bids     Bid[] // one-to-many on Bid
   autoBids AuctionAutoBid[]
+  reversal AuctionReversal? // set once an admin has reversed this sale (Auctions Administration)
   // NOTE: a partial index, "Auction_active_highestBid_idx" ON ("highestBid" DESC)
   // WHERE status = 'ACTIVE' AND "highestBid" > 0, also exists on this table.
   // Supports server/api/economy/active-top-auctions.get.js's ORDER BY
@@ -4008,6 +4213,12 @@ model GtoonTournamentPlayerRecord {
 enum BackgroundVisibility {
   PUBLIC
   CODE_ONLY
+  // Never listed as PUBLIC and never grantable through a ClaimCode — the only way one of these
+  // rows is ever owned is the auto-grant in server/api/admin/backgrounds.post.js/[id].patch.js,
+  // which gives a UserBackground row to the Official account (see systemAccounts.js) the moment
+  // a row becomes OFFICIAL_ONLY. That reuses the exact same "PUBLIC or owned" visibility check
+  // backgrounds-available.get.js already does for every other background — no new query needed.
+  OFFICIAL_ONLY
 }
 
 // ── New table ─────────────────────────────────────────────────────────
@@ -4033,6 +4244,7 @@ model Background {
   cMoonEnemyCaptureRewards     CMoonEnemyCaptureReward[]
   cMoonPvpRewards              CMoonPvpReward[]
   cMoonPrestigeRankTiers       CMoonPrestigeRankTier[]
+  recyclonDonationRewards      ReOrbitRecyclonDonationReward[]
 
   @@index([createdAt])
 }
@@ -4703,6 +4915,10 @@ model Achievement {
   // challenges and tournament games all count; practice games against the bot, ties and INCOMPLETE
   // (stale-swept / admin-voided) games do not.
   ogGtoonsWinsGte             Int?
+  // Lifetime Henry Orbit's Recyclon donations (RecyclonRecycle rows) this user has made — see
+  // server/utils/recyclonRecycle.js and evaluateUserAgainstAchievement's own count check, same
+  // `db.<table>.count({ where: { userId } })` shape as tkoWinsGte/ogGtoonsWinsGte above.
+  recyclonDonationsGte        Int?
   setsRequired                String[] // complete ALL sets in this array
   userCreatedBefore           DateTime? // user must have signed up before this date (strictly earlier)
   discordRoleName             String?
@@ -5679,6 +5895,7 @@ model Avatar {
   cMoonEnemyCaptureRewards CMoonEnemyCaptureReward[]
   cMoonPvpRewards        CMoonPvpReward[]
   cMoonPrestigeRankTiers CMoonPrestigeRankTier[]
+  recyclonDonationRewards ReOrbitRecyclonDonationReward[]
 
   @@index([createdAt])
 }
@@ -7197,6 +7414,18 @@ enum CMoonSpecialAttackEffectType {
   // knockout) — assigning it to an enemy's own special just fires/announces with no effect, same
   // fallback SHIELD_PARTY's own boss-cast branch already uses.
   REVIVE_ALLY
+  // Redirects the boss's shared attack onto the caster alone for this round — every other alive
+  // participant takes zero damage from it, the same mechanism SHIELD_PARTY's own partyShielded
+  // flag already uses, just scoped to one participant instead of everyone (see resolveRaidRound's
+  // own tauntedUserId comment in cmoonEnemyRaid.js). Raid-only, same mechanism as POISON_OPPONENT/
+  // SHIELD_PARTY above (no case in solo's own action.post.js) and PLAYER-only, same as REVIVE_ALLY
+  // just above (a boss taunting makes no sense — it has no teammates to protect). Non-stacking
+  // within the round: the first PLAYER cast to reach closeRound each round claims the taunt slot,
+  // same "first processed wins, the rest are silent no-ops" rule REFLECT_DAMAGE/SIPHON_HEALTH
+  // already follow. `amount` is ignored/forced for this effectType (parseSpecialAttackBody), same
+  // treatment CATCH_ATTEMPT's own amount gets — a redirect has no magnitude. `accuracyPercent`
+  // still fully applies: a taunt that misses its own accuracy roll protects nobody.
+  TAUNT
   // ── SOLO-ONLY, the mirror image of the raid-only block above — neither cmoonRaidSocket.js's nor
   // cmoonPvpSocket.js's own special-attack application function has a case for this one, so it
   // fires and announces but does nothing outside a solo CMoonEnemyBattle, same "no case for it =
@@ -7312,6 +7541,140 @@ model CMoonSpecialAttack {
   enemyFactions    CMoonEnemyFaction[]
   chosenByUsers    User[]
   enemyMemberLinks CMoonEnemyMemberSpecialAttack[]
+}
+
+// A reusable "typing" catalog (Fire/Water/Grass-style) for cMoon combat. An element has no
+// mechanical effect on its own — it only does anything once admin-authored CMoonElementMatchup
+// rows connect it to OTHER elements it deals bonus damage to ("strong against") or takes bonus
+// damage from ("weak to"), each with its own admin-editable percent. Assignable to a
+// CMoonEnemyMember (its own elementId) and, independently, to a player via User.chosenElementId
+// (gated by playerChoice below) — these are two entirely separate assignment points, resolved
+// against each other at damage-roll time by resolveElementalMultiplierPercent
+// (server/utils/cmoonEnemyBattle.js). Shown on an enemy's own ID card as a small badge using
+// `color` below, same "admin picks the color, the UI just renders it" convention CMoon.color
+// already uses for team identity.
+model CMoonElement {
+  id   String @id @default(uuid())
+  name String @unique
+  // Hex color (e.g. "#e67e22") for this element's ID-card badge — validated in
+  // isValidElementColor (server/utils/cmoonElement.js), same "admin picks any color" freedom
+  // CMoon.color already has, just scoped to elements instead of teams.
+  color String
+  // Lets a player pick THIS element for themselves (see User.chosenElementId) — off by default so
+  // shipping a freshly-created element never changes what's selectable until an admin opts it in,
+  // same stance CMoonSpecialAttack.playerChoice already takes for special attacks.
+  playerChoice Boolean @default(false)
+  // Display-order only (admin list + the player's own picker) — no gameplay meaning.
+  sortOrder    Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // This element's OWN weak-to/strong-against rows (the "elementId" side of each matchup) — see
+  // CMoonElementMatchup's own schema comment for why these are deliberately NOT auto-symmetric
+  // with the matching element's own rows.
+  matchupsFrom CMoonElementMatchup[] @relation("ElementMatchupSelf")
+  // Rows where SOME OTHER element named this one as its own weak-to/strong-against target —
+  // needed so deleting this element can cascade those rows too (see CMoonElementMatchup's own
+  // onDelete), never read directly by the damage-roll math itself (that only ever walks
+  // matchupsFrom, off whichever element is actually attacking or defending).
+  matchupsTo   CMoonElementMatchup[] @relation("ElementMatchupOther")
+  chosenByUsers User[]
+  enemyMembers  CMoonEnemyMember[]
+  // Rows (on OTHER enemy members, possibly) that shift INTO this element mid-fight — see
+  // CMoonEnemyElementShift's own schema comment. Needed so this element's delete endpoint can
+  // cascade those rows too (a shift rule naming a now-deleted element makes no sense), never read
+  // directly by the shift-detection math itself (that only ever walks a member's own
+  // elementShifts, snapshotted at battle/raid start).
+  elementShiftTargets CMoonEnemyElementShift[]
+  // Battles currently overridden onto this element by a fired CMoonEnemyElementShift — see
+  // CMoonEnemyBattle.currentElementId's own schema comment. Never read directly; exists only
+  // because Prisma requires an explicit back-relation for every FK.
+  currentForBattles   CMoonEnemyBattle[]
+
+  @@index([sortOrder])
+}
+
+enum CMoonElementMatchupKind {
+  // THIS element (elementId) takes bonus damage FROM otherElementId — read when otherElementId is
+  // the ATTACKER and elementId is the DEFENDER.
+  WEAK_TO
+  // THIS element (elementId) deals bonus damage TO otherElementId — read when elementId is the
+  // ATTACKER and otherElementId is the DEFENDER.
+  STRONG_AGAINST
+}
+
+// One admin-authored matchup fact, FROM elementId's own point of view, TOWARD otherElementId.
+// Deliberately NOT auto-symmetric: configuring "Fire is STRONG_AGAINST Grass" does not also
+// create "Grass is WEAK_TO Fire" — an admin who wants both effects adds both rows (with their own
+// independent values), and resolveElementalMultiplierPercent composes WHICHEVER of the two
+// matchups (attacker's STRONG_AGAINST, defender's WEAK_TO) actually exist, multiplicatively, so
+// one row, the other, both, or neither all produce a sensible result. `value` is a percent of
+// normal damage (100 = no change) — stored per row rather than reusing CMoonSpecialAttack's
+// reflectPercent-style single shared constant, since each pairing is its own admin call.
+model CMoonElementMatchup {
+  id             String                   @id @default(uuid())
+  elementId      String
+  element        CMoonElement             @relation("ElementMatchupSelf", fields: [elementId], references: [id], onDelete: Cascade)
+  otherElementId String
+  otherElement   CMoonElement             @relation("ElementMatchupOther", fields: [otherElementId], references: [id], onDelete: Cascade)
+  kind           CMoonElementMatchupKind
+  // Percent of normal damage — 1-500, same generous-but-bounded range CMoonSpecialAttack.
+  // reflectPercent already uses for "can genuinely punish harder than a normal hit, not just
+  // cancel it out."
+  value     Int
+  createdAt DateTime @default(now())
+
+  // At most one WEAK_TO row and one STRONG_AGAINST row per (element, other element) pair — a
+  // second admin attempt to add the same kind again is an update, not a duplicate; see that
+  // endpoint's own P2002 handling.
+  @@unique([elementId, otherElementId, kind])
+  @@index([otherElementId])
+}
+
+enum CMoonEnemyElementShiftTrigger {
+  // Fires once the fight reaches this round number (checked as roundNumber >= value, same
+  // "crossed, never re-arms" semantics as the raid enrage timer — see shouldEnrageTrigger's own
+  // comment in cmoonEnemyRaid.js).
+  ROUND
+  // Fires once the enemy's HP first drops to or below this percent of its max — same crossed-
+  // downward, fire-once semantics as the raid phase breakpoints (detectPhaseBreakpointsCrossed),
+  // generalized in detectElementShiftsCrossed (server/utils/cmoonEnemyBattle.js) to cover both
+  // solo battles and raids with one shared function.
+  HP_PERCENT
+}
+
+// An admin-authored "mid-fight element swap" rule on a CMoonEnemyMember (solo enemy or raid
+// boss alike — unlike the raid-only "epic feel" mechanics in cmoonEnemyRaid.js, this one is
+// shared by both fight types, since both already track round number and HP and both already
+// support assigning an element at all). Many rows allowed per member, same multi-row-per-trigger
+// shape as CMoonEnemyMemberSpecialAttack/CMoonEnemyWindUpMove — each row independently fires
+// exactly once (tracked in CMoonEnemyBattle.firedElementShiftIds for solo, raid.
+// firedElementShiftIds in-memory/Redis for a raid) and, once fired, overrides the member's own
+// base elementId for the REST of that one fight/raid (CMoonEnemyBattle.currentElementId / raid.
+// enemyStats.elementId) — never un-fires even if HP is healed back up past a threshold, same
+// "don't flicker" reasoning the raid phase breakpoints already rely on.
+model CMoonEnemyElementShift {
+  id            String                         @id @default(uuid())
+  enemyMemberId String
+  enemyMember   CMoonEnemyMember               @relation(fields: [enemyMemberId], references: [id], onDelete: Cascade)
+  trigger       CMoonEnemyElementShiftTrigger
+  // ROUND: the round number (1-500) this fires at. HP_PERCENT: the HP percent (1-99) this fires
+  // at — see ELEMENT_SHIFT_ROUND_MIN/MAX and ELEMENT_SHIFT_HP_PERCENT_MIN/MAX in
+  // server/utils/cmoonEnemy.js for the exact bounds each kind is validated against.
+  value         Int
+  toElementId   String
+  toElement     CMoonElement                   @relation(fields: [toElementId], references: [id], onDelete: Cascade)
+  // Admin-controlled priority when more than one row crosses in the very same round (e.g. a
+  // single big hit blows past two HP_PERCENT thresholds at once, or a ROUND and an HP_PERCENT row
+  // land on the same round) — detectElementShiftsCrossed applies whichever crossed row sorts
+  // LAST, so a higher sortOrder wins ties. Every row that crossed is still marked fired either
+  // way, so a lower-priority one that happened to cross at the same moment never dangles to fire
+  // out of context later.
+  sortOrder     Int                             @default(0)
+  createdAt     DateTime                        @default(now())
+
+  @@index([enemyMemberId])
+  @@index([toElementId])
 }
 
 enum CMoonEnemyMapAnimation {
@@ -7561,6 +7924,17 @@ model CMoonEnemyMember {
   // applies to THIS enemy's own attack landing on the player — never to the player's own damage
   // against the enemy, which is unaffected and still flat 1/2.
   baseDamage               Int                  @default(1)
+  // This enemy's own cMoon Element (see CMoonElement's own schema comment) — shown on its ID card
+  // alongside the element's admin-assigned color, and read by resolveElementalMultiplierPercent
+  // (server/utils/cmoonEnemyBattle.js) on EVERY damage roll either direction, in both a solo
+  // battle (action.post.js) and a raid (cmoonRaidSocket.js) — never in PvP, which has no NPC
+  // enemy for an element to even apply to. Null (the default) means this enemy has no element at
+  // all: every matchup lookup against a null elementId is a no-op, so shipping this column
+  // changes nothing until an admin assigns one. onDelete: SetNull, same "cosmetic/gameplay
+  // preference, not an economically consequential grant" reasoning CMoonSpecialAttack's own
+  // relation on this model takes.
+  elementId                String?
+  element                  CMoonElement?        @relation(fields: [elementId], references: [id], onDelete: SetNull)
   // Whether a "Throw Pokeball" special attack (CMoonSpecialAttack.effectType = CATCH_ATTEMPT) can
   // actually capture THIS member — SOLO BATTLES ONLY, same scope note as pityThreshold/
   // firstWinBonusPoints above (a raid/PvP context never reads either of these two columns at
@@ -7687,6 +8061,70 @@ model CMoonEnemyMember {
   overrideMapId        String?
   overrideMap           CMoonEnemyMap?                  @relation("CMoonEnemyMember_OverrideMap", fields: [overrideMapId], references: [id], onDelete: SetNull)
 
+  // ── Raid "epic feel" mechanics (server/utils/cmoonEnemyRaid.js) ───────────────────────────────
+  // Seven independently toggleable raid-only knobs, each off/zero by default so shipping these
+  // columns changes nothing for an existing raid boss until an admin opts it in. Every one is
+  // snapshotted onto the in-memory raid at creation (see cmoonRaidSocket.js's cmoonraid:start),
+  // same "changing this never affects a raid already FORMING/IN_PROGRESS" discipline every other
+  // raid-boss column on this model already follows. Meaningless unless isRaidBoss is also true,
+  // but — matching raidRoundLimit/windUpEnabled/overrideMapId's own stance — none of these are
+  // force-reset when isRaidBoss is toggled off.
+
+  // Phases: at 75/50/25% of maxHp remaining, the boss permanently gets meaner (attackChancePercent
+  // and baseDamage each step up once per breakpoint, so it can escalate up to 3 times over a
+  // fight) and the party gets a brief bonus-damage "stagger" window right after — the classic
+  // raid-boss "it has phases" structure, breaking one long flat grind into a few rising acts.
+  raidPhasesEnabled           Boolean @default(false)
+  raidPhaseAttackChanceStep   Int     @default(10)
+  raidPhaseBaseDamageStep     Int     @default(1)
+  raidPhaseStaggerRounds      Int     @default(2)
+  raidPhaseStaggerDamageBonus Int     @default(1)
+
+  // Momentum: every landed party hit (summed across the whole party, the whole fight) fills a
+  // shared meter; once it reaches raidMomentumHitsToCharge, the party enters a bonus-damage
+  // "overdrive" window for raidMomentumDurationRounds, then the meter empties and starts
+  // refilling — an accelerating-forward feel distinct from Phases' HP-triggered escalation.
+  raidMomentumEnabled        Boolean @default(false)
+  raidMomentumHitsToCharge   Int     @default(15)
+  raidMomentumDamageBonus    Int     @default(1)
+  raidMomentumDurationRounds Int     @default(5)
+
+  // Enrage: once, after raidEnrageAfterRounds rounds with the fight still going, the boss
+  // permanently gets meaner (same attackChancePercent/baseDamage step shape as a Phase) — a
+  // round-count-based "wrap it up" pressure valve, independent of HP, for a fight that's dragging.
+  raidEnrageEnabled          Boolean @default(false)
+  raidEnrageAfterRounds      Int     @default(25)
+  raidEnrageAttackChanceStep Int     @default(15)
+  raidEnrageBaseDamageStep   Int     @default(1)
+
+  // Ultimate: every raidUltimateEveryRounds rounds, the boss unleashes a bigger-than-normal AoE
+  // hit against the whole alive party (on top of, not instead of, its normal round action),
+  // telegraphed raidUltimateTelegraphRounds round(s) in advance so the party sees it coming.
+  raidUltimateEnabled         Boolean @default(false)
+  raidUltimateEveryRounds     Int     @default(12)
+  raidUltimateBaseDamage      Int     @default(2)
+  raidUltimateTelegraphRounds Int     @default(1)
+
+  // Team Combo: a round where at least raidTeamComboMinHitters alive participants land a hit
+  // triggers a bonus burst of flat damage straight onto the boss — rewards a party reading the
+  // boss's tell together rather than each fighting it alone in parallel.
+  raidTeamComboEnabled    Boolean @default(false)
+  raidTeamComboMinHitters Int     @default(3)
+  raidTeamComboBonusDamage Int    @default(2)
+
+  // Tier damage bonus: a flat bonus added to every party member's own landed-hit damage against
+  // THIS boss specifically (seeded once into raid.partyAtkBonus at creation, the same additive
+  // channel LOWER_OPPONENT_ATTACK/RAISE_ALLY_ATTACK already feed) — lets an admin give a genuinely
+  // "epic" high-HP boss bigger numbers on both sides (baseDamage already does this for the boss)
+  // without changing round count for a boss that doesn't need it. 0 reproduces the flat 1-point
+  // party hit every boss already deals.
+  raidDamageBonus Int @default(0)
+
+  // Milestones: purely cosmetic — broadcasts a one-time celebration event (no gameplay effect) the
+  // first time the boss's remaining HP crosses below 75/50/25/10% of maxHp, so a long fight's
+  // progress visibly reads as progress instead of a flat grind.
+  raidMilestonesEnabled Boolean @default(false)
+
   faction        CMoonEnemyFaction               @relation(fields: [factionId], references: [id], onDelete: Cascade)
   rewards        CMoonEnemyReward[]
   captureRewards CMoonEnemyCaptureReward[]
@@ -7697,6 +8135,7 @@ model CMoonEnemyMember {
   windUpMoves    CMoonEnemyWindUpMove[]
   taunts         CMoonEnemyMemberTaunt[]
   specialAttacks CMoonEnemyMemberSpecialAttack[]
+  elementShifts  CMoonEnemyElementShift[]
 
   @@index([active, defeatedAt, sortOrder])
 }
@@ -8038,6 +8477,19 @@ model CMoonEnemyBattle {
   // the truth).
   playerStamina        Int                      @default(0)
   playerMaxStamina     Int                      @default(0)
+  // ── Mid-fight element shift (see CMoonEnemyElementShift's own schema comment) — null means
+  // "no shift has fired yet, use the enemy member's own base elementId" (or none, if that's also
+  // null). Once a configured ROUND/HP_PERCENT shift fires, action.post.js writes the new element
+  // here and it stays in effect — overriding enemyMember.elementId for resolveElementalMultiplierPercent
+  // — for the rest of THIS battle. onDelete: SetNull, same as every other CMoonElement relation,
+  // since losing the override element simply reverts display/math to the member's own base one.
+  currentElementId     String?
+  currentElement       CMoonElement?            @relation(fields: [currentElementId], references: [id], onDelete: SetNull)
+  // Every CMoonEnemyElementShift.id already fired this battle — the fire-once backstop, same
+  // "don't flicker on a later heal-back" reasoning raid.phasesFired already relies on for the
+  // raid-only phase breakpoints. A Postgres string array rather than a join table since nothing
+  // else ever needs to query "which battles fired shift X" the other direction.
+  firedElementShiftIds String[]                 @default([])
   // [{ round, playerAction, enemyAction, playerHit, enemyHit, specials? }, ...] — audit trail for
   // the admin battle-logs page and for debugging a disputed result; never read back to resolve
   // anything. `specials`, when present, is [{ side, name, effectType, amount }] for whichever

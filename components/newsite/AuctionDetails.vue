@@ -23,7 +23,7 @@
         <div class="adet-img-wrap adet-img-clickable" @click="openInfoModal">
           <CtoonImage class="adet-img" :ctoon="auction.ctoon" :alt="auction.ctoon.name" draggable="false" />
           <SecondEditionOverlay :ctoon="auction.ctoon" />
-          <div v-if="ended" class="adet-ended-badge">Ended</div>
+          <div v-if="ended" class="adet-ended-badge">{{ cancelled ? 'Cancelled' : 'Ended' }}</div>
         </div>
 
         <!-- Details + actions -->
@@ -184,7 +184,10 @@ let isUnmounted = false
 // ── Computed ─────────────────────────────────────────────────────
 // A sealed pack is sold through the very same page; only the item differs (server/utils/auctionItem.js).
 const isPack = computed(() => auction.value?.kind === 'PACK')
-const ended = computed(() => auction.value.endAt && new Date(auction.value.endAt) <= now.value)
+// An admin can cancel a live auction (Auctions Administration). It keeps its original end time, so without this
+// the page would go on showing a countdown and bid buttons the server refuses.
+const cancelled = computed(() => auction.value?.status === 'CANCELLED')
+const ended = computed(() => cancelled.value || (auction.value.endAt && new Date(auction.value.endAt) <= now.value))
 const hasBids = computed(() => (auction.value?.highestBid ?? 0) > 0)
 const displayedBid = computed(() => {
   const hb = auction.value?.highestBid ?? 0

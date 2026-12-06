@@ -3,6 +3,7 @@ import { prisma } from '@/server/prisma'
 import { scheduleAuctionClose } from '@/server/utils/queues'
 import { logAdminChange, buildSeizureAuditPayload } from '@/server/utils/adminChangeLog'
 import { withdrawPendingTradeOffersForUserCtoon } from '@/server/utils/tradeOffer'
+import { getOfficialUsername } from '@/server/utils/systemAccounts'
 
 const sleep = (ms) => new Promise(res => setTimeout(res, ms))
 
@@ -39,17 +40,18 @@ export default defineEventHandler(async (event) => {
   if (!sources.length) throw createError({ statusCode: 400, statusMessage: 'at least one source is required' })
 
   // resolve users
+  const officialUsername = getOfficialUsername()
   const users = await prisma.user.findMany({
-    where: { username: { in: [target, ...sources, 'CartoonReOrbitOfficial'] } },
+    where: { username: { in: [target, ...sources, officialUsername] } },
     select: { id: true, username: true }
   })
   const idByName = new Map(users.map(u => [u.username, u.id]))
-  const missing = [target, ...sources, 'CartoonReOrbitOfficial'].filter(n => !idByName.has(n))
+  const missing = [target, ...sources, officialUsername].filter(n => !idByName.has(n))
   if (missing.length) throw createError({ statusCode: 400, statusMessage: `Unknown username(s): ${missing.join(', ')}` })
 
   const targetId   = idByName.get(target)
   const sourceIds  = sources.map(n => idByName.get(n))
-  const officialId = idByName.get('CartoonReOrbitOfficial')
+  const officialId = idByName.get(officialUsername)
   const usernameById = new Map(users.map(u => [u.id, u.username]))
 
   // target’s ever-owned items
@@ -362,7 +364,7 @@ export default defineEventHandler(async (event) => {
       involvedAccounts: sources,
       accountsDeactivated: deactivatedUsernames,
       pointsRemoved,
-      pointsRecipient: 'CartoonReOrbitOfficial',
+      pointsRecipient: officialUsername,
       ctoons: transferredCtoons
     })
   })

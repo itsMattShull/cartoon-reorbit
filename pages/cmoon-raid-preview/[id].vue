@@ -23,7 +23,14 @@
                 <span v-else class="text-gray-400 text-[10px]">No art</span>
               </div>
               <div class="min-w-0">
-                <h1 class="font-bold text-lg break-words">{{ raid.enemyName }}</h1>
+                <h1 class="font-bold text-lg break-words">
+                  {{ raid.enemyName }}
+                  <span
+                    v-if="raid.enemyElementName"
+                    class="inline-block ml-1.5 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold tracking-wide text-white align-middle"
+                    :style="{ backgroundColor: raid.enemyElementColor || '#555', textShadow: '0 1px 1px rgba(0, 0, 0, 0.35)' }"
+                  >{{ raid.enemyElementName }}</span>
+                </h1>
                 <p class="text-xs text-gray-500">Raid boss preview · {{ raid.participants.length }}/4 joined</p>
               </div>
             </div>

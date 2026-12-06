@@ -18,10 +18,15 @@ export default defineEventHandler(async (event) => {
           faction: { include: { appearEffect: true, specialAttack: true, taunts: { where: { active: true }, orderBy: { sortOrder: 'asc' } } } },
           taunts: { where: { active: true }, orderBy: { sortOrder: 'asc' } },
           specialAttacks: { include: { specialAttack: true }, orderBy: { sortOrder: 'asc' } },
+          element: { select: { id: true, name: true, color: true } },
         },
       },
       cMoon: { include: { specialAttack: true } },
       user: { select: { chosenSpecialAttack: { select: SPECIAL_ATTACK_SELECT } } },
+      // This battle's own mid-fight element override, if a shift already fired on an earlier
+      // round (see CMoonEnemyBattle.currentElementId's own schema comment) — needed so a reload
+      // shows the shifted badge, not the member's original one.
+      currentElement: { select: { id: true, name: true, color: true } },
     },
   })
   if (!battle || battle.userId !== userId) throw createError({ statusCode: 404, statusMessage: 'Battle not found' })

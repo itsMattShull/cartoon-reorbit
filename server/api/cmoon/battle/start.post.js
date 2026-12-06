@@ -20,6 +20,7 @@ const BATTLE_INCLUDE = {
       // shared pool above by mergeTauntPools in cmoonEnemyBattle.js.
       taunts: { where: { active: true }, orderBy: { sortOrder: 'asc' } },
       specialAttacks: { include: { specialAttack: true }, orderBy: { sortOrder: 'asc' } },
+      element: { select: { id: true, name: true, color: true } },
     },
   },
   cMoon: { include: { specialAttack: true } },

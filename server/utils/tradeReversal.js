@@ -304,7 +304,7 @@ export async function previewTradeReversal (db, offerId) {
 }
 
 /** Withdraws every PENDING offer (other than this one) that holds one of these cToons or packs, releasing its points. */
-async function withdrawPendingOffersHolding (tx, { userCtoonIds, userPackIds, exceptOfferId }) {
+export async function withdrawPendingOffersHolding (tx, { userCtoonIds, userPackIds, exceptOfferId }) {
   const ctoonLinks = userCtoonIds.length
     ? await tx.tradeOfferCtoon.findMany({ where: { userCtoonId: { in: userCtoonIds }, tradeOffer: { status: 'PENDING' } }, select: { tradeOfferId: true } })
     : []

@@ -16,7 +16,14 @@
               <span v-else class="text-gray-400 text-[10px]">No art</span>
             </div>
             <div class="min-w-0">
-              <h1 class="font-bold text-lg break-words">{{ raid.enemyName }}</h1>
+              <h1 class="font-bold text-lg break-words">
+                {{ raid.enemyName }}
+                <span
+                  v-if="raid.enemyElementName"
+                  class="cr-element-badge"
+                  :style="{ backgroundColor: raid.enemyElementColor || '#555' }"
+                >{{ raid.enemyElementName }}</span>
+              </h1>
               <p class="text-xs text-gray-500">
                 Raid boss · {{ raid.participants.length }}/{{ raid.maxParticipants }} joined
                 <span v-if="raid.isPrivate"> · 🔒 Private</span>
@@ -188,6 +195,23 @@
                   ⚠️ {{ raid.currentWindUp.message }}
                   <span class="cr-windup-hint">Block {{ raid.currentWindUp.direction === 'HIGH' ? 'high' : 'low' }} to counter it!</span>
                 </p>
+                <!-- Scripted ultimate telegraph (mechanic #4) — same "visible before it resolves"
+                     exception the wind-up banner above already carves out, deliberately NOT
+                     reusing .cr-windup-banner's styling so the two are never confused: a wind-up is
+                     a lane the party can counter, the ultimate's telegraph is purely a warning. -->
+                <p v-if="raid.ultimateTelegraphActive" class="cr-ultimate-banner">💥 The boss is winding up for something big...</p>
+              </div>
+
+              <!-- Epic-feel status strip (mechanics #1-#3) — only ever shown for a toggle this
+                   boss actually has on (see publicRaidView's own "only sent for mechanics an admin
+                   turned on" comment in cmoonRaidSocket.js), so an ordinary boss's raid screen
+                   looks exactly as it always has. -->
+              <div v-if="raid.phases || raid.momentum || raid.enrageActive" class="cr-epicfeel-strip">
+                <span v-if="raid.phases?.staggerActive" class="cr-epicfeel-badge cr-epicfeel-stagger">⚡ STAGGERED — bonus party damage!</span>
+                <span v-else-if="raid.phases?.firedCount" class="cr-epicfeel-badge">Phase {{ raid.phases.firedCount + 1 }}</span>
+                <span v-if="raid.momentum?.active" class="cr-epicfeel-badge cr-epicfeel-momentum">🔥 MOMENTUM — bonus party damage!</span>
+                <span v-else-if="raid.momentum" class="cr-epicfeel-badge">Momentum {{ raid.momentum.hitsAccumulated }}/{{ raid.momentum.hitsToCharge }}</span>
+                <span v-if="raid.enrageActive" class="cr-epicfeel-badge cr-epicfeel-enrage">😡 ENRAGED</span>
               </div>
 
               <ul class="space-y-2">
@@ -293,6 +317,23 @@
                       🛡️ Perfect block! {{ lastRoundSummary.windUpBonus.bonusType === 'HEAL_PARTY'
                         ? `The party heals ${lastRoundSummary.windUpBonus.bonusAmount} HP.`
                         : `+${lastRoundSummary.windUpBonus.bonusAmount} bonus damage to the boss.` }}
+                    </p>
+                    <!-- Epic-feel round events (mechanics #1, #2, #3, #4, #5, #7) — one line each,
+                         same "only appears the round it actually happened" shape windUpBonus just
+                         above already uses; never shown for a boss with the toggle off since the
+                         server itself only ever includes a truthy value when it fired. -->
+                    <p v-if="lastRoundSummary.teamCombo" class="cr-epicfeel-event">🙌 Team combo! The whole party lands together for +{{ lastRoundSummary.teamCombo.bonusDamage }} bonus damage!</p>
+                    <p v-if="lastRoundSummary.momentumCharged" class="cr-epicfeel-event">🔥 Momentum charged! The party surges with bonus damage!</p>
+                    <p v-if="lastRoundSummary.ultimateFired" class="cr-epicfeel-event cr-epicfeel-event-danger">💥 The boss unleashes its ultimate attack! Everyone takes {{ lastRoundSummary.ultimateFired.amount }} damage.</p>
+                    <p v-if="lastRoundSummary.enrageTriggered" class="cr-epicfeel-event cr-epicfeel-event-danger">😡 The boss has become enraged — it hits harder and more often from here on!</p>
+                    <p v-for="bp in (lastRoundSummary.phasesCrossed || [])" :key="'phase-' + bp" class="cr-epicfeel-event cr-epicfeel-event-danger">⚡ The boss drops below {{ bp }}% HP and powers up!</p>
+                    <p v-for="bp in (lastRoundSummary.milestonesCrossed || [])" :key="'milestone-' + bp" class="cr-epicfeel-event">🎉 The boss drops below {{ bp }}% HP!</p>
+                    <p v-if="lastRoundSummary.elementShifted" class="cr-epicfeel-event">
+                      🌀 The boss's element shifts to
+                      <span
+                        class="cr-element-badge"
+                        :style="{ backgroundColor: lastRoundSummary.elementShifted.toElementColor || '#555' }"
+                      >{{ lastRoundSummary.elementShifted.toElementName }}</span>!
                     </p>
                   </div>
                 </Transition>
@@ -552,6 +593,7 @@ function specialEffectDescription(attack) {
     case 'REVIVE_ALLY': return attack?.healsAllies
       ? `Revives EVERY knocked-out party member at once, each with ${n} HP (capped at their own max HP).`
       : `Revives one random knocked-out party member with ${n} HP (capped at their own max HP). Fires and announces with no effect if nobody's down.`
+    case 'TAUNT': return `Draws the boss's attack onto YOU alone this round — every other party member takes zero damage from it. Costs your action for the round.`
     default: return ''
   }
 }
@@ -1260,6 +1302,21 @@ onUnmounted(() => {
   animation: cr-crit-pop 0.35s ease-out;
 }
 
+/* Element badge next to the boss's name — color is admin-assigned per CMoonElement, text always
+   white since admins pick arbitrary hex values and a fixed light color reads reliably across them. */
+.cr-element-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 10px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  vertical-align: middle;
+  color: #fff;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.35);
+}
+
 .cr-reveal-enter-active, .cr-reveal-leave-active { transition: opacity 0.2s ease; }
 .cr-reveal-enter-from, .cr-reveal-leave-to { opacity: 0; }
 
@@ -1300,6 +1357,31 @@ onUnmounted(() => {
 }
 .cr-windup-hint { font-size: 11px; font-weight: 600; color: #b45309; }
 .cr-windup-bonus { font-size: 12px; font-weight: 700; color: #166534; margin: 4px 0 0; }
+
+/* ── Scripted ultimate telegraph (mechanic #4) — same shape as .cr-windup-banner, deliberately
+   its own red family so the two are never visually confused (see this banner's own template
+   comment). ───────────────────────────────────────────────────────────────────────────────── */
+.cr-ultimate-banner {
+  font-size: 12px; font-weight: 700; color: #991b1b; background: rgba(220, 38, 38, 0.12);
+  border: 1px solid rgba(220, 38, 38, 0.4); border-radius: 6px; padding: 6px 9px; margin: 6px 0 0;
+  animation: cr-ultimate-pulse 1.2s ease-in-out infinite;
+}
+@keyframes cr-ultimate-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
+@media (prefers-reduced-motion: reduce) {
+  .cr-ultimate-banner { animation: none; }
+}
+
+/* ── Epic-feel status strip (mechanics #1-#3) + round-event lines (#1, #2, #3, #4, #5, #7) ──── */
+.cr-epicfeel-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.cr-epicfeel-badge {
+  font-size: 10px; font-weight: 700; color: #4338ca; background: rgba(99, 102, 241, 0.12);
+  border: 1px solid rgba(99, 102, 241, 0.35); border-radius: 999px; padding: 2px 8px;
+}
+.cr-epicfeel-stagger { color: #b45309; background: rgba(245, 158, 11, 0.15); border-color: rgba(245, 158, 11, 0.4); }
+.cr-epicfeel-momentum { color: #c2410c; background: rgba(249, 115, 22, 0.15); border-color: rgba(249, 115, 22, 0.4); }
+.cr-epicfeel-enrage { color: #991b1b; background: rgba(220, 38, 38, 0.15); border-color: rgba(220, 38, 38, 0.4); }
+.cr-epicfeel-event { font-size: 12px; font-weight: 700; color: #4338ca; margin: 4px 0 0; }
+.cr-epicfeel-event-danger { color: #991b1b; }
 
 /* ── Teammate charge indicator in the participant list ──────────────────────────────────── */
 .cr-charge-ready {

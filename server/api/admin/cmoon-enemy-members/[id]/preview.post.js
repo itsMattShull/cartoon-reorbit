@@ -20,6 +20,7 @@ export default defineEventHandler(async (event) => {
     include: {
       faction: { include: { appearEffect: true, taunts: { where: { active: true }, orderBy: { sortOrder: 'asc' } } } },
       taunts: { where: { active: true }, orderBy: { sortOrder: 'asc' } },
+      element: { select: { id: true, name: true, color: true } },
     },
   })
   if (!member) throw createError({ statusCode: 404, statusMessage: 'Enemy member not found' })

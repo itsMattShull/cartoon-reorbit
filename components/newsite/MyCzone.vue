@@ -1,6 +1,12 @@
 <template>
   <div class="myczone">
 
+    <!-- ── Henry Orbit's Recyclon — the Official account's own cZone page doubles as the
+         Recyclon display (see server/api/czone/[username].get.js's own "derived zone-0 view"
+         comment): this header names what zone 1 actually shows, since nothing else on the page
+         would otherwise explain why a grid of seemingly-random cToons sits there. ── -->
+    <h2 v-if="viewedOwner?.isReOrbitRecyclon" class="cz-recyclon-header">Recyclon</h2>
+
     <!-- ── Frame: wraps topbar+canvas+bottombar as one unit so the cMoon-affinity border/glow
          can style the whole cZone container, not just the canvas's own edge. The two cosmetics
          render very differently: GLOW is still a purely additive INSET box-shadow ring on an
@@ -29,7 +35,7 @@
     <!-- ── Top bar ─────────────────────────────────────────── -->
     <div class="cz-topbar" ref="topbarEl">
       <div class="cz-topbar-left">
-        <OrangeButton v-if="isOwnZone" @click="toggleBuild">
+        <OrangeButton v-if="canEditZone" @click="toggleBuild">
           {{ cz.buildMode ? 'Exit Build' : 'Build' }}
         </OrangeButton>
         <NuxtLink v-else-if="viewedUsername" :to="`/trade?username=${encodeURIComponent(viewedUsername)}`" style="text-decoration:none;display:contents;">
@@ -43,6 +49,9 @@
             Trade List ({{ tradeListCountDisplay }})
           </OrangeButton>
         </template>
+        <OrangeButton v-if="viewedOwner?.isReOrbitRecyclon" class="cz-wl-btn" :disabled="emptyPending" @click="emptyRecyclon">
+          {{ emptyPending ? 'Emptying…' : 'Empty' }}
+        </OrangeButton>
         <template v-for="(zone, i) in cz.zones" :key="i">
           <button
             v-if="!zoneLoading && (cz.buildMode || zone.toons.length > 0)"
@@ -673,7 +682,7 @@ async function setMainZone(index) {
     if (viewedUsername.value === user.value?.username) await loadZone(viewedUsername.value)
   } catch {}
 }
-const { open: openCtoonModal, holidaySignal, holidayRedeem } = useCtoonModal()
+const { open: openCtoonModal, holidaySignal, holidayRedeem, recycleSignal } = useCtoonModal()
 const { mobileSidebarCollapsed } = useNewsiteLayout()
 const route  = useRoute()
 const router = useRouter()
@@ -1625,11 +1634,24 @@ function goToSearchedCzone(username) {
 
 const currentZone = computed(() => cz.value.zones?.[cz.value.activeZone] ?? { background: '', toons: [] })
 const isOwnZone   = computed(() => !!user.value && viewedUsername.value === user.value.username)
+// An admin can also edit the Official account's own cZone (background + non-zero zones' toon
+// placement) straight from this page, since nobody ever logs in as it — see server/api/czone/
+// [username].get.js's own isAdminEditable comment. Gates Build/save/clear the same way isOwnZone
+// does everywhere else; personal cosmetics (borders/glows/main-zone) stay isOwnZone-only below,
+// since those belong to whichever account is actually logged in, not whichever is being edited.
+const canEditZone = computed(() => isOwnZone.value || !!viewedOwner.value?.isAdminEditable)
 
 watch(holidaySignal, async () => {
   if (holidayRedeem.value?.reward?.name) {
     showSearchToast(`Opened! You received ${holidayRedeem.value.reward.name} 🎉`, 'success')
   }
+  await loadZone(viewedUsername.value, { keepActiveZone: true })
+})
+
+// A recycled copy is removed from any cZone it was placed in server-side
+// (recycle.post.js) — refetch so a placed copy doesn't visibly linger here until the next load,
+// same reasoning as the holidaySignal watcher just above.
+watch(recycleSignal, async () => {
   await loadZone(viewedUsername.value, { keepActiveZone: true })
 })
 
@@ -1754,7 +1776,8 @@ async function loadZone(username, { keepActiveZone = false } = {}) {
     cz.value.activeZone    = sameZone && cz.value.zones?.[previousZone]
       ? previousZone
       : cz.value.mainZoneIndex
-    viewedOwner.value     = { username: data.ownerName, avatar: data.avatar, lastActivity: data.lastActivity ?? null, cMoon: data.cMoon ?? null, cMoonRankName: data.cMoonRankName ?? null, border: data.border ?? null, glow: data.glow ?? null }
+    viewedOwner.value     = { username: data.ownerName, avatar: data.avatar, lastActivity: data.lastActivity ?? null, cMoon: data.cMoon ?? null, cMoonRankName: data.cMoonRankName ?? null, border: data.border ?? null, glow: data.glow ?? null, isReOrbitRecyclon: !!data.isReOrbitRecyclon, isAdminEditable: !!data.isAdminEditable }
+    cz.value.targetUsername = data.ownerName
     applyHighlightFromQuery()
     isFavorited.value      = !!data.isFavorited
     loadCzoneSearchItems()
@@ -1811,7 +1834,7 @@ function goToMyCzone() {
 }
 
 async function toggleBuild() {
-  if (!isOwnZone.value) return
+  if (!canEditZone.value) return
   buildSession++
   if (cz.value.buildMode) {
     // Exit build mode: save first, then switch
@@ -1833,7 +1856,10 @@ async function toggleBuild() {
     // always re-fetched fresh, so a stale copy from a previous session is cleared first. Backgrounds
     // are NOT fetched here — CzoneEdit loads them the first time the Background tab is opened.
     const session = buildSession
-    const username = user.value?.username
+    // viewedUsername when an admin is editing the Official account's cZone, the logged-in
+    // user's own otherwise — these only ever differ in that one admin-editing case, since
+    // Build was never reachable for anyone else's zone before canEditZone existed.
+    const username = viewedUsername.value || user.value?.username
     cz.value.collection = []
     cz.value.backgrounds = []
     cz.value.loadingCollection = !!username
@@ -2138,6 +2164,22 @@ function eagerLoadMissingDimensions() {
   }
 }
 
+// ── ReOrbit Recyclon: Empty ──────────────────────────────────────
+const emptyPending = ref(false)
+async function emptyRecyclon() {
+  if (emptyPending.value) return
+  emptyPending.value = true
+  try {
+    await $fetch('/api/czone/recyclon/empty', { method: 'POST' })
+    showSearchToast('Emptied! ♻️')
+    await loadZone(viewedUsername.value, { keepActiveZone: true })
+  } catch (err) {
+    showSearchToast(err?.data?.statusMessage || err?.statusMessage || 'Could not empty.', 'error')
+  } finally {
+    emptyPending.value = false
+  }
+}
+
 // ── cZone Search helpers ──────────────────────────────────────
 function showSearchToast(message, type = 'success') {
   if (searchToastTimer) clearTimeout(searchToastTimer)
@@ -2275,12 +2317,17 @@ function closeCaptureModal() {
 
 // ── Save / Clear (called from CzoneEdit emits via page) ───────
 async function save() {
-  if (!isOwnZone.value) return
+  if (!canEditZone.value) return
   cz.value.saving = true
   try {
     await $fetch('/api/czone/save', {
       method: 'POST',
-      body: { zones: cz.value.zones.map(z => ({ background: z.background, toons: z.toons })) },
+      body: {
+        zones: cz.value.zones.map(z => ({ background: z.background, toons: z.toons })),
+        // Only ever sent for the admin-editing-the-Official-account case — see save.post.js's
+        // own targetUsername comment. Never sent for an ordinary self-edit.
+        ...(isOwnZone.value ? {} : { targetUsername: viewedUsername.value }),
+      },
     })
   } catch (e) {
     console.error('MyCzone: save failed', e)
@@ -2290,7 +2337,7 @@ async function save() {
 }
 
 function clearZone() {
-  if (!isOwnZone.value) return
+  if (!canEditZone.value) return
   currentZone.value.toons = []
 }
 
@@ -2315,6 +2362,15 @@ defineExpose({ save, clearZone })
      background instead of matching. Squares, so it isn't clipped by its own radius the way
      cz-frame is, and paints flush all the way into the corner. */
   background: var(--OrbitLightBlue);
+}
+
+/* ── Henry Orbit's Recyclon header (see the template's own comment) ──────────────────────── */
+.cz-recyclon-header {
+  font-size: 20px;
+  font-weight: 800;
+  text-align: center;
+  margin: 0 0 8px;
+  color: #1f2937;
 }
 
 /* Purely a positioning/clipping context when no border is equipped — same box a cZone with no

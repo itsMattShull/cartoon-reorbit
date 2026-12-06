@@ -19,9 +19,9 @@ export const ADMIN_PERMISSION_KEYS = [
   'ctoons', 'ctoonsBulkUpload', 'submittedCtoons', 'ctoonSuggestions', 'starterSets', 'packs',
   'backgrounds', 'czoneSearch', 'czoneContest', 'homepage', 'announcements', 'ads', 'tutorial',
   'certificate', 'encyclopedia', 'reorbitRoundUp', 'siteTheme', 'myOrbitTiles', 'myOrbitFurniture', 'myOrbitRooms',
-  'manageSales', 'codes', 'auctions', 'dissolveQueue',
+  'manageSales', 'codes', 'auctions', 'auctionAdministration', 'dissolveQueue',
   'games', 'cMoon', 'cMoonJoinEffects', 'czoneEffects', 'cmoonChangeRequests', 'manageNavigation',
-  'cMoonEnemies', 'cMoonEnemyMaps', 'cMoonPvp', 'cMoonBattleUpgrades', 'cMoonRiddles', 'cMoonHunts', 'lotto', 'dailyStreak', 'clashTournaments', 'ogGtoonTournaments',
+  'cMoonEnemies', 'cMoonEnemyMaps', 'cMoonPvp', 'cMoonBattleUpgrades', 'cMoonRiddles', 'cMoonHunts', 'lotto', 'dailyStreak', 'reorbitRecyclon', 'clashTournaments', 'ogGtoonTournaments',
   'scavenger', 'achievements', 'holidayEvents',
   'errorLogs', 'cronRunLogs', 'queueMonitor', 'authLogs', 'tradeLogs', 'auctionLogs',
   'ctoonOwnerLogs', 'czoneSearchLogs', 'pointLogs', 'cmoonPointLogs', 'cMoonBattleLogs',
@@ -79,13 +79,14 @@ export const ADMIN_API_SEGMENT_PERMS = {
   'admin-changes': ['adminChanges'],
   'all-ctoons': ['ctoons'],
   announcements: ['announcements'],
+  'auction-administration': ['auctionAdministration'],
   'auction-creators': ['auctions'],
   'auction-only': ['auctions'],
   'auction-winners': ['auctionLogs'],
   auctions: ['auctionLogs'],
   'auth-logs': ['authLogs'],
   avatars: ['cMoon', 'cMoonEnemies'],
-  backgrounds: ['backgrounds', 'czoneSearch', 'cMoon', 'cMoonEnemies', 'achievements'],
+  backgrounds: ['backgrounds', 'czoneSearch', 'cMoon', 'cMoonEnemies', 'achievements', 'reorbitRecyclon'],
   'cheat-finder': ['cheatFinder'],
   'cheating-tool-apply': ['cheatingTool'],
   'cheating-tool-apply-stream': ['cheatingTool'],
@@ -101,6 +102,7 @@ export const ADMIN_API_SEGMENT_PERMS = {
   'cmoon-dispersal-offers': ['cMoon'],
   'cmoon-enemy-analytics': ['cMoonEnemyAnalytics'],
   'cmoon-enemy-battle-logs': ['cMoonBattleLogs'],
+  'cmoon-enemy-element-shifts': ['cMoonEnemies'],
   'cmoon-enemy-factions': ['cMoonEnemies'],
   'cmoon-enemy-member-special-attacks': ['cMoonEnemies'],
   'cmoon-enemy-member-taunts': ['cMoonEnemies'],
@@ -119,6 +121,10 @@ export const ADMIN_API_SEGMENT_PERMS = {
   'cmoon-pvp-settings': ['cMoonPvp'],
   'daily-streak-rewards': ['dailyStreak'],
   'daily-streak-settings': ['dailyStreak'],
+  'recyclon-donation-rewards': ['reorbitRecyclon'],
+  'reorbit-recyclon-bulk': ['reorbitRecyclon'],
+  'reorbit-recyclon-settings': ['reorbitRecyclon'],
+  'reorbit-recyclon-sound': ['reorbitRecyclon'],
   'cmoon-pvp-tournaments': ['cMoonPvp'],
   'cmoon-rank-tiers': ['cMoon'],
   'cmoon-riddles': ['cMoonRiddles'],
@@ -126,6 +132,8 @@ export const ADMIN_API_SEGMENT_PERMS = {
   'cmoon-seasons': ['manageNavigation'],
   'cmoon-settings': ['cMoon', 'cMoonEnemies', 'cMoonRiddles', 'cMoonHunts'],
   'cmoon-special-attacks': ['cMoon', 'cMoonEnemies'],
+  'cmoon-elements': ['cMoon', 'cMoonEnemies'],
+  'cmoon-element-matchups': ['cMoon', 'cMoonEnemies'],
   cmoons: ['manageUsers', 'cMoon', 'cMoonEnemies', 'achievements'],
   codes: ['codes'],
   'codes-redeemed': ['analytics'],
@@ -370,7 +378,7 @@ export function adminScopeDenial (scope, rawPath, method = 'GET') {
 export const STANDARD_SUB_ADMIN_WITHHELD = [
   'manageUsers', 'manageUserHp', 'initiateTrade', 'production', 'cheatingTool', 'checkCheating', 'codes',
   'auctions', 'dissolveQueue', 'globalSettings', 'myOrbitModeration', 'handicapRedeems', 'tradeReversal',
-  'tradeAuctionBans'
+  'tradeAuctionBans', 'auctionAdministration'
 ]
 
 export const ADMIN_PERMISSION_PRESETS = [
@@ -396,7 +404,7 @@ export const ADMIN_PERMISSION_PRESETS = [
     id: 'events',
     label: 'Event manager',
     perms: ['games', 'cMoon', 'cMoonJoinEffects', 'czoneEffects', 'cmoonChangeRequests', 'manageNavigation',
-      'cMoonEnemies', 'cMoonEnemyMaps', 'cMoonPvp', 'cMoonBattleUpgrades', 'cMoonRiddles', 'cMoonHunts', 'lotto', 'dailyStreak', 'clashTournaments', 'ogGtoonTournaments', 'scavenger',
+      'cMoonEnemies', 'cMoonEnemyMaps', 'cMoonPvp', 'cMoonBattleUpgrades', 'cMoonRiddles', 'cMoonHunts', 'lotto', 'dailyStreak', 'reorbitRecyclon', 'clashTournaments', 'ogGtoonTournaments', 'scavenger',
       'achievements', 'holidayEvents', 'achievementLogs', 'lottoLogs', 'winWheelLogs', 'scavengerLogs',
       'cMoonBattleLogs', 'cMoonEnemyAnalytics']
   },

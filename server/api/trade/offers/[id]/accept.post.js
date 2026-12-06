@@ -9,6 +9,7 @@ import { notifyTradeOfferAccepted } from '@/server/utils/notifications'
 import { captureRequestMeta } from '@/server/utils/tradeOffer'
 import { assertCanTrade } from '@/server/utils/tradeAuctionBan'
 import { lockAndAssertOfferPacks, logPackOwners } from '@/server/utils/userPackState'
+import { getOfficialUsername } from '@/server/utils/systemAccounts'
 
 export default defineEventHandler(async (event) => {
   // 1) Authenticate
@@ -143,6 +144,10 @@ export default defineEventHandler(async (event) => {
 
   // 6) Transfer cToons, move points, log, accept
   const { ip: acceptedByIp, userAgent: acceptedByUserAgent } = captureRequestMeta(event)
+  // Resolved once up front (not conditional on either party actually being the Official account —
+  // cheap, and neither offer.initiatorId/recipientId is known to be Official until compared below).
+  const official = await prisma.user.findUnique({ where: { username: getOfficialUsername() }, select: { id: true } })
+  const officialId = official?.id ?? null
   await prisma.$transaction(async (tx) => {
     // Claim the offer before touching anything else. The status check above
     // runs outside this transaction, so without this a counter or a second
@@ -278,9 +283,17 @@ export default defineEventHandler(async (event) => {
     for (const { ids, from, to } of transfers) {
       if (!ids.length) continue
 
+      // Any copy the Official account sends away is leaving Henry Orbit's Recyclon for good —
+      // back in circulation the moment it changes hands, same as the manual auction-only pick.
+      // recycle.post.js also sets isTradeable:false when a player recycles a copy, so that has
+      // to be undone here too or the new owner would receive a permanently untradeable copy.
+      const data = from === officialId
+        ? { userId: to, isRecycled: false, isFlushed: false, isTradeable: true }
+        : { userId: to }
+
       const moved = await tx.userCtoon.updateMany({
         where: { id: { in: ids }, userId: from, burnedAt: null },
-        data:  { userId: to }
+        data
       })
       if (moved.count !== ids.length) {
         throw createError({

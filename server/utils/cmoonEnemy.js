@@ -154,6 +154,63 @@ export const WIND_UP_TELEGRAPH_MESSAGE_MAX_LENGTH = 300
 export const WIND_UP_DIRECTIONS = ['HIGH', 'LOW']
 export const WIND_UP_BONUS_TYPES = ['HEAL_PARTY', 'DAMAGE_ENEMY']
 
+// ── Raid "epic feel" mechanics (see CMoonEnemyMember's own schema comment for the full shape of
+// each) — seven independently toggleable knobs, every one off/zero by default so an existing raid
+// boss's behavior never changes until an admin opts it in.
+export const RAID_PHASE_ATTACK_CHANCE_STEP_MIN = 0
+export const RAID_PHASE_ATTACK_CHANCE_STEP_MAX = 100
+export const RAID_PHASE_ATTACK_CHANCE_STEP_DEFAULT = 10
+export const RAID_PHASE_BASE_DAMAGE_STEP_MIN = 0
+export const RAID_PHASE_BASE_DAMAGE_STEP_MAX = 100
+export const RAID_PHASE_BASE_DAMAGE_STEP_DEFAULT = 1
+export const RAID_PHASE_STAGGER_ROUNDS_MIN = 0
+export const RAID_PHASE_STAGGER_ROUNDS_MAX = 20
+export const RAID_PHASE_STAGGER_ROUNDS_DEFAULT = 2
+export const RAID_PHASE_STAGGER_DAMAGE_BONUS_MIN = 0
+export const RAID_PHASE_STAGGER_DAMAGE_BONUS_MAX = 50
+export const RAID_PHASE_STAGGER_DAMAGE_BONUS_DEFAULT = 1
+
+export const RAID_MOMENTUM_HITS_TO_CHARGE_MIN = 1
+export const RAID_MOMENTUM_HITS_TO_CHARGE_MAX = 1000
+export const RAID_MOMENTUM_HITS_TO_CHARGE_DEFAULT = 15
+export const RAID_MOMENTUM_DAMAGE_BONUS_MIN = 0
+export const RAID_MOMENTUM_DAMAGE_BONUS_MAX = 50
+export const RAID_MOMENTUM_DAMAGE_BONUS_DEFAULT = 1
+export const RAID_MOMENTUM_DURATION_ROUNDS_MIN = 1
+export const RAID_MOMENTUM_DURATION_ROUNDS_MAX = 50
+export const RAID_MOMENTUM_DURATION_ROUNDS_DEFAULT = 5
+
+export const RAID_ENRAGE_AFTER_ROUNDS_MIN = 1
+export const RAID_ENRAGE_AFTER_ROUNDS_MAX = 10000
+export const RAID_ENRAGE_AFTER_ROUNDS_DEFAULT = 25
+export const RAID_ENRAGE_ATTACK_CHANCE_STEP_MIN = 0
+export const RAID_ENRAGE_ATTACK_CHANCE_STEP_MAX = 100
+export const RAID_ENRAGE_ATTACK_CHANCE_STEP_DEFAULT = 15
+export const RAID_ENRAGE_BASE_DAMAGE_STEP_MIN = 0
+export const RAID_ENRAGE_BASE_DAMAGE_STEP_MAX = 100
+export const RAID_ENRAGE_BASE_DAMAGE_STEP_DEFAULT = 1
+
+export const RAID_ULTIMATE_EVERY_ROUNDS_MIN = 2
+export const RAID_ULTIMATE_EVERY_ROUNDS_MAX = 10000
+export const RAID_ULTIMATE_EVERY_ROUNDS_DEFAULT = 12
+export const RAID_ULTIMATE_BASE_DAMAGE_MIN = 1
+export const RAID_ULTIMATE_BASE_DAMAGE_MAX = 100
+export const RAID_ULTIMATE_BASE_DAMAGE_DEFAULT = 2
+export const RAID_ULTIMATE_TELEGRAPH_ROUNDS_MIN = 1
+export const RAID_ULTIMATE_TELEGRAPH_ROUNDS_MAX = 10
+export const RAID_ULTIMATE_TELEGRAPH_ROUNDS_DEFAULT = 1
+
+export const RAID_TEAM_COMBO_MIN_HITTERS_MIN = 2
+export const RAID_TEAM_COMBO_MIN_HITTERS_MAX = 8
+export const RAID_TEAM_COMBO_MIN_HITTERS_DEFAULT = 3
+export const RAID_TEAM_COMBO_BONUS_DAMAGE_MIN = 1
+export const RAID_TEAM_COMBO_BONUS_DAMAGE_MAX = 100
+export const RAID_TEAM_COMBO_BONUS_DAMAGE_DEFAULT = 2
+
+export const RAID_DAMAGE_BONUS_MIN = 0
+export const RAID_DAMAGE_BONUS_MAX = 50
+export const RAID_DAMAGE_BONUS_DEFAULT = 0
+
 // The only CMoonEnemyMember columns a battle-sound upload may target — shared between
 // cmoon-enemy-members/[id]/sound.post.js (which validates the client-sent `slot` field against
 // this set before ever touching Prisma's `data`) and the admin UI, so the two can't drift.
@@ -258,6 +315,14 @@ export function isValidAttackChance(value) {
 
 export function isValidPityThreshold(value) {
   return Number.isInteger(value) && value >= PITY_THRESHOLD_MIN && value <= PITY_THRESHOLD_MAX
+}
+
+// Shared range check for every raid "epic feel" numeric knob below — each is just a plain
+// whole-number range, so one generic helper (with the bounds named in the error message by the
+// caller) replaces seven near-identical isValidX functions that would otherwise only differ by
+// which MIN/MAX constants they close over.
+function isValidIntInRange(value, min, max) {
+  return Number.isInteger(value) && value >= min && value <= max
 }
 
 export function isValidFirstWinBonusPoints(value) {
@@ -411,6 +476,13 @@ export function parseMemberBody(body, existing) {
   const baseDamage = body?.baseDamage === undefined
     ? (existing ? existing.baseDamage : BASE_DAMAGE_DEFAULT)
     : toNumber(body.baseDamage)
+  // This enemy's own cMoon Element — see CMoonEnemyMember.elementId's own schema comment. Same
+  // nullable-FK shape as overrideMapId below: absent/null/'' clears it, a non-empty string sets
+  // it (re-checked actually exists by the calling endpoint, same "this file is DB-free" stance
+  // every other FK field here already takes).
+  const elementId = body?.elementId === undefined
+    ? (existing ? (existing.elementId ?? null) : null)
+    : toOptionalId(body.elementId)
   const attackChancePercent = body?.attackChancePercent === undefined
     ? (existing ? existing.attackChancePercent : ATTACK_CHANCE_DEFAULT)
     : toNumber(body.attackChancePercent)
@@ -458,6 +530,41 @@ export function parseMemberBody(body, existing) {
     ? (existing ? existing.catchRatePercent : CATCH_RATE_PERCENT_DEFAULT)
     : toNumber(body.catchRatePercent)
   const catchRatePercent = catchable ? catchRatePercentRaw : 0
+
+  // Raid "epic feel" mechanics — see CMoonEnemyMember's own schema comment for what each pair
+  // means. Same "omitted in the body falls back to the existing row, or the column default for a
+  // brand new member" shape every numeric/boolean field above already follows — including the
+  // same defensive `!!existing[key]`/`existing[key] ?? dflt` coercion windUpEnabled/catchable and
+  // maxParticipants/raidRoundLimit already use for an `existing` row that predates this column
+  // entirely (can't happen against a real migrated Postgres row, whose NOT NULL DEFAULT backfills
+  // every one of these, but IS exactly the shape of an in-memory/test fixture built before this
+  // feature existed) — without it, `existing[key]` would resolve to plain `undefined` rather than
+  // the column's own default, and every validation check below would reject the whole update.
+  const field = (key, isBoolean, dflt) => body?.[key] === undefined
+    ? (existing ? (isBoolean ? !!existing[key] : (existing[key] ?? dflt)) : dflt)
+    : (isBoolean ? toBoolean(body[key], dflt) : toNumber(body[key]))
+  const raidPhasesEnabled = field('raidPhasesEnabled', true, false)
+  const raidPhaseAttackChanceStep = field('raidPhaseAttackChanceStep', false, RAID_PHASE_ATTACK_CHANCE_STEP_DEFAULT)
+  const raidPhaseBaseDamageStep = field('raidPhaseBaseDamageStep', false, RAID_PHASE_BASE_DAMAGE_STEP_DEFAULT)
+  const raidPhaseStaggerRounds = field('raidPhaseStaggerRounds', false, RAID_PHASE_STAGGER_ROUNDS_DEFAULT)
+  const raidPhaseStaggerDamageBonus = field('raidPhaseStaggerDamageBonus', false, RAID_PHASE_STAGGER_DAMAGE_BONUS_DEFAULT)
+  const raidMomentumEnabled = field('raidMomentumEnabled', true, false)
+  const raidMomentumHitsToCharge = field('raidMomentumHitsToCharge', false, RAID_MOMENTUM_HITS_TO_CHARGE_DEFAULT)
+  const raidMomentumDamageBonus = field('raidMomentumDamageBonus', false, RAID_MOMENTUM_DAMAGE_BONUS_DEFAULT)
+  const raidMomentumDurationRounds = field('raidMomentumDurationRounds', false, RAID_MOMENTUM_DURATION_ROUNDS_DEFAULT)
+  const raidEnrageEnabled = field('raidEnrageEnabled', true, false)
+  const raidEnrageAfterRounds = field('raidEnrageAfterRounds', false, RAID_ENRAGE_AFTER_ROUNDS_DEFAULT)
+  const raidEnrageAttackChanceStep = field('raidEnrageAttackChanceStep', false, RAID_ENRAGE_ATTACK_CHANCE_STEP_DEFAULT)
+  const raidEnrageBaseDamageStep = field('raidEnrageBaseDamageStep', false, RAID_ENRAGE_BASE_DAMAGE_STEP_DEFAULT)
+  const raidUltimateEnabled = field('raidUltimateEnabled', true, false)
+  const raidUltimateEveryRounds = field('raidUltimateEveryRounds', false, RAID_ULTIMATE_EVERY_ROUNDS_DEFAULT)
+  const raidUltimateBaseDamage = field('raidUltimateBaseDamage', false, RAID_ULTIMATE_BASE_DAMAGE_DEFAULT)
+  const raidUltimateTelegraphRounds = field('raidUltimateTelegraphRounds', false, RAID_ULTIMATE_TELEGRAPH_ROUNDS_DEFAULT)
+  const raidTeamComboEnabled = field('raidTeamComboEnabled', true, false)
+  const raidTeamComboMinHitters = field('raidTeamComboMinHitters', false, RAID_TEAM_COMBO_MIN_HITTERS_DEFAULT)
+  const raidTeamComboBonusDamage = field('raidTeamComboBonusDamage', false, RAID_TEAM_COMBO_BONUS_DAMAGE_DEFAULT)
+  const raidDamageBonus = field('raidDamageBonus', false, RAID_DAMAGE_BONUS_DEFAULT)
+  const raidMilestonesEnabled = field('raidMilestonesEnabled', true, false)
 
   if (!factionId) {
     return { ok: false, message: 'Faction is required' }
@@ -551,6 +658,9 @@ export function parseMemberBody(body, existing) {
   if (windUpEnabled === null) {
     return { ok: false, message: 'windUpEnabled must be true or false' }
   }
+  if (elementId === undefined) {
+    return { ok: false, message: 'elementId must be a string id' }
+  }
   if (overrideMapId === undefined) {
     return { ok: false, message: 'overrideMapId must be a string id' }
   }
@@ -560,15 +670,78 @@ export function parseMemberBody(body, existing) {
   if (!isValidCatchRatePercent(catchRatePercent)) {
     return { ok: false, message: `Catch rate must be a whole number between ${CATCH_RATE_PERCENT_MIN} and ${CATCH_RATE_PERCENT_MAX}` }
   }
+  if (raidPhasesEnabled === null) return { ok: false, message: 'Raid phases enabled must be true or false' }
+  if (!isValidIntInRange(raidPhaseAttackChanceStep, RAID_PHASE_ATTACK_CHANCE_STEP_MIN, RAID_PHASE_ATTACK_CHANCE_STEP_MAX)) {
+    return { ok: false, message: `Phase attack-chance step must be a whole number between ${RAID_PHASE_ATTACK_CHANCE_STEP_MIN} and ${RAID_PHASE_ATTACK_CHANCE_STEP_MAX}` }
+  }
+  if (!isValidIntInRange(raidPhaseBaseDamageStep, RAID_PHASE_BASE_DAMAGE_STEP_MIN, RAID_PHASE_BASE_DAMAGE_STEP_MAX)) {
+    return { ok: false, message: `Phase base-damage step must be a whole number between ${RAID_PHASE_BASE_DAMAGE_STEP_MIN} and ${RAID_PHASE_BASE_DAMAGE_STEP_MAX}` }
+  }
+  if (!isValidIntInRange(raidPhaseStaggerRounds, RAID_PHASE_STAGGER_ROUNDS_MIN, RAID_PHASE_STAGGER_ROUNDS_MAX)) {
+    return { ok: false, message: `Phase stagger rounds must be a whole number between ${RAID_PHASE_STAGGER_ROUNDS_MIN} and ${RAID_PHASE_STAGGER_ROUNDS_MAX}` }
+  }
+  if (!isValidIntInRange(raidPhaseStaggerDamageBonus, RAID_PHASE_STAGGER_DAMAGE_BONUS_MIN, RAID_PHASE_STAGGER_DAMAGE_BONUS_MAX)) {
+    return { ok: false, message: `Phase stagger damage bonus must be a whole number between ${RAID_PHASE_STAGGER_DAMAGE_BONUS_MIN} and ${RAID_PHASE_STAGGER_DAMAGE_BONUS_MAX}` }
+  }
+  if (raidMomentumEnabled === null) return { ok: false, message: 'Raid momentum enabled must be true or false' }
+  if (!isValidIntInRange(raidMomentumHitsToCharge, RAID_MOMENTUM_HITS_TO_CHARGE_MIN, RAID_MOMENTUM_HITS_TO_CHARGE_MAX)) {
+    return { ok: false, message: `Momentum hits-to-charge must be a whole number between ${RAID_MOMENTUM_HITS_TO_CHARGE_MIN} and ${RAID_MOMENTUM_HITS_TO_CHARGE_MAX}` }
+  }
+  if (!isValidIntInRange(raidMomentumDamageBonus, RAID_MOMENTUM_DAMAGE_BONUS_MIN, RAID_MOMENTUM_DAMAGE_BONUS_MAX)) {
+    return { ok: false, message: `Momentum damage bonus must be a whole number between ${RAID_MOMENTUM_DAMAGE_BONUS_MIN} and ${RAID_MOMENTUM_DAMAGE_BONUS_MAX}` }
+  }
+  if (!isValidIntInRange(raidMomentumDurationRounds, RAID_MOMENTUM_DURATION_ROUNDS_MIN, RAID_MOMENTUM_DURATION_ROUNDS_MAX)) {
+    return { ok: false, message: `Momentum duration must be a whole number between ${RAID_MOMENTUM_DURATION_ROUNDS_MIN} and ${RAID_MOMENTUM_DURATION_ROUNDS_MAX}` }
+  }
+  if (raidEnrageEnabled === null) return { ok: false, message: 'Raid enrage enabled must be true or false' }
+  if (!isValidIntInRange(raidEnrageAfterRounds, RAID_ENRAGE_AFTER_ROUNDS_MIN, RAID_ENRAGE_AFTER_ROUNDS_MAX)) {
+    return { ok: false, message: `Enrage round threshold must be a whole number between ${RAID_ENRAGE_AFTER_ROUNDS_MIN} and ${RAID_ENRAGE_AFTER_ROUNDS_MAX}` }
+  }
+  if (!isValidIntInRange(raidEnrageAttackChanceStep, RAID_ENRAGE_ATTACK_CHANCE_STEP_MIN, RAID_ENRAGE_ATTACK_CHANCE_STEP_MAX)) {
+    return { ok: false, message: `Enrage attack-chance step must be a whole number between ${RAID_ENRAGE_ATTACK_CHANCE_STEP_MIN} and ${RAID_ENRAGE_ATTACK_CHANCE_STEP_MAX}` }
+  }
+  if (!isValidIntInRange(raidEnrageBaseDamageStep, RAID_ENRAGE_BASE_DAMAGE_STEP_MIN, RAID_ENRAGE_BASE_DAMAGE_STEP_MAX)) {
+    return { ok: false, message: `Enrage base-damage step must be a whole number between ${RAID_ENRAGE_BASE_DAMAGE_STEP_MIN} and ${RAID_ENRAGE_BASE_DAMAGE_STEP_MAX}` }
+  }
+  if (raidUltimateEnabled === null) return { ok: false, message: 'Raid ultimate enabled must be true or false' }
+  if (!isValidIntInRange(raidUltimateEveryRounds, RAID_ULTIMATE_EVERY_ROUNDS_MIN, RAID_ULTIMATE_EVERY_ROUNDS_MAX)) {
+    return { ok: false, message: `Ultimate round interval must be a whole number between ${RAID_ULTIMATE_EVERY_ROUNDS_MIN} and ${RAID_ULTIMATE_EVERY_ROUNDS_MAX}` }
+  }
+  if (!isValidIntInRange(raidUltimateBaseDamage, RAID_ULTIMATE_BASE_DAMAGE_MIN, RAID_ULTIMATE_BASE_DAMAGE_MAX)) {
+    return { ok: false, message: `Ultimate base damage must be a whole number between ${RAID_ULTIMATE_BASE_DAMAGE_MIN} and ${RAID_ULTIMATE_BASE_DAMAGE_MAX}` }
+  }
+  if (!isValidIntInRange(raidUltimateTelegraphRounds, RAID_ULTIMATE_TELEGRAPH_ROUNDS_MIN, RAID_ULTIMATE_TELEGRAPH_ROUNDS_MAX)) {
+    return { ok: false, message: `Ultimate telegraph rounds must be a whole number between ${RAID_ULTIMATE_TELEGRAPH_ROUNDS_MIN} and ${RAID_ULTIMATE_TELEGRAPH_ROUNDS_MAX}` }
+  }
+  if (raidUltimateEnabled && raidUltimateTelegraphRounds >= raidUltimateEveryRounds) {
+    return { ok: false, message: 'Ultimate telegraph rounds must be fewer than the round interval, or the telegraph would never clear before the next one fires' }
+  }
+  if (raidTeamComboEnabled === null) return { ok: false, message: 'Raid team combo enabled must be true or false' }
+  if (!isValidIntInRange(raidTeamComboMinHitters, RAID_TEAM_COMBO_MIN_HITTERS_MIN, RAID_TEAM_COMBO_MIN_HITTERS_MAX)) {
+    return { ok: false, message: `Team combo minimum hitters must be a whole number between ${RAID_TEAM_COMBO_MIN_HITTERS_MIN} and ${RAID_TEAM_COMBO_MIN_HITTERS_MAX}` }
+  }
+  if (!isValidIntInRange(raidTeamComboBonusDamage, RAID_TEAM_COMBO_BONUS_DAMAGE_MIN, RAID_TEAM_COMBO_BONUS_DAMAGE_MAX)) {
+    return { ok: false, message: `Team combo bonus damage must be a whole number between ${RAID_TEAM_COMBO_BONUS_DAMAGE_MIN} and ${RAID_TEAM_COMBO_BONUS_DAMAGE_MAX}` }
+  }
+  if (!isValidIntInRange(raidDamageBonus, RAID_DAMAGE_BONUS_MIN, RAID_DAMAGE_BONUS_MAX)) {
+    return { ok: false, message: `Raid damage bonus must be a whole number between ${RAID_DAMAGE_BONUS_MIN} and ${RAID_DAMAGE_BONUS_MAX}` }
+  }
+  if (raidMilestonesEnabled === null) return { ok: false, message: 'Raid milestones enabled must be true or false' }
 
   return {
     ok: true,
     data: {
       factionId, name, maxHp, battleMode, rank, minPriorDefeats, occurrencePercent, cMoonPointsReward,
-      critChanceAgainstPercent, critChanceFromPercent, attackAccuracyPercent, baseDamage, attackChancePercent, pityThreshold, firstWinBonusPoints,
+      critChanceAgainstPercent, critChanceFromPercent, attackAccuracyPercent, baseDamage, elementId, attackChancePercent, pityThreshold, firstWinBonusPoints,
       active, sortOrder,
       isRaidBoss, raidAnnouncementText, raidOneTime, raidCooldownMinutes, maxParticipants, raidRoundLimit, windUpEnabled, overrideMapId,
       catchable, catchRatePercent,
+      raidPhasesEnabled, raidPhaseAttackChanceStep, raidPhaseBaseDamageStep, raidPhaseStaggerRounds, raidPhaseStaggerDamageBonus,
+      raidMomentumEnabled, raidMomentumHitsToCharge, raidMomentumDamageBonus, raidMomentumDurationRounds,
+      raidEnrageEnabled, raidEnrageAfterRounds, raidEnrageAttackChanceStep, raidEnrageBaseDamageStep,
+      raidUltimateEnabled, raidUltimateEveryRounds, raidUltimateBaseDamage, raidUltimateTelegraphRounds,
+      raidTeamComboEnabled, raidTeamComboMinHitters, raidTeamComboBonusDamage,
+      raidDamageBonus, raidMilestonesEnabled,
     },
   }
 }
@@ -793,6 +966,9 @@ export const SPECIAL_ATTACK_EFFECT_TYPES = [
   // Raid + PvP (not solo) — revives a knocked-out teammate, see CMoonSpecialAttackEffectType.
   // REVIVE_ALLY's own schema comment.
   'REVIVE_ALLY',
+  // Raid-only, PLAYER-only — redirects the boss's shared attack onto the caster alone for the
+  // round, protecting everyone else. See CMoonSpecialAttackEffectType.TAUNT's own schema comment.
+  'TAUNT',
   // Solo-only, the mirror image of the raid-only block above — see CMoonSpecialAttackEffectType.
   // CATCH_ATTEMPT's own schema comment for why neither raid nor PvP has a case for this one.
   'CATCH_ATTEMPT',
@@ -898,10 +1074,11 @@ export function parseSpecialAttackBody(body, existing) {
   const effectType = body?.effectType === undefined
     ? (existing ? existing.effectType : '')
     : (typeof body.effectType === 'string' ? body.effectType.trim() : '')
-  // Ignored/forced for CATCH_ATTEMPT (see that effectType's own schema comment — "Throw Pokeball"
-  // deals no damage/heal/etc., so the usual 1-999 "how much" number means nothing for it), same
-  // "ignore a stale value from switching the dropdown away and back" stance every other
-  // effect-specific field below already takes for ITS own effect type.
+  // Ignored/forced for CATCH_ATTEMPT and TAUNT (see those effectTypes' own schema comments —
+  // neither "Throw Pokeball" nor a damage redirect deals any damage/heal/etc. of its own, so the
+  // usual 1-999 "how much" number means nothing for either one), same "ignore a stale value from
+  // switching the dropdown away and back" stance every other effect-specific field below already
+  // takes for ITS own effect type.
   const amountRaw = body?.amount === undefined
     ? (existing ? existing.amount : undefined)
     : toNumber(body.amount)
@@ -962,7 +1139,7 @@ export function parseSpecialAttackBody(body, existing) {
   if (!isValidSpecialAttackEffectType(effectType)) {
     return { ok: false, message: `Effect must be one of ${SPECIAL_ATTACK_EFFECT_TYPES.join(', ')}` }
   }
-  if (effectType !== 'CATCH_ATTEMPT' && !isValidSpecialAttackAmount(amountRaw)) {
+  if (effectType !== 'CATCH_ATTEMPT' && effectType !== 'TAUNT' && !isValidSpecialAttackAmount(amountRaw)) {
     return { ok: false, message: `Amount must be a whole number between ${SPECIAL_ATTACK_AMOUNT_MIN} and ${SPECIAL_ATTACK_AMOUNT_MAX}` }
   }
   if (effectType === 'RAISE_ALLY_ATTACK' && !isValidSpecialAttackRaiseDurationRounds(raiseDurationRoundsRaw)) {
@@ -1005,7 +1182,10 @@ export function parseSpecialAttackBody(body, existing) {
   const poisonDurationRounds = effectType === 'POISON_OPPONENT' ? poisonDurationRoundsRaw : SPECIAL_ATTACK_POISON_DURATION_ROUNDS_DEFAULT
   // Fixed, ignored values for CATCH_ATTEMPT — see amountRaw/accuracyPercentRaw's own comments
   // above for why neither the usual "how much" nor "chance this cast lands" number applies here.
-  const amount = effectType === 'CATCH_ATTEMPT' ? 1 : amountRaw
+  // TAUNT shares the same "no magnitude" treatment for amount (still a NOT NULL column, so it
+  // needs SOME stored value) but, unlike CATCH_ATTEMPT, keeps its own real accuracyPercent — a
+  // taunt that misses its own accuracy roll protects nobody, same as any other special attack.
+  const amount = (effectType === 'CATCH_ATTEMPT' || effectType === 'TAUNT') ? 1 : amountRaw
   const accuracyPercent = effectType === 'CATCH_ATTEMPT' ? 100 : accuracyPercentRaw
 
   return {
@@ -1078,4 +1258,62 @@ export function parseTauntBody(body, existing) {
   }
 
   return { ok: true, data: existing ? { text, active, sortOrder } : { trigger, text, active, sortOrder } }
+}
+
+// ── Mid-fight element shifts (CMoonEnemyElementShift) ───────────────────────────────────────────
+// See that model's own schema comment — an admin-authored rule that swaps a member's element at a
+// given round number or HP percent, shared by solo battles and raids alike (unlike the raid-only
+// "epic feel" mechanics above). Same add-one/remove-one shape as parseMemberSpecialAttackBody.
+export const ELEMENT_SHIFT_TRIGGERS = ['ROUND', 'HP_PERCENT']
+// Generously up to raid's own round-limit ceiling (RAID_MAX_ROUNDS_SAFETY in cmoonEnemyRaid.js) —
+// a solo fight's own MAX_ROUNDS_SAFETY (100, cmoonEnemyBattle.js) is lower, so a ROUND shift an
+// admin configures above 100 simply never fires in a solo fight (that one just abandons first),
+// never an error: the same row can still fire correctly against a raid boss.
+export const ELEMENT_SHIFT_ROUND_MIN = 1
+export const ELEMENT_SHIFT_ROUND_MAX = 500
+// 1-99: a shift AT 100% would fire before the fight even starts (nothing to "shift" from yet, the
+// enemy hasn't taken a scratch), and 0% is after death — detectElementShiftsCrossed never gets a
+// chance to see it.
+export const ELEMENT_SHIFT_HP_PERCENT_MIN = 1
+export const ELEMENT_SHIFT_HP_PERCENT_MAX = 99
+
+export function isValidElementShiftTrigger(value) {
+  return ELEMENT_SHIFT_TRIGGERS.includes(value)
+}
+
+// The valid range for `value` depends on which trigger kind it's paired with — a bare "between 1
+// and 500" would happily accept an HP_PERCENT row of 150, which detectElementShiftsCrossed would
+// then simply never cross (pctAfter can't go below 0), silently dead rather than rejected.
+export function isValidElementShiftValue(trigger, value) {
+  if (!Number.isInteger(value)) return false
+  if (trigger === 'ROUND') return value >= ELEMENT_SHIFT_ROUND_MIN && value <= ELEMENT_SHIFT_ROUND_MAX
+  if (trigger === 'HP_PERCENT') return value >= ELEMENT_SHIFT_HP_PERCENT_MIN && value <= ELEMENT_SHIFT_HP_PERCENT_MAX
+  return false
+}
+
+export function parseElementShiftBody(body) {
+  const trigger = body?.trigger
+  if (!isValidElementShiftTrigger(trigger)) {
+    return { ok: false, message: `Trigger must be one of ${ELEMENT_SHIFT_TRIGGERS.join(', ')}` }
+  }
+
+  const toElementId = toOptionalId(body?.toElementId)
+  if (!toElementId) {
+    return { ok: false, message: 'toElementId is required' }
+  }
+
+  const value = toNumber(body?.value)
+  if (!isValidElementShiftValue(trigger, value)) {
+    const [min, max] = trigger === 'ROUND'
+      ? [ELEMENT_SHIFT_ROUND_MIN, ELEMENT_SHIFT_ROUND_MAX]
+      : [ELEMENT_SHIFT_HP_PERCENT_MIN, ELEMENT_SHIFT_HP_PERCENT_MAX]
+    return { ok: false, message: `Value must be a whole number between ${min} and ${max} for this trigger` }
+  }
+
+  const sortOrder = body?.sortOrder === undefined ? 0 : toNumber(body.sortOrder)
+  if (!isValidSortOrder(sortOrder)) {
+    return { ok: false, message: `Sort order must be a whole number between ${SORT_ORDER_MIN} and ${SORT_ORDER_MAX}` }
+  }
+
+  return { ok: true, data: { trigger, value, toElementId, sortOrder } }
 }

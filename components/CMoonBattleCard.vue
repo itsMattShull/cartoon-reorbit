@@ -7,6 +7,7 @@
     <h2 :id="titleId" class="cbc-title">
       {{ enemyName }}
       <span v-if="enemyRank" class="cbc-rank-badge" :class="'cbc-rank-' + enemyRank">{{ RANK_LABELS[enemyRank] }}</span>
+      <span v-if="elementName" class="cbc-element-badge" :style="{ backgroundColor: elementColor || '#555' }">{{ elementName }}</span>
     </h2>
 
     <div class="cbc-hp-tile">
@@ -59,7 +60,10 @@
       <span v-if="critBadge" class="cbc-crit-badge">CRITICAL!</span>
       <span v-if="missBadge" class="cbc-miss-badge">MISS!</span>
     </h2>
-    <p class="cbc-sub">{{ enemyName }}</p>
+    <p class="cbc-sub">
+      {{ enemyName }}
+      <span v-if="elementName" class="cbc-element-badge" :style="{ backgroundColor: elementColor || '#555' }">{{ elementName }}</span>
+    </p>
     <slot name="result-extra" />
 
     <template v-if="outcome === 'WIN'">
@@ -123,6 +127,8 @@ const props = defineProps({
   enemyName: { type: String, default: '' },
   enemyRank: { type: String, default: '' },
   enemyImagePath: { type: String, default: '' },
+  elementName: { type: String, default: null },
+  elementColor: { type: String, default: null },
   enemyMaxHp: { type: Number, default: 1 },
   enemyHpRemaining: { type: Number, default: 0 },
   playerHpRemaining: { type: Number, default: 0 },
@@ -229,6 +235,21 @@ const isOutOfStamina = computed(() => props.playerMaxStamina > 0 && props.player
 .cbc-rank-ENFORCER { background: #1d4ed8; color: #dbeafe; }
 .cbc-rank-UNDERBOSS { background: #7e22ce; color: #f3e8ff; }
 .cbc-rank-FINAL_BOSS { background: #b91c1c; color: #fee2e2; }
+
+/* Element badge — color comes from the prop (admin-assigned per CMoonElement), text always
+   white since admins pick arbitrary hex values and a fixed light color reads reliably across them. */
+.cbc-element-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 10px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  vertical-align: middle;
+  color: #fff;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.35);
+}
 
 .cbc-hp-tile {
   background: rgba(255, 255, 255, 0.07);

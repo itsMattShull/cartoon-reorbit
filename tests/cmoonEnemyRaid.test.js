@@ -4,6 +4,9 @@ import {
   resolveRaidRound, checkRaidBossAvailability, nextRaidBossSlotAt,
   JOIN_WINDOW_SECONDS, ROUND_TIMEOUT_SECONDS, MAX_PARTY_SIZE,
   effectiveHitStreakThreshold, applyRaidSpecialAttack,
+  detectPhaseBreakpointsCrossed, applyPhaseEscalation, countLandedPartyHits,
+  shouldEnrageTrigger, applyEnrageEscalation, isUltimateFireRound, isUltimateTelegraphRound,
+  shouldTeamComboTrigger, detectMilestonesCrossed,
 } from '../server/utils/cmoonEnemyRaid.js'
 import { SPECIAL_ACTION, PARALYZED_ACTION, HIT_STREAK_THRESHOLD, PLAYER_MAX_HP, NORMAL_HIT_DAMAGE, CRITICAL_HIT_DAMAGE, HEAL_ON_SUCCESSFUL_BLOCK } from '../server/utils/cmoonEnemyBattle.js'
 
@@ -471,6 +474,95 @@ test('resolveRaidRound: partyShielded negates incoming HP loss even when the bos
   assert.equal(sawAHit, true)
 })
 
+// ── TAUNT (resolveRaidRound's own tauntedUserId param) ──────────────────────────────────────────
+test('resolveRaidRound: tauntedUserId protects every OTHER participant, never the taunter themselves', () => {
+  const participants = [
+    { userId: 'tank', action: 'BLOCK_LOW', hpRemaining: PLAYER_MAX_HP, maxHp: PLAYER_MAX_HP },
+    { userId: 'b', action: 'BLOCK_LOW', hpRemaining: PLAYER_MAX_HP, maxHp: PLAYER_MAX_HP },
+    { userId: 'c', action: 'BLOCK_LOW', hpRemaining: PLAYER_MAX_HP, maxHp: PLAYER_MAX_HP },
+  ]
+  let sawTankTakeDamage = false
+  for (let i = 0; i < 50; i++) {
+    const result = resolveRaidRound({ enemyAction: 'ATTACK_HIGH', enemyMember: baseEnemyMember, participants, tauntedUserId: 'tank' })
+    for (const p of result.perParticipant) {
+      if (p.userId === 'tank') {
+        if (p.playerHit) { sawTankTakeDamage = true; assert.ok(p.hpRemaining < PLAYER_MAX_HP) }
+      } else if (p.playerHit) {
+        assert.equal(p.hpRemaining, PLAYER_MAX_HP, `${p.userId} must take zero damage while tank is taunting`)
+      }
+    }
+  }
+  assert.equal(sawTankTakeDamage, true, 'the taunter must still be able to take damage like anyone else — the redirect is not also a shield for them')
+})
+
+test('resolveRaidRound: tauntedUserId defaults to null — nobody is protected unless it is set', () => {
+  const participants = [{ userId: 'a', action: 'BLOCK_LOW', hpRemaining: PLAYER_MAX_HP, maxHp: PLAYER_MAX_HP }]
+  let sawAHit = false
+  for (let i = 0; i < 50; i++) {
+    const result = resolveRaidRound({ enemyAction: 'ATTACK_HIGH', enemyMember: baseEnemyMember, participants })
+    const [p] = result.perParticipant
+    if (p.playerHit) { sawAHit = true; assert.ok(p.hpRemaining < PLAYER_MAX_HP) }
+  }
+  assert.equal(sawAHit, true)
+})
+
+test('resolveRaidRound: partyShielded still protects everyone, including a non-taunted participant, when both are set', () => {
+  const participants = [
+    { userId: 'tank', action: 'BLOCK_LOW', hpRemaining: PLAYER_MAX_HP, maxHp: PLAYER_MAX_HP },
+    { userId: 'b', action: 'BLOCK_LOW', hpRemaining: PLAYER_MAX_HP, maxHp: PLAYER_MAX_HP },
+  ]
+  for (let i = 0; i < 50; i++) {
+    const result = resolveRaidRound({ enemyAction: 'ATTACK_HIGH', enemyMember: baseEnemyMember, participants, partyShielded: true, tauntedUserId: 'tank' })
+    for (const p of result.perParticipant) {
+      if (p.playerHit) assert.equal(p.hpRemaining, PLAYER_MAX_HP, 'SHIELD_PARTY protects the taunter too, not just everyone else')
+    }
+  }
+})
+
+// ── Per-participant elemental multipliers ───────────────────────────────────────────────────────
+test('resolveRaidRound: enemyToPlayerElementalPercent/playerToEnemyElementalPercent are resolved INDEPENDENTLY per participant', () => {
+  const heavyEnemy = { ...baseEnemyMember, baseDamage: 10, critChanceFromPercent: 0 }
+  const bigHp = 1000
+  const participants = [
+    { userId: 'boosted', action: 'BLOCK_LOW', hpRemaining: bigHp, maxHp: bigHp, enemyToPlayerElementalPercent: 200 },
+    { userId: 'plain', action: 'BLOCK_LOW', hpRemaining: bigHp, maxHp: bigHp },
+  ]
+  let sawBoostedHit = false
+  let sawPlainHit = false
+  for (let i = 0; i < 100; i++) {
+    const result = resolveRaidRound({ enemyAction: 'ATTACK_HIGH', enemyMember: heavyEnemy, participants })
+    for (const p of result.perParticipant) {
+      if (!p.playerHit) continue
+      if (p.userId === 'boosted') { sawBoostedHit = true; assert.equal(p.playerDamage, 20) }
+      else { sawPlainHit = true; assert.equal(p.playerDamage, 10) }
+    }
+  }
+  assert.equal(sawBoostedHit, true)
+  assert.equal(sawPlainHit, true)
+})
+
+test('resolveRaidRound: playerToEnemyElementalPercent scales a participant\'s own damage dealt to the boss', () => {
+  const participants = [{ userId: 'a', action: 'ATTACK_HIGH', hpRemaining: PLAYER_MAX_HP, maxHp: PLAYER_MAX_HP, playerToEnemyElementalPercent: 300 }]
+  let sawAHit = false
+  for (let i = 0; i < 100; i++) {
+    const result = resolveRaidRound({ enemyAction: 'ATTACK_LOW', enemyMember: baseEnemyMember, participants })
+    const [p] = result.perParticipant
+    if (p.enemyHit) { sawAHit = true; assert.equal(p.enemyDamage, NORMAL_HIT_DAMAGE * 3) }
+  }
+  assert.equal(sawAHit, true)
+})
+
+test('resolveRaidRound: omitting elemental percents on a participant defaults to 100 (no change)', () => {
+  const participants = [{ userId: 'a', action: 'ATTACK_HIGH', hpRemaining: PLAYER_MAX_HP, maxHp: PLAYER_MAX_HP }]
+  let sawAHit = false
+  for (let i = 0; i < 50; i++) {
+    const result = resolveRaidRound({ enemyAction: 'ATTACK_LOW', enemyMember: baseEnemyMember, participants })
+    const [p] = result.perParticipant
+    if (p.enemyHit) { sawAHit = true; assert.equal(p.enemyDamage, NORMAL_HIT_DAMAGE) }
+  }
+  assert.equal(sawAHit, true)
+})
+
 // ── enemyMember.attackAccuracyPercent (see that column's own schema comment) ───────────────────
 test('resolveRaidRound: attackAccuracyPercent 0 means the boss\'s attack always misses a participant it would otherwise hit', () => {
   const participants = [{ userId: 'a', action: 'BLOCK_LOW', hpRemaining: PLAYER_MAX_HP, maxHp: PLAYER_MAX_HP }] // wrong lane -- would land
@@ -699,4 +791,95 @@ test('applyRaidSpecialAttack: REVIVE_ALLY has no sensible boss-side meaning — 
   assert.equal(events.length, 1)
   assert.equal(down.knockedOutAt, 10) // untouched -- no case for ENEMY-cast REVIVE_ALLY
   assert.equal(down.hpRemaining, 0)
+})
+
+// ── Raid "epic feel" escalation mechanics ──────────────────────────────────────────────────────
+
+test('detectPhaseBreakpointsCrossed: crossing 75% returns [75], staying above returns []', () => {
+  assert.deepEqual(detectPhaseBreakpointsCrossed(100, 76, 100, []), [])
+  assert.deepEqual(detectPhaseBreakpointsCrossed(100, 75, 100, []), [75])
+  assert.deepEqual(detectPhaseBreakpointsCrossed(76, 74, 100, []), [75])
+})
+
+test('detectPhaseBreakpointsCrossed: a single big round can cross more than one breakpoint at once', () => {
+  assert.deepEqual(detectPhaseBreakpointsCrossed(80, 20, 100, []), [75, 50, 25])
+  assert.deepEqual(detectPhaseBreakpointsCrossed(80, 30, 100, []), [75, 50])
+})
+
+test('detectPhaseBreakpointsCrossed: a breakpoint already in alreadyFired never fires again, even if HP is topped back up and driven back down', () => {
+  assert.deepEqual(detectPhaseBreakpointsCrossed(80, 20, 100, [75]), [50, 25])
+  assert.deepEqual(detectPhaseBreakpointsCrossed(100, 10, 100, [75, 50, 25]), [])
+})
+
+test('detectPhaseBreakpointsCrossed: returns [] when maxHp is falsy (defensive, e.g. an old Redis snapshot)', () => {
+  assert.deepEqual(detectPhaseBreakpointsCrossed(50, 0, 0, []), [])
+})
+
+test('applyPhaseEscalation: ratchets attackChancePercent and baseDamage up by the raid\'s own configured steps, clamping attackChancePercent at 100', () => {
+  const raid = { enemyStats: { attackChancePercent: 95, baseDamage: 2 }, raidPhaseAttackChanceStep: 10, raidPhaseBaseDamageStep: 3 }
+  applyPhaseEscalation(raid)
+  assert.equal(raid.enemyStats.attackChancePercent, 100) // clamped, not 105
+  assert.equal(raid.enemyStats.baseDamage, 5)
+})
+
+test('countLandedPartyHits: counts only rows with enemyHit true', () => {
+  const perParticipant = [{ enemyHit: true }, { enemyHit: false }, { enemyHit: true }, { enemyHit: false }]
+  assert.equal(countLandedPartyHits(perParticipant), 2)
+  assert.equal(countLandedPartyHits([]), 0)
+})
+
+test('shouldEnrageTrigger: fires once the round count is reached, never again once already triggered', () => {
+  assert.equal(shouldEnrageTrigger(24, 25, false), false)
+  assert.equal(shouldEnrageTrigger(25, 25, false), true)
+  assert.equal(shouldEnrageTrigger(26, 25, false), true)
+  assert.equal(shouldEnrageTrigger(100, 25, true), false) // already triggered -- never re-fires
+})
+
+test('applyEnrageEscalation: ratchets the same two enemy stats as phases, using enrage\'s own independent step sizes', () => {
+  const raid = { enemyStats: { attackChancePercent: 50, baseDamage: 1 }, raidEnrageAttackChanceStep: 15, raidEnrageBaseDamageStep: 2 }
+  applyEnrageEscalation(raid)
+  assert.equal(raid.enemyStats.attackChancePercent, 65)
+  assert.equal(raid.enemyStats.baseDamage, 3)
+})
+
+test('isUltimateFireRound: fires on exact multiples of everyRounds, never on 0 or a non-multiple', () => {
+  assert.equal(isUltimateFireRound(12, 12), true)
+  assert.equal(isUltimateFireRound(24, 12), true)
+  assert.equal(isUltimateFireRound(11, 12), false)
+  assert.equal(isUltimateFireRound(13, 12), false)
+  assert.equal(isUltimateFireRound(0, 0), false) // disabled/defensive -- everyRounds<=0 never fires
+  assert.equal(isUltimateFireRound(12, -1), false)
+})
+
+test('isUltimateTelegraphRound: true only for the N rounds immediately before a fire round, never on the fire round itself', () => {
+  // everyRounds=12, telegraphRounds=1 -> only round 11 (one before round 12) telegraphs.
+  assert.equal(isUltimateTelegraphRound(10, 12, 1), false)
+  assert.equal(isUltimateTelegraphRound(11, 12, 1), true)
+  assert.equal(isUltimateTelegraphRound(12, 12, 1), false) // the fire round itself never also telegraphs
+  assert.equal(isUltimateTelegraphRound(23, 12, 1), true) // one before round 24
+})
+
+test('isUltimateTelegraphRound: a wider telegraph window covers every round in range', () => {
+  // everyRounds=12, telegraphRounds=3 -> rounds 9, 10, 11 all telegraph toward round 12.
+  assert.equal(isUltimateTelegraphRound(8, 12, 3), false)
+  assert.equal(isUltimateTelegraphRound(9, 12, 3), true)
+  assert.equal(isUltimateTelegraphRound(10, 12, 3), true)
+  assert.equal(isUltimateTelegraphRound(11, 12, 3), true)
+})
+
+test('isUltimateTelegraphRound: disabled/defensive for everyRounds or telegraphRounds <= 0', () => {
+  assert.equal(isUltimateTelegraphRound(11, 0, 1), false)
+  assert.equal(isUltimateTelegraphRound(11, 12, 0), false)
+})
+
+test('shouldTeamComboTrigger: true once at least minHitters participants land a hit this round', () => {
+  const perParticipant = [{ enemyHit: true }, { enemyHit: true }, { enemyHit: false }]
+  assert.equal(shouldTeamComboTrigger(perParticipant, 2), true)
+  assert.equal(shouldTeamComboTrigger(perParticipant, 3), false)
+})
+
+test('detectMilestonesCrossed: fixed 90/75/50/25/10% breakpoints, independent of the admin-configured phase breakpoints', () => {
+  assert.deepEqual(detectMilestonesCrossed(100, 89, 100, []), [90])
+  assert.deepEqual(detectMilestonesCrossed(100, 5, 100, []), [90, 75, 50, 25, 10])
+  assert.deepEqual(detectMilestonesCrossed(100, 5, 100, [90, 75, 50, 25, 10]), []) // all already fired
 })

@@ -2,6 +2,7 @@ import { defineEventHandler, readBody, getRequestHeader, createError } from 'h3'
 import { prisma } from '@/server/prisma'
 import { logAdminChange, buildSeizureAuditPayload } from '@/server/utils/adminChangeLog'
 import { withdrawPendingTradeOffersForUserCtoon } from '@/server/utils/tradeOffer'
+import { getOfficialUsername } from '@/server/utils/systemAccounts'
 
 export default defineEventHandler(async (event) => {
   // admin auth
@@ -20,16 +21,17 @@ export default defineEventHandler(async (event) => {
   if (!suspects.length) throw createError({ statusCode: 400, statusMessage: 'at least one suspect is required' })
 
   // resolve users
+  const officialUsername = getOfficialUsername()
   const users = await prisma.user.findMany({
-    where: { username: { in: [target, 'CartoonReOrbitOfficial', ...suspects] } },
+    where: { username: { in: [target, officialUsername, ...suspects] } },
     select: { id: true, username: true }
   })
   const idByName = new Map(users.map(u => [u.username, u.id]))
-  const missing = [target, 'CartoonReOrbitOfficial', ...suspects].filter(n => !idByName.has(n))
+  const missing = [target, officialUsername, ...suspects].filter(n => !idByName.has(n))
   if (missing.length) throw createError({ statusCode: 400, statusMessage: `Unknown username(s): ${missing.join(', ')}` })
 
   const targetId   = idByName.get(target)
-  const officialId = idByName.get('CartoonReOrbitOfficial')
+  const officialId = idByName.get(officialUsername)
   const suspectIds = suspects.map(n => idByName.get(n))
   const suspectSet = new Set(suspectIds)
 
@@ -187,7 +189,7 @@ export default defineEventHandler(async (event) => {
   let pointsRemoved = 0
   let ctoonsTransferred = 0
 
-  // Step 1: Points transfer (target → CartoonReOrbitOfficial)
+  // Step 1: Points transfer (target → Official account)
   if (totalPointsToRemove > 0) {
     try {
       await prisma.$transaction(async (tx) => {
@@ -227,7 +229,7 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  // Step 2: Transfer cToons target still owns → CartoonReOrbitOfficial
+  // Step 2: Transfer cToons target still owns → Official account
   const transferredCtoons = []  // audit detail for confirmed successful transfers only
   for (const uc of targetCurrentOwned) {
     try {
@@ -280,7 +282,7 @@ export default defineEventHandler(async (event) => {
       target,
       involvedAccounts: suspects,
       pointsRemoved,
-      pointsRecipient: 'CartoonReOrbitOfficial',
+      pointsRecipient: officialUsername,
       ctoons: transferredCtoons
     })
   })

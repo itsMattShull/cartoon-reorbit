@@ -10,7 +10,7 @@
 //
 // Every write processDailyStreaks() makes is independently idempotent regardless
 // (User.dailyStreakLastBoundary gates the increment/reset decision per boundary,
-// DailyStreakClaim's unique (userId, streakDay) constraint gates the reward grant specifically),
+// DailyStreakClaim's unique (userId, boundary) constraint gates the reward grant specifically),
 // so even a genuine lease-overlap could only ever produce redundant no-op work, never a double
 // grant or a double-reset.
 import { randomUUID } from 'node:crypto'

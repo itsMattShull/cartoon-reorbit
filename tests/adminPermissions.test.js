@@ -241,7 +241,7 @@ test('the isSubAdmin data migration grants exactly the standard preset', () => {
   // The migration is a snapshot of the preset on the day it was written. Tools retired since
   // are dropped on read (cleanAdminPermissions), and tools added since are not back-granted.
   const RETIRED_SINCE = ['monsters', 'monsterBattleLogs']
-  const ADDED_SINCE = ['retention', 'ogGtoonTournaments', 'cMoonEnemyAnalytics', 'cMoonBattleUpgrades', 'cMoonPvp', 'cMoonEnemyMaps', 'myOrbitTiles', 'myOrbitFurniture', 'myOrbitRooms', 'myOrbitModeration', 'handicapRedeems', 'dailyStreak', 'ogGtoonsLogs', 'reorbitRoundUp']
+  const ADDED_SINCE = ['retention', 'ogGtoonTournaments', 'cMoonEnemyAnalytics', 'cMoonBattleUpgrades', 'cMoonPvp', 'cMoonEnemyMaps', 'myOrbitTiles', 'myOrbitFurniture', 'myOrbitRooms', 'myOrbitModeration', 'handicapRedeems', 'dailyStreak', 'ogGtoonsLogs', 'reorbitRoundUp', 'reorbitRecyclon']
   assert.deepEqual(
     fromSql.filter(k => !RETIRED_SINCE.includes(k)),
     ADMIN_PERMISSION_PRESETS.find(p => p.id === 'standard').perms.filter(k => !ADDED_SINCE.includes(k))
@@ -278,6 +278,8 @@ test('a standard sub-admin is refused every high-risk route the old role denied'
     ['POST', '/api/admin/rarity-defaults'], ['POST', '/api/discord/register-commands'],
     ['POST', '/api/admin/ctoons/c1/give-to-official'], ['DELETE', '/api/admin/user-ctoons/u1'],
     ['GET', '/api/admin/auction-only'], ['GET', '/api/admin/auction-creators'],
+    ['GET', '/api/admin/auction-administration'], ['POST', '/api/admin/auction-administration/a1/cancel'],
+    ['GET', '/api/admin/auction-administration/a1/reverse'], ['POST', '/api/admin/auction-administration/a1/reverse'],
     ['GET', '/api/admin/dissolve-queue'], ['POST', '/api/admin/dissolve-queue/x'],
     ['GET', '/api/admin/dissolve-featured-config'],
     ['POST', '/api/admin/cron-run-logs/delete'], ['POST', '/api/admin/queues/mint/clean']

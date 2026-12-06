@@ -125,6 +125,11 @@
                 <div class="ctic-value">{{ formatValue(ctoon.highestMint) }}</div>
                 <div class="ctic-sub">Total: {{ totalQuantityLabel }}</div>
               </div>
+              <div v-if="ctoon.recyclonRecycledCount" class="ctic-tile">
+                <div class="ctic-label">In Circulation</div>
+                <div class="ctic-value">{{ formatValue(ctoon.circulatingCount) }}</div>
+                <div class="ctic-sub">{{ formatValue(ctoon.recyclonRecycledCount) }} recycled to Henry Orbit's Recyclon</div>
+              </div>
               <div v-if="ctoon.isHolidayItem" class="ctic-tile">
                 <div class="ctic-label">Opened</div>
                 <div class="ctic-value">{{ formatValue(ctoon.openedCount) }}</div>
@@ -227,38 +232,15 @@
             <div v-if="userCtoon" class="ctic-mint-section">
               <h4 class="ctic-mint-title">Mint #{{ formatValue(userCtoon.mintNumber) }}</h4>
 
-              <!-- Lives in the per-copy section rather than the footer: a
-                   lock is a fact about THIS mint, and .ctic-foot already
-                   carries up to three controls that wrap onto their own row
-                   below 480px. The state is carried in words, not just the
-                   icon's colour.
-
-                   Only rendered for a REAL resolved copy (never userCtoon.mintOnly — see
-                   useCtoonModal's own comment): this section's stats/lock come from an actual
-                   per-copy DB lookup, which never happens for a non-owner's cZone placement
-                   (synthetic `cz:` id, by design — see [username].get.js). Showing zeroed-out
-                   stats or a lock control for data we never fetched would be actively
-                   misleading, so the whole block is skipped and only the "Mint #X" heading
-                   above (which IS public, placement-carried data) renders. -->
+              <!-- Only rendered for a REAL resolved copy (never userCtoon.mintOnly — see
+                   useCtoonModal's own comment): these stats come from an actual per-copy DB
+                   lookup, which never happens for a non-owner's cZone placement (synthetic
+                   `cz:` id, by design — see [username].get.js). Showing zeroed-out stats for
+                   data we never fetched would be actively misleading, so this block is skipped
+                   and only the "Mint #X" heading above (which IS public, placement-carried
+                   data) renders. Lock/Recycle controls for this copy live in the modal's
+                   footer (.ctic-foot) instead of here, alongside Close/Edit/Wishlist. -->
               <template v-if="!userCtoon.mintOnly">
-                <button
-                  v-if="userCtoon.isOwner && userCtoon.userCtoonId"
-                  class="ctic-lock-row"
-                  :class="{ 'ctic-lock-row--on': userCtoon.isLocked }"
-                  :aria-pressed="userCtoon.isLocked ? 'true' : 'false'"
-                  :disabled="lockPending"
-                  @click="toggleLock"
-                >
-                  <span class="ctic-lock-glyph"><LockIcon :locked="userCtoon.isLocked" :filled="userCtoon.isLocked" /></span>
-                  <span class="ctic-lock-text">
-                    {{ lockPending
-                      ? 'Saving…'
-                      : userCtoon.isLocked
-                        ? 'Locked — other players can’t request this cToon in a trade'
-                        : 'Lock this copy' }}
-                  </span>
-                </button>
-                <p v-if="lockError" class="ctic-lock-error" role="alert">{{ lockError }}</p>
                 <div class="ctic-grid">
                   <div class="ctic-tile">
                     <div class="ctic-label">Times Traded</div>
@@ -463,6 +445,42 @@
         <template v-else>
           <button class="ctic-close-action" @click="close">Close</button>
           <div class="ctic-foot-right">
+            <template v-if="activeTab === 'info' && userCtoon && !userCtoon.mintOnly && userCtoon.isOwner && userCtoon.userCtoonId">
+              <button
+                class="ctic-lock-row"
+                :class="{ 'ctic-lock-row--on': userCtoon.isLocked }"
+                :aria-pressed="userCtoon.isLocked ? 'true' : 'false'"
+                :title="userCtoon.isLocked ? 'Other players can’t request this cToon in a trade' : 'Prevent other players from requesting this cToon in a trade'"
+                :disabled="lockPending"
+                @click="toggleLock"
+              >
+                <span class="ctic-lock-glyph"><LockIcon :locked="userCtoon.isLocked" :filled="userCtoon.isLocked" /></span>
+                <span class="ctic-lock-text">{{ lockPending ? 'Saving…' : userCtoon.isLocked ? 'Unlock Copy' : 'Lock Copy' }}</span>
+              </button>
+
+              <div v-if="userCtoon.canRecycle" class="ctic-recycle-row" :class="{ 'ctic-recycle-row--confirming': recycleConfirming }">
+                <button
+                  v-if="!recycleConfirming"
+                  type="button" class="ctic-lock-row" :disabled="recyclePending"
+                  @click="recycleConfirming = true"
+                >
+                  <span class="ctic-lock-text">Recycle</span>
+                </button>
+                <template v-else>
+                  <p class="ctic-recycle-confirm-text">
+                    Recycle this copy? It leaves your collection permanently and goes to
+                    Henry Orbit's Recyclon.
+                  </p>
+                  <div class="ctic-recycle-confirm-actions">
+                    <button type="button" class="ctic-recycle-confirm-btn" :disabled="recyclePending" @click="recycleCopy">
+                      {{ recyclePending ? 'Recycling…' : 'Yes, recycle it' }}
+                    </button>
+                    <button type="button" class="ctic-recycle-cancel-btn" :disabled="recyclePending" @click="recycleConfirming = false">Cancel</button>
+                  </div>
+                </template>
+              </div>
+            </template>
+
             <NuxtLink
               v-if="isAdmin && ctoon.id"
               :to="`/admin/ctoons/edit/${ctoon.id}`"
@@ -484,6 +502,11 @@
               </div>
             </div>
             <AddToWishlist v-if="ctoon.id" :ctoon-id="ctoon.id" />
+          </div>
+          <div v-if="lockError || recycleError || recycleSuccess" class="ctic-foot-messages">
+            <p v-if="lockError" class="ctic-lock-error" role="alert">{{ lockError }}</p>
+            <p v-if="recycleError" class="ctic-lock-error" role="alert">{{ recycleError }}</p>
+            <p v-if="recycleSuccess" class="ctic-recycle-success-text" role="status">Recycled! ♻️</p>
           </div>
         </template>
       </div>
@@ -589,7 +612,7 @@ import { formatQuantity, TIME_BASED_CAP } from '@/utils/formatQuantity'
 import { cMoonPaletteStyle } from '@/utils/cmoonPalette'
 
 const { isAdmin } = useAuth()
-const { isOpen, loading, error, data, context, close, open, notifyHolidayRedeem } = useCtoonModal()
+const { isOpen, loading, error, data, context, close, open, notifyHolidayRedeem, notifyRecycle } = useCtoonModal()
 
 // cMart and Auction House/Details modals must stay pixel-identical to today —
 // this is the one flag that suppresses the cMoon-themed variant everywhere else
@@ -740,6 +763,39 @@ async function toggleLock() {
     lockError.value = err?.data?.statusMessage || err?.statusMessage || 'Could not update this lock.'
   } finally {
     lockPending.value = false
+  }
+}
+
+// ── Recycle to Henry Orbit's Recyclon ────────────────────────────
+// userCtoon.canRecycle is a best-effort hint only — /api/czone/recyclon/recycle is the sole
+// authority (see that endpoint's own comment on why: active auctions/pending trades/tournament
+// freezes aren't re-queried for every card open).
+const recycleConfirming = ref(false)
+const recyclePending = ref(false)
+const recycleError = ref('')
+const recycleSuccess = ref(false)
+
+async function recycleCopy() {
+  const uc = userCtoon.value
+  if (!uc?.userCtoonId || recyclePending.value) return
+  recyclePending.value = true
+  recycleError.value = ''
+  try {
+    const res = await $fetch('/api/czone/recyclon/recycle', {
+      method: 'POST',
+      body: { userCtoonId: uc.userCtoonId }
+    })
+    recycleConfirming.value = false
+    recycleSuccess.value = true
+    notifyRecycle(uc.userCtoonId)
+    if (res?.soundPath) {
+      try { new Audio(res.soundPath).play().catch(() => {}) } catch {}
+    }
+    setTimeout(() => { close() }, 1200)
+  } catch (err) {
+    recycleError.value = err?.data?.statusMessage || err?.statusMessage || 'Could not recycle this cToon.'
+  } finally {
+    recyclePending.value = false
   }
 }
 
@@ -1597,6 +1653,30 @@ function formatDate(value) {
 .ctic-lock-text { flex: 1; }
 .ctic-lock-error { font-size: 0.72rem; color: #fca5a5; margin: 0 0 8px; }
 
+.ctic-recycle-row { margin: 0 0 8px; }
+.ctic-recycle-confirm-text { font-size: 0.72rem; color: rgba(255,255,255,0.75); margin: 6px 0; }
+.ctic-recycle-confirm-actions { display: flex; gap: 8px; margin-bottom: 8px; }
+.ctic-recycle-confirm-btn, .ctic-recycle-cancel-btn {
+  flex: 1;
+  min-height: 36px;
+  border-radius: 6px;
+  font-size: 0.76rem;
+  font-family: inherit;
+  cursor: pointer;
+}
+.ctic-recycle-confirm-btn {
+  background: rgba(220,38,38,0.2);
+  border: 1px solid #dc2626;
+  color: #fca5a5;
+}
+.ctic-recycle-confirm-btn:disabled, .ctic-recycle-cancel-btn:disabled { opacity: 0.6; cursor: progress; }
+.ctic-recycle-cancel-btn {
+  background: rgba(255,255,255,0.06);
+  border: 1px solid rgba(255,255,255,0.18);
+  color: rgba(255,255,255,0.75);
+}
+.ctic-recycle-success-text { font-size: 0.78rem; color: #86efac; margin: 0 0 8px; }
+
 .ctic-name-lock { color: #eab308; margin-right: 6px; font-size: 1rem; display: inline-flex; vertical-align: -2px; }
 .ctic-mint-title {
   font-size: 0.72rem;
@@ -1809,6 +1889,7 @@ function formatDate(value) {
 .ctic-foot {
   display: flex;
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   padding: 10px 12px;
@@ -1823,6 +1904,22 @@ function formatDate(value) {
   flex-wrap: wrap;
   gap: 10px;
 }
+
+/* Lock/Recycle shrink to compact pills alongside Edit/Open/Wishlist here,
+   instead of the full-body-width rows .ctic-lock-row gets by default. */
+.ctic-foot .ctic-lock-row {
+  width: auto;
+  min-height: 36px;
+  margin: 0;
+  white-space: nowrap;
+}
+.ctic-foot .ctic-recycle-row { margin: 0; }
+.ctic-foot .ctic-recycle-row--confirming { flex-basis: 100%; }
+.ctic-foot .ctic-recycle-confirm-actions { margin-bottom: 0; }
+
+.ctic-foot-messages { flex-basis: 100%; margin-top: 2px; }
+.ctic-foot-messages p { margin: 0 0 4px; }
+.ctic-foot-messages p:last-child { margin-bottom: 0; }
 
 .ctic-open-wrap {
   display: flex;
@@ -1852,14 +1949,23 @@ function formatDate(value) {
   color: white;
 }
 
+/* Mobile: stack every footer call-to-action into a full-width column
+   instead of wrapping them into a cramped multi-up row. */
 @media (max-width: 480px) {
   .ctic-foot {
-    flex-wrap: wrap;
+    flex-direction: column;
+    align-items: stretch;
   }
+  .ctic-foot > * { width: 100%; }
   .ctic-foot-right {
     width: 100%;
-    justify-content: flex-end;
+    flex-direction: column;
+    align-items: stretch;
   }
+  .ctic-foot-right > * { width: 100%; }
+  .ctic-foot .ctic-lock-row { width: 100%; }
+  .ctic-open-btn { width: 100%; }
+  .ctic-recycle-confirm-actions { width: 100%; }
 }
 
 .ctic-close-action {
@@ -1952,6 +2058,18 @@ function formatDate(value) {
 }
 .ctic-panel--cmoon .ctic-lock-row:not(.ctic-lock-row--on) .ctic-lock-glyph { color: var(--cm-text-muted); }
 .ctic-panel--cmoon .ctic-lock-error { color: var(--cm-danger); }
+.ctic-panel--cmoon .ctic-recycle-confirm-text { color: var(--cm-text-muted); }
+.ctic-panel--cmoon .ctic-recycle-confirm-btn {
+  background: var(--cm-tile-bg);
+  border-color: var(--cm-danger);
+  color: var(--cm-danger);
+}
+.ctic-panel--cmoon .ctic-recycle-cancel-btn {
+  background: var(--cm-tile-bg);
+  border-color: var(--cm-border);
+  color: var(--cm-text);
+}
+.ctic-panel--cmoon .ctic-recycle-success-text { color: var(--cm-success); }
 
 .ctic-panel--cmoon .ctic-owner-row { background: var(--cm-tile-bg); }
 .ctic-panel--cmoon .ctic-owner-mint { color: var(--cm-text-muted); }

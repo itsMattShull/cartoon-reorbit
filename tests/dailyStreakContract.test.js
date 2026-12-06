@@ -17,7 +17,7 @@ test('schema has DailyStreakReward, DailyStreakClaim, the User/GlobalGameConfig 
   const schema = read('prisma/schema.prisma')
   assert.match(schema, /enum DailyStreakRewardType \{\s*CTOON\s*PACK\s*POINTS\s*CMOON_POINTS\s*\}/)
   assert.match(schema, /model DailyStreakReward \{[\s\S]*?@@index\(\[day\]\)/)
-  assert.match(schema, /model DailyStreakClaim \{[\s\S]*?@@unique\(\[userId, streakDay\]\)/)
+  assert.match(schema, /model DailyStreakClaim \{[\s\S]*?@@unique\(\[userId, boundary\]\)/)
   assert.match(schema, /dailyStreakCount\s+Int\s+@default\(0\)/)
   assert.match(schema, /dailyStreakLastBoundary\s+DateTime\?/)
   assert.match(schema, /dailyStreakRepeatEnabled\s+Boolean\s+@default\(false\)/)

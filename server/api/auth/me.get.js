@@ -57,6 +57,7 @@ export default defineEventHandler(async (event) => {
       equippedBorderCMoonId: true,
       equippedGlowCMoonId: true,
       chosenSpecialAttackId: true,
+      chosenElementId: true,
     }
   })
 
@@ -162,5 +163,8 @@ export default defineEventHandler(async (event) => {
     // actually in effect (CMoonSpecialAttack.playerChoice may have since been toggled off) is
     // re-checked live at battle time, never assumed here.
     chosenSpecialAttackId: user.chosenSpecialAttackId || null,
+    // This player's own cMoon Element choice (see User.chosenElementId) — same "pre-select the
+    // current choice, re-checked live at battle/raid time" stance as chosenSpecialAttackId above.
+    chosenElementId: user.chosenElementId || null,
   }
 })

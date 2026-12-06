@@ -93,6 +93,7 @@ export const ADMIN_SECTIONS = [
   S('codes/edit', 'Edit Code', 'economy', legacy('AdminLegacyCodesEdit'), { hidden: true, perm: 'codes' }),
   S('auctions', 'Auction Only', 'economy', legacy('AdminLegacyAuctions')),
   S('auctions/new', 'Add Auction', 'economy', legacy('AdminLegacyAuctionsNew'), { hidden: true, perm: 'auctions' }),
+  S('auctionAdministration', 'Auctions Administration', 'economy', nu('AdminAuctionAdministration'), { sensitive: true, desc: 'Every current and completed auction; cancels live auctions' }),
   S('dissolveQueue', 'Dissolve Queue', 'economy', legacy('AdminLegacyDissolveQueue'), { sensitive: true, desc: 'Approves account dissolves' }),
 
   // ── Games & Events ──────────────────────────────────────────
@@ -110,6 +111,7 @@ export const ADMIN_SECTIONS = [
   S('cMoonHunts', 'cMoon Scavenger Hunts', 'games', nu('AdminCMoonHunts')),
   S('lotto', 'Manage Lotto', 'games', legacy('AdminLegacyLotto')),
   S('dailyStreak', 'Manage Daily Streak', 'games', nu('AdminDailyStreak')),
+  S('reorbitRecyclon', "Manage Henry Orbit's Recyclon", 'games', nu('AdminReOrbitRecyclon')),
   S('clashTournaments', 'Clash Tournaments', 'games', legacy('AdminLegacyClashTournaments')),
   S('ogGtoonTournaments', 'OG gToons Tournaments', 'games', nu('AdminOgGtoonTournaments'), { desc: 'Create tournaments, set prizes, decide pairings' }),
   S('scavenger', 'Scavenger Hunt', 'games', legacy('AdminLegacyScavenger')),

@@ -1,4 +1,6 @@
 // server/utils/discord.js
+import { getOfficialUsername } from './systemAccounts.js'
+
 export function auctionLink(auctionId) {
   // Keep this identical to your other DM base URL logic
   const isProd = process.env.NODE_ENV === 'production'
@@ -247,7 +249,7 @@ export async function notifyOutbidByUserId(prisma, userId, auctionId) {
     if (!u?.discordId) return
     if (!u.allowAuctionNotifications) return
     // Skip system/official account
-    if (u.username === 'CartoonReOrbitOfficial') return
+    if (u.username === getOfficialUsername()) return
 
     // 2) Load auction + cToon details
     const auc = await prisma.auction.findUnique({

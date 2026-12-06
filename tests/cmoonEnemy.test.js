@@ -27,6 +27,24 @@ import {
   MAX_PARTICIPANTS_DEFAULT, MAX_PARTICIPANTS_MIN, MAX_PARTICIPANTS_MAX,
   RAID_ROUND_LIMIT_DEFAULT, RAID_ROUND_LIMIT_MIN, RAID_ROUND_LIMIT_MAX,
   parseWindUpMoveBody, WIND_UP_OCCURRENCE_PERCENT_DEFAULT, WIND_UP_DIRECTIONS, WIND_UP_BONUS_TYPES,
+  RAID_PHASE_ATTACK_CHANCE_STEP_MIN, RAID_PHASE_ATTACK_CHANCE_STEP_MAX, RAID_PHASE_ATTACK_CHANCE_STEP_DEFAULT,
+  RAID_PHASE_BASE_DAMAGE_STEP_MIN, RAID_PHASE_BASE_DAMAGE_STEP_MAX, RAID_PHASE_BASE_DAMAGE_STEP_DEFAULT,
+  RAID_PHASE_STAGGER_ROUNDS_MIN, RAID_PHASE_STAGGER_ROUNDS_MAX, RAID_PHASE_STAGGER_ROUNDS_DEFAULT,
+  RAID_PHASE_STAGGER_DAMAGE_BONUS_MIN, RAID_PHASE_STAGGER_DAMAGE_BONUS_MAX, RAID_PHASE_STAGGER_DAMAGE_BONUS_DEFAULT,
+  RAID_MOMENTUM_HITS_TO_CHARGE_MIN, RAID_MOMENTUM_HITS_TO_CHARGE_MAX, RAID_MOMENTUM_HITS_TO_CHARGE_DEFAULT,
+  RAID_MOMENTUM_DAMAGE_BONUS_MIN, RAID_MOMENTUM_DAMAGE_BONUS_MAX, RAID_MOMENTUM_DAMAGE_BONUS_DEFAULT,
+  RAID_MOMENTUM_DURATION_ROUNDS_MIN, RAID_MOMENTUM_DURATION_ROUNDS_MAX, RAID_MOMENTUM_DURATION_ROUNDS_DEFAULT,
+  RAID_ENRAGE_AFTER_ROUNDS_MIN, RAID_ENRAGE_AFTER_ROUNDS_MAX, RAID_ENRAGE_AFTER_ROUNDS_DEFAULT,
+  RAID_ENRAGE_ATTACK_CHANCE_STEP_MIN, RAID_ENRAGE_ATTACK_CHANCE_STEP_MAX, RAID_ENRAGE_ATTACK_CHANCE_STEP_DEFAULT,
+  RAID_ENRAGE_BASE_DAMAGE_STEP_MIN, RAID_ENRAGE_BASE_DAMAGE_STEP_MAX, RAID_ENRAGE_BASE_DAMAGE_STEP_DEFAULT,
+  RAID_ULTIMATE_EVERY_ROUNDS_MIN, RAID_ULTIMATE_EVERY_ROUNDS_MAX, RAID_ULTIMATE_EVERY_ROUNDS_DEFAULT,
+  RAID_ULTIMATE_BASE_DAMAGE_MIN, RAID_ULTIMATE_BASE_DAMAGE_MAX, RAID_ULTIMATE_BASE_DAMAGE_DEFAULT,
+  RAID_ULTIMATE_TELEGRAPH_ROUNDS_MIN, RAID_ULTIMATE_TELEGRAPH_ROUNDS_MAX, RAID_ULTIMATE_TELEGRAPH_ROUNDS_DEFAULT,
+  RAID_TEAM_COMBO_MIN_HITTERS_MIN, RAID_TEAM_COMBO_MIN_HITTERS_MAX, RAID_TEAM_COMBO_MIN_HITTERS_DEFAULT,
+  RAID_TEAM_COMBO_BONUS_DAMAGE_MIN, RAID_TEAM_COMBO_BONUS_DAMAGE_MAX, RAID_TEAM_COMBO_BONUS_DAMAGE_DEFAULT,
+  RAID_DAMAGE_BONUS_MIN, RAID_DAMAGE_BONUS_MAX, RAID_DAMAGE_BONUS_DEFAULT,
+  parseElementShiftBody, isValidElementShiftTrigger, isValidElementShiftValue, ELEMENT_SHIFT_TRIGGERS,
+  ELEMENT_SHIFT_ROUND_MIN, ELEMENT_SHIFT_ROUND_MAX, ELEMENT_SHIFT_HP_PERCENT_MIN, ELEMENT_SHIFT_HP_PERCENT_MAX,
 } from '../server/utils/cmoonEnemy.js'
 
 const baseMemberBody = {
@@ -782,6 +800,34 @@ test('parseSpecialAttackBody: switching a stored CATCH_ATTEMPT attack to another
   assert.equal(result.data.amount, 1)
 })
 
+// ── TAUNT — amount is ignored/forced (no magnitude to a redirect), but UNLIKE CATCH_ATTEMPT its
+// accuracyPercent stays fully real: a taunt that misses protects nobody ─────────────────────────
+test('parseSpecialAttackBody: TAUNT is a valid effectType and ignores amount entirely', () => {
+  const result = parseSpecialAttackBody({ name: 'Taunt', description: null, effectType: 'TAUNT' }, undefined)
+  assert.equal(result.ok, true)
+  assert.equal(result.data.effectType, 'TAUNT')
+  // amount is normally required (1-999) and this body omits it entirely — TAUNT must not reject
+  // that the way every other effectType (besides CATCH_ATTEMPT) would.
+  assert.equal(typeof result.data.amount, 'number')
+})
+
+test('parseSpecialAttackBody: TAUNT keeps a real, independently-validated accuracyPercent (unlike CATCH_ATTEMPT)', () => {
+  const result = parseSpecialAttackBody({ ...baseSpecialAttackBody, effectType: 'TAUNT', accuracyPercent: 42 }, undefined)
+  assert.equal(result.ok, true)
+  assert.equal(result.data.accuracyPercent, 42)
+  assert.equal(parseSpecialAttackBody({ ...baseSpecialAttackBody, effectType: 'TAUNT', accuracyPercent: SPECIAL_ATTACK_ACCURACY_PERCENT_MAX + 1 }).ok, false)
+})
+
+test('parseSpecialAttackBody: switching a stored TAUNT attack to another effectType re-validates amount normally', () => {
+  const existing = {
+    ...baseSpecialAttackBody, effectType: 'TAUNT', amount: 1, accuracyPercent: 100,
+    requiredHitStreak: SPECIAL_ATTACK_REQUIRED_HIT_STREAK_DEFAULT,
+  }
+  const result = parseSpecialAttackBody({ effectType: 'DAMAGE_OPPONENT' }, existing)
+  assert.equal(result.ok, true)
+  assert.equal(result.data.amount, 1)
+})
+
 test('isValidSpecialAttackPoisonDurationRounds/isValidSpecialAttackRequiredHitStreak/isValidSpecialAttackAccuracyPercent reject non-integers and out-of-range values', () => {
   assert.equal(isValidSpecialAttackPoisonDurationRounds(3), true)
   assert.equal(isValidSpecialAttackPoisonDurationRounds(0), false)
@@ -1040,4 +1086,158 @@ test('parseWindUpMoveBody: rejects a non-integer or out-of-range bonusAmount', (
   assert.equal(parseWindUpMoveBody({ ...baseWindUpBody, bonusAmount: 0 }).ok, false)
   assert.equal(parseWindUpMoveBody({ ...baseWindUpBody, bonusAmount: 1000 }).ok, false)
   assert.equal(parseWindUpMoveBody({ ...baseWindUpBody, bonusAmount: 2.5 }).ok, false)
+})
+
+// ── Raid "epic feel" escalation toggles (parseMemberBody) ────────────────────────────────────
+
+test('parseMemberBody: every epic-feel toggle/number defaults off/default on create when omitted', () => {
+  const result = parseMemberBody(baseMemberBody, undefined)
+  assert.equal(result.ok, true)
+  assert.equal(result.data.raidPhasesEnabled, false)
+  assert.equal(result.data.raidPhaseAttackChanceStep, RAID_PHASE_ATTACK_CHANCE_STEP_DEFAULT)
+  assert.equal(result.data.raidPhaseBaseDamageStep, RAID_PHASE_BASE_DAMAGE_STEP_DEFAULT)
+  assert.equal(result.data.raidPhaseStaggerRounds, RAID_PHASE_STAGGER_ROUNDS_DEFAULT)
+  assert.equal(result.data.raidPhaseStaggerDamageBonus, RAID_PHASE_STAGGER_DAMAGE_BONUS_DEFAULT)
+  assert.equal(result.data.raidMomentumEnabled, false)
+  assert.equal(result.data.raidMomentumHitsToCharge, RAID_MOMENTUM_HITS_TO_CHARGE_DEFAULT)
+  assert.equal(result.data.raidMomentumDamageBonus, RAID_MOMENTUM_DAMAGE_BONUS_DEFAULT)
+  assert.equal(result.data.raidMomentumDurationRounds, RAID_MOMENTUM_DURATION_ROUNDS_DEFAULT)
+  assert.equal(result.data.raidEnrageEnabled, false)
+  assert.equal(result.data.raidEnrageAfterRounds, RAID_ENRAGE_AFTER_ROUNDS_DEFAULT)
+  assert.equal(result.data.raidEnrageAttackChanceStep, RAID_ENRAGE_ATTACK_CHANCE_STEP_DEFAULT)
+  assert.equal(result.data.raidEnrageBaseDamageStep, RAID_ENRAGE_BASE_DAMAGE_STEP_DEFAULT)
+  assert.equal(result.data.raidUltimateEnabled, false)
+  assert.equal(result.data.raidUltimateEveryRounds, RAID_ULTIMATE_EVERY_ROUNDS_DEFAULT)
+  assert.equal(result.data.raidUltimateBaseDamage, RAID_ULTIMATE_BASE_DAMAGE_DEFAULT)
+  assert.equal(result.data.raidUltimateTelegraphRounds, RAID_ULTIMATE_TELEGRAPH_ROUNDS_DEFAULT)
+  assert.equal(result.data.raidTeamComboEnabled, false)
+  assert.equal(result.data.raidTeamComboMinHitters, RAID_TEAM_COMBO_MIN_HITTERS_DEFAULT)
+  assert.equal(result.data.raidTeamComboBonusDamage, RAID_TEAM_COMBO_BONUS_DAMAGE_DEFAULT)
+  assert.equal(result.data.raidDamageBonus, RAID_DAMAGE_BONUS_DEFAULT)
+  assert.equal(result.data.raidMilestonesEnabled, false)
+})
+
+test('parseMemberBody: accepts explicit epic-feel values within range, toggled on', () => {
+  const result = parseMemberBody({
+    ...baseMemberBody,
+    raidPhasesEnabled: true, raidPhaseAttackChanceStep: 20, raidPhaseBaseDamageStep: 2, raidPhaseStaggerRounds: 3, raidPhaseStaggerDamageBonus: 2,
+    raidMomentumEnabled: true, raidMomentumHitsToCharge: 10, raidMomentumDamageBonus: 2, raidMomentumDurationRounds: 4,
+    raidEnrageEnabled: true, raidEnrageAfterRounds: 30, raidEnrageAttackChanceStep: 20, raidEnrageBaseDamageStep: 2,
+    raidUltimateEnabled: true, raidUltimateEveryRounds: 15, raidUltimateBaseDamage: 3, raidUltimateTelegraphRounds: 2,
+    raidTeamComboEnabled: true, raidTeamComboMinHitters: 4, raidTeamComboBonusDamage: 3,
+    raidDamageBonus: 5, raidMilestonesEnabled: true,
+  }, undefined)
+  assert.equal(result.ok, true)
+  assert.equal(result.data.raidPhasesEnabled, true)
+  assert.equal(result.data.raidMomentumHitsToCharge, 10)
+  assert.equal(result.data.raidEnrageAfterRounds, 30)
+  assert.equal(result.data.raidUltimateEveryRounds, 15)
+  assert.equal(result.data.raidTeamComboMinHitters, 4)
+  assert.equal(result.data.raidDamageBonus, 5)
+  assert.equal(result.data.raidMilestonesEnabled, true)
+})
+
+test('parseMemberBody: rejects a non-boolean epic-feel enabled toggle', () => {
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidPhasesEnabled: 'yes' }, undefined).ok, false)
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidEnrageEnabled: 1 }, undefined).ok, false)
+})
+
+test('parseMemberBody: rejects out-of-range epic-feel numeric fields', () => {
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidPhaseAttackChanceStep: -1 }, undefined).ok, false)
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidPhaseAttackChanceStep: 101 }, undefined).ok, false)
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidMomentumHitsToCharge: 0 }, undefined).ok, false)
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidMomentumHitsToCharge: 1001 }, undefined).ok, false)
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidEnrageAfterRounds: 0 }, undefined).ok, false)
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidUltimateEveryRounds: 1 }, undefined).ok, false) // min is 2
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidUltimateBaseDamage: 0 }, undefined).ok, false)
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidUltimateTelegraphRounds: 11 }, undefined).ok, false) // max is 10
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidTeamComboMinHitters: 1 }, undefined).ok, false) // min is 2
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidTeamComboBonusDamage: 0 }, undefined).ok, false)
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidDamageBonus: -1 }, undefined).ok, false)
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidDamageBonus: 51 }, undefined).ok, false) // max is 50
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidPhaseAttackChanceStep: 1.5 }, undefined).ok, false) // must be an integer
+})
+
+test('parseMemberBody: rejects an ultimate telegraph window that is not strictly shorter than its own round interval, only while the ultimate is enabled', () => {
+  const tooLong = { ...baseMemberBody, raidUltimateEnabled: true, raidUltimateEveryRounds: 5, raidUltimateTelegraphRounds: 5 }
+  assert.equal(parseMemberBody(tooLong, undefined).ok, false)
+  const tooLongButOff = { ...baseMemberBody, raidUltimateEnabled: false, raidUltimateEveryRounds: 5, raidUltimateTelegraphRounds: 5 }
+  assert.equal(parseMemberBody(tooLongButOff, undefined).ok, true) // off -- cross-field check never runs
+  const exactlyShortEnough = { ...baseMemberBody, raidUltimateEnabled: true, raidUltimateEveryRounds: 5, raidUltimateTelegraphRounds: 4 }
+  assert.equal(parseMemberBody(exactlyShortEnough, undefined).ok, true)
+})
+
+test('parseMemberBody: an update with no epic-feel fields in the body keeps the existing values', () => {
+  const created = parseMemberBody({ ...baseMemberBody, raidPhasesEnabled: true, raidPhaseAttackChanceStep: 25 }, undefined).data
+  const result = parseMemberBody({ name: 'Renamed' }, created)
+  assert.equal(result.ok, true)
+  assert.equal(result.data.raidPhasesEnabled, true)
+  assert.equal(result.data.raidPhaseAttackChanceStep, 25)
+})
+
+// ── elementId ────────────────────────────────────────────────────────────────────────────────
+test('parseMemberBody: elementId defaults to null on create when omitted', () => {
+  const result = parseMemberBody(baseMemberBody, undefined)
+  assert.equal(result.ok, true)
+  assert.equal(result.data.elementId, null)
+})
+
+test('parseMemberBody: accepts an explicit elementId', () => {
+  const result = parseMemberBody({ ...baseMemberBody, elementId: 'fire-id' }, undefined)
+  assert.equal(result.ok, true)
+  assert.equal(result.data.elementId, 'fire-id')
+})
+
+test('parseMemberBody: absent/null/empty-string elementId all clear it to null', () => {
+  const existing = { ...baseMemberBody, rank: 'GOON', active: true, sortOrder: 0, critChanceAgainstPercent: 0, critChanceFromPercent: 0, attackAccuracyPercent: 100, baseDamage: 1, elementId: 'fire-id' }
+  assert.equal(parseMemberBody({ elementId: null }, existing).data.elementId, null)
+  assert.equal(parseMemberBody({ elementId: '' }, existing).data.elementId, null)
+  // Omitted entirely -> keeps the existing value, same "undefined means unchanged" convention
+  // every other field here follows.
+  assert.equal(parseMemberBody({ name: 'Renamed' }, existing).data.elementId, 'fire-id')
+})
+
+test('parseMemberBody: rejects a non-string, non-nullish elementId', () => {
+  assert.equal(parseMemberBody({ ...baseMemberBody, elementId: 42 }, undefined).ok, false)
+})
+
+// ── Element shifts (CMoonEnemyElementShift) ─────────────────────────────────────────────────────
+test('isValidElementShiftTrigger: only ROUND/HP_PERCENT', () => {
+  for (const t of ELEMENT_SHIFT_TRIGGERS) assert.equal(isValidElementShiftTrigger(t), true)
+  assert.equal(isValidElementShiftTrigger('BOGUS'), false)
+  assert.equal(isValidElementShiftTrigger(undefined), false)
+})
+
+test('isValidElementShiftValue: bounds differ per trigger kind', () => {
+  assert.equal(isValidElementShiftValue('ROUND', ELEMENT_SHIFT_ROUND_MIN), true)
+  assert.equal(isValidElementShiftValue('ROUND', ELEMENT_SHIFT_ROUND_MAX), true)
+  assert.equal(isValidElementShiftValue('ROUND', ELEMENT_SHIFT_ROUND_MIN - 1), false)
+  assert.equal(isValidElementShiftValue('ROUND', ELEMENT_SHIFT_ROUND_MAX + 1), false)
+  assert.equal(isValidElementShiftValue('HP_PERCENT', ELEMENT_SHIFT_HP_PERCENT_MIN), true)
+  assert.equal(isValidElementShiftValue('HP_PERCENT', ELEMENT_SHIFT_HP_PERCENT_MAX), true)
+  assert.equal(isValidElementShiftValue('HP_PERCENT', 100), false)
+  assert.equal(isValidElementShiftValue('HP_PERCENT', 0), false)
+  // A value valid for ROUND can be out of range for HP_PERCENT and vice versa.
+  assert.equal(isValidElementShiftValue('HP_PERCENT', 150), false)
+  assert.equal(isValidElementShiftValue('ROUND', 1.5), false)
+})
+
+test('parseElementShiftBody: a valid ROUND row parses with defaults', () => {
+  const result = parseElementShiftBody({ trigger: 'ROUND', value: 5, toElementId: 'water-id' })
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.data, { trigger: 'ROUND', value: 5, toElementId: 'water-id', sortOrder: 0 })
+})
+
+test('parseElementShiftBody: a valid HP_PERCENT row parses with an explicit sortOrder', () => {
+  const result = parseElementShiftBody({ trigger: 'HP_PERCENT', value: 50, toElementId: 'fire-id', sortOrder: 3 })
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.data, { trigger: 'HP_PERCENT', value: 50, toElementId: 'fire-id', sortOrder: 3 })
+})
+
+test('parseElementShiftBody: rejects a missing/invalid trigger, missing toElementId, and an out-of-range value for that trigger', () => {
+  assert.equal(parseElementShiftBody({ trigger: 'BOGUS', value: 5, toElementId: 'x' }).ok, false)
+  assert.equal(parseElementShiftBody({ trigger: 'ROUND', value: 5 }).ok, false)
+  assert.equal(parseElementShiftBody({ trigger: 'ROUND', value: 5, toElementId: '' }).ok, false)
+  assert.equal(parseElementShiftBody({ trigger: 'HP_PERCENT', value: 150, toElementId: 'x' }).ok, false)
+  assert.equal(parseElementShiftBody({ trigger: 'ROUND', value: 0, toElementId: 'x' }).ok, false)
 })
