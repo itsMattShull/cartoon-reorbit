@@ -194,9 +194,38 @@ export async function settleAuction(auctionId, { db, scheduleAuctionClose, notif
           auctionId: id
         }])
       } else {
-      const uc = await tx.userCtoon.update({
+      // Conditional on the expected current holder — the PACK branch above already does this
+      // (the lock + `row.userId === resolvedCreatorId` check); this one didn't, so anything that
+      // moved this UserCtoon off the seller after the auction was created (most concretely:
+      // Henry Orbit's Recyclon — the active-auction guard in recycle.post.js should always have
+      // refused that, but this settlement step is the actual place the economy gets corrupted if
+      // it ever doesn't, not the recycle attempt itself) would otherwise still hand the winner a
+      // copy settlement just silently reassigned away from whoever actually holds it now. Same
+      // "close with no winner, release every hold, needs a manual look" outcome as the double-sale
+      // branch above, not a thrown error: the auction itself did nothing wrong.
+      const moved = await tx.userCtoon.updateMany({
+        where:  { id: userCtoonId, userId: resolvedCreatorId, burnedAt: null },
+        data:   { userId: winningBid.userId, isTradeable: true }
+      })
+      if (moved.count !== 1) {
+        console.error(
+          `[auction] refusing to settle ${id}: cToon ${userCtoonId} is no longer the seller's own ` +
+          `copy (expected current owner ${resolvedCreatorId}). Closing with no winner; no points ` +
+          `moved and the cToon was left where it is. Needs a manual refund decision.`
+        )
+        settledAsDoubleSale = true
+        await tx.auction.update({
+          where: { id },
+          data: { status: 'CLOSED', winnerAt: now }
+        })
+        await tx.lockedPoints.updateMany({
+          where: { status: 'ACTIVE', contextType: 'AUCTION', contextId: id },
+          data:  { status: 'RELEASED' }
+        })
+        return
+      }
+      const uc = await tx.userCtoon.findUnique({
         where:  { id: userCtoonId },
-        data:   { userId: winningBid.userId, isTradeable: true },
         select: { id: true, ctoonId: true, mintNumber: true }
       })
 
