@@ -65,6 +65,11 @@ run('zone 0 shows only pending recycled copies, most recently recycled first', a
   assert.deepEqual(zone0Ids, [newer.id, older.id], 'most recently recycled first, nothing flushed or ordinary included')
   for (const t of res.body.cZone.zones[0].toons) {
     assert.ok(Number.isInteger(t.x) && Number.isInteger(t.y), 'each entry gets a grid position')
+    // Unlike a normally-placed toon, these entries have no placement-time snapshot to fall back
+    // on (gridPlacement computes only {x, y}) -- without name/assetPath the client renders a blank
+    // square even though the entry is really there (MyCzone.vue's <img> keys off toon.assetPath).
+    assert.equal(t.name, ctoon.name)
+    assert.equal(t.assetPath, ctoon.assetPath)
   }
   assert.ok(!zone0Ids.includes(flushedUc.id))
   assert.ok(!zone0Ids.includes(ordinary.id))

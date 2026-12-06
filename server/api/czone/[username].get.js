@@ -213,6 +213,8 @@ export default defineEventHandler(async (event) => {
     ctoonMeta[uc.id] = {
       mintNumber: uc.mintNumber,
       quantity: effectiveQuantity,
+      name: uc.ctoon.name,
+      assetPath: uc.ctoon.assetPath,
       series: uc.ctoon.series,
       rarity: uc.ctoon.rarity,
       isFirstEdition: uc.isFirstEdition,
@@ -321,6 +323,14 @@ export default defineEventHandler(async (event) => {
       return {
         ...item,
         id: publicId,
+        // The Henry Orbit's Recyclon derived view (pendingToons, further up) computes a fresh grid
+        // position every time rather than storing one, so unlike a normally-placed toon — whose
+        // `item` already carries whatever assetPath/name the client snapshotted at placement time —
+        // its items have no name/assetPath of their own at all. Always prefer the live DB values
+        // here (same reasoning as the OG gToon look below: never the stale snapshot) so both cases
+        // render correctly.
+        name: meta.name ?? item.name ?? null,
+        assetPath: meta.assetPath ?? item.assetPath ?? null,
         mintNumber: meta.mintNumber ?? null,
         quantity: meta.quantity ?? null,
         series: meta.series ?? null,

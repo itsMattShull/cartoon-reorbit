@@ -78,6 +78,26 @@
         <p v-if="recycleSound.error" class="text-red-600">{{ recycleSound.error }}</p>
       </div>
 
+      <!-- ── cZone background ──────────────────────────────────────────── -->
+      <div class="bg-white border rounded p-3 space-y-2">
+        <h2 class="font-semibold text-sm">cZone background</h2>
+        <p class="text-[11px] text-gray-500">
+          The background shown behind the Official account's own cZone (zone 1). Nobody logs in
+          as the Official account, so it's set here instead of through the normal Build mode.
+        </p>
+        <div class="flex items-center gap-2 flex-wrap">
+          <select v-model="czoneBackground.selectedId" class="w-56 border rounded px-2 py-1">
+            <option value="">Select a background…</option>
+            <option v-for="b in backgroundsCatalog" :key="b.id" :value="b.id">{{ b.label || b.id }}</option>
+          </select>
+          <button
+            type="button" class="px-2 py-1 text-[11px] font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+            :disabled="!czoneBackground.selectedId || czoneBackground.saving" @click="saveCzoneBackground"
+          >{{ czoneBackground.saving ? 'Saving…' : 'Save' }}</button>
+        </div>
+        <p v-if="czoneBackground.error" class="text-red-600">{{ czoneBackground.error }}</p>
+      </div>
+
       <!-- ── Donation milestone rewards ───────────────────────────────── -->
       <div class="bg-white border rounded p-3 space-y-3">
         <h2 class="font-semibold text-sm">Donation milestone rewards</h2>
@@ -316,6 +336,25 @@ async function removeRecycleSound() {
   }
 }
 
+// ── cZone background ────────────────────────────────────────────────────
+const czoneBackground = ref({ selectedId: '', saving: false, error: '' })
+
+async function saveCzoneBackground() {
+  if (!czoneBackground.value.selectedId) return
+  czoneBackground.value.error = ''
+  czoneBackground.value.saving = true
+  try {
+    await $fetch('/api/admin/official-czone-background', {
+      method: 'POST',
+      body: { backgroundId: czoneBackground.value.selectedId }
+    })
+  } catch (e) {
+    czoneBackground.value.error = e?.data?.statusMessage || 'Failed to save background'
+  } finally {
+    czoneBackground.value.saving = false
+  }
+}
+
 // ── Donation milestone rewards ─────────────────────────────────────────
 const rewards = ref([])
 const rewardsByThreshold = computed(() => {
@@ -541,15 +580,15 @@ async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    // Only for the donation milestone reward form's own BACKGROUND/AVATAR pickers below — this
-    // panel no longer edits any account's own avatar/background (see this component's own
-    // header comment: there's no separate dedicated account to have one any more).
-    const [settingsData, ctoonsData, packsData, backgroundsData, avatarsData] = await Promise.all([
+    // The BACKGROUND/AVATAR catalogs double as the donation milestone reward form's own pickers
+    // below and as the cZone background picker's own options above.
+    const [settingsData, ctoonsData, packsData, backgroundsData, avatarsData, czoneBgData] = await Promise.all([
       $fetch('/api/admin/reorbit-recyclon-settings'),
       $fetch('/api/admin/list-ctoons'),
       $fetch('/api/admin/packs', { query: { limit: 200 } }),
       $fetch('/api/admin/backgrounds'),
       $fetch('/api/admin/avatars'),
+      $fetch('/api/admin/official-czone-background'),
     ])
     Object.assign(settings, { perDonationRewardType: settingsData.perDonationRewardType, perDonationRewardAmount: settingsData.perDonationRewardAmount, emptyCooldownSeconds: settingsData.emptyCooldownSeconds, circulationFloor: settingsData.circulationFloor })
     recycleSound.value.savedPath = settingsData.recycleSoundPath || ''
@@ -557,6 +596,7 @@ async function load() {
     packsCatalog.value = packsData?.items || []
     backgroundsCatalog.value = Array.isArray(backgroundsData) ? backgroundsData : (backgroundsData?.items || [])
     avatarsCatalog.value = Array.isArray(avatarsData) ? avatarsData : (avatarsData?.items || [])
+    czoneBackground.value.selectedId = backgroundsCatalog.value.find(b => b.imagePath === czoneBgData?.background)?.id || ''
     await loadRewards()
     await loadBulkSummary()
   } catch (e) {
