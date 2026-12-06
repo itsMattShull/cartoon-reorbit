@@ -67,17 +67,31 @@ export const useAuth = () => {
         blockedRedirect.value = null
         return me
       } catch (err) {
-        user.value = null
-        // If banned or temporarily suspended, record where the calling route middleware should
-        // redirect instead of '/' — see blockedRedirect's own comment above.
+        // The server only ever rejects /api/auth/me with 401 (no/invalid session) or 403
+        // (banned/suspended) — anything else (a dropped connection, a timeout, a 5xx, a fetch
+        // aborted because the tab was being frozen) is a transient failure of this opportunistic
+        // refresh, not proof the user is logged out. That distinction matters most for the
+        // visibilitychange-triggered call in Nav.vue: resuming a backgrounded Android Chrome tab
+        // routinely hits a brief network hiccup while the connection re-establishes, and wiping
+        // a known-good `user.value` on that blip (while the session cookie is still perfectly
+        // valid) made owner-only UI gated on `user.value` — e.g. MyCzone.vue's `isOwnZone` — go
+        // dark until the player logged out and back in. Keep the previous `user.value` on a
+        // soft failure instead; the next successful call (nothing bumps fetchSelfLastFetchedAt
+        // below on this path, so the TTL never suppresses a retry) will correct it either way.
         const status = err?.data?.statusCode || err?.statusCode
         const msg = err?.data?.statusMessage || err?.message || ''
+        const isAuthRejection = status === 401 || status === 403
+        if (isAuthRejection) {
+          user.value = null
+        }
+        // If banned or temporarily suspended, record where the calling route middleware should
+        // redirect instead of '/' — see blockedRedirect's own comment above.
         const suspendedMatch = msg.match(/^Suspended until (.+)$/i)
         if (status === 403 && suspendedMatch) {
           blockedRedirect.value = `/join-discord?suspended=1&until=${encodeURIComponent(suspendedMatch[1])}`
         } else if (status === 403 && /banned/i.test(msg || '')) {
           blockedRedirect.value = '/join-discord?banned=1'
-        } else {
+        } else if (isAuthRejection) {
           blockedRedirect.value = null
         }
         // Belt-and-suspenders for an account that gets banned/suspended mid-session, in an
@@ -86,7 +100,7 @@ export const useAuth = () => {
         if (process.client && blockedRedirect.value) {
           window.location.replace(blockedRedirect.value)
         }
-        return null
+        return isAuthRejection ? null : user.value
       }
       })()
 
