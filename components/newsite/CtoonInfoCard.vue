@@ -612,7 +612,7 @@ import { formatQuantity, TIME_BASED_CAP } from '@/utils/formatQuantity'
 import { cMoonPaletteStyle } from '@/utils/cmoonPalette'
 
 const { isAdmin } = useAuth()
-const { isOpen, loading, error, data, context, close, open, notifyHolidayRedeem } = useCtoonModal()
+const { isOpen, loading, error, data, context, close, open, notifyHolidayRedeem, notifyRecycle } = useCtoonModal()
 
 // cMart and Auction House/Details modals must stay pixel-identical to today —
 // this is the one flag that suppresses the cMoon-themed variant everywhere else
@@ -787,6 +787,7 @@ async function recycleCopy() {
     })
     recycleConfirming.value = false
     recycleSuccess.value = true
+    notifyRecycle(uc.userCtoonId)
     if (res?.soundPath) {
       try { new Audio(res.soundPath).play().catch(() => {}) } catch {}
     }
