@@ -74,13 +74,6 @@ jobs:
     needs: test
     if: ${{ github.ref_name == 'master' }}
     runs-on: ubuntu-latest
-    # Deliberately has no SeedOfficialAccount.js step (see deploy_development, below, which does).
-    # Merging dev into master brings that line along textually, but it stays inert here: this
-    # job's `if` is keyed on which branch triggered THIS push, not on what the workflow file
-    # contains, so a master push can never execute deploy_development's script no matter what
-    # dev has merged into it. It also runs over entirely separate SSH secrets/host/working
-    # directory (SSH_* vs DEV_SSH_*, /var/www/cartoon-reorbit vs /var/www/dev.cartoon-reorbit) —
-    # there's no path by which this job could reach the dev box, or vice versa.
     steps:
       - name: Write key and known_hosts
         run: |
@@ -210,16 +203,6 @@ jobs:
 
           npx prisma migrate deploy
           npx prisma generate
-
-          # Dev-only: make sure the configured OFFICIAL_USERNAME account exists and is fully
-          # stocked (cToons, points, a cZone) so the Recyclon/official-account features can be
-          # exercised here before anything reaches production. Every step is idempotent (see the
-          # script's own header), so this is safe to re-run on every dev deploy. Never run on
-          # production (deploy_production, above, has no equivalent step) — an auto-created admin
-          # account with 1,000,000 points has no business existing there. Non-fatal: a failure here
-          # shouldn't take down the rest of the dev deploy.
-          node prisma/SeedOfficialAccount.js || echo "WARNING: SeedOfficialAccount.js failed, continuing deploy"
-
           npm run build
 
           # Graceful rolling reload (see production job for notes)
