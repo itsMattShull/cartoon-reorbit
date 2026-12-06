@@ -58,6 +58,10 @@ function buildSortOrder(sort) {
       return [{ endAt: 'asc' }, { id: 'desc' }]
     case 'endNewest':
       return [{ endAt: 'desc' }, { id: 'desc' }]
+    case 'releaseDateOldest':
+      return [{ userCtoon: { ctoon: { releaseDate: 'asc' } } }, { id: 'desc' }]
+    case 'releaseDateNewest':
+      return [{ userCtoon: { ctoon: { releaseDate: 'desc' } } }, { id: 'desc' }]
     default:
       return [{ endAt: 'asc' }, { id: 'desc' }]
   }
@@ -265,6 +269,7 @@ export default defineEventHandler(async (event) => {
                 power: true,
                 series: true,
                 set: true,
+                releaseDate: true,
                 characters: true,
                 price: true,
                 isSecondEdition: true,
@@ -322,6 +327,7 @@ export default defineEventHandler(async (event) => {
       set: a.userCtoon?.ctoon?.set ?? null,
       cMoon: a.userCtoon?.ctoon?.cMoon ?? null,
       series: a.userCtoon?.ctoon?.series ?? null,
+      releaseDate: a.userCtoon?.ctoon?.releaseDate ?? null,
       rarity: a.userCtoon?.ctoon?.rarity ?? null,
       isGtoon: a.userCtoon?.ctoon?.isGtoon ?? false,
       cost: a.userCtoon?.ctoon?.cost ?? null,

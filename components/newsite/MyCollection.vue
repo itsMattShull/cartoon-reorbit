@@ -42,13 +42,18 @@
       </div>
     </div>
 
-    <!-- ── Section tabs: cToons | Packs ───────────────────────────── -->
+    <!-- ── Section tabs: cToons | OG gToons | Packs ───────────────── -->
     <div class="mc-tabs" role="tablist" aria-label="Collection sections" @keydown="onTabKeydown">
       <button
         id="mc-tab-ctoons" type="button" role="tab" class="mc-tab"
         :aria-selected="tab === 'ctoons' ? 'true' : 'false'" aria-controls="mc-panel-ctoons"
         :tabindex="tab === 'ctoons' ? 0 : -1" @click="setTab('ctoons')"
       >cToons</button>
+      <button
+        id="mc-tab-og" type="button" role="tab" class="mc-tab"
+        :aria-selected="tab === 'og' ? 'true' : 'false'" aria-controls="mc-panel-ctoons"
+        :tabindex="tab === 'og' ? 0 : -1" @click="setTab('og')"
+      >OG gToons</button>
       <button
         id="mc-tab-packs" type="button" role="tab" class="mc-tab"
         :aria-selected="tab === 'packs' ? 'true' : 'false'" aria-controls="mc-panel-packs"
@@ -58,7 +63,10 @@
 
     <MyCollectionPacks v-if="tab === 'packs'" />
 
-    <div v-show="tab === 'ctoons'" id="mc-panel-ctoons" class="mc-ctoons-panel" role="tabpanel" aria-labelledby="mc-tab-ctoons">
+    <div
+      v-show="tab === 'ctoons' || tab === 'og'" id="mc-panel-ctoons" class="mc-ctoons-panel" role="tabpanel"
+      :aria-labelledby="tab === 'og' ? 'mc-tab-og' : 'mc-tab-ctoons'"
+    >
 
     <!-- ── Active "duplicates only" indicator ─────────────────────── -->
     <div v-if="filter.duplicatesOnly" class="mc-active-filter">
@@ -148,14 +156,16 @@ import { duplicateCtoonIds, groupByCtoonId } from '@/utils/duplicateCtoonIds'
 
 const { open: openCtoonModal, recycleSignal, recycledUserCtoonId } = useCtoonModal()
 
-// ── Tabs (cToons | Packs) ─────────────────────────────────────────
+// ── Tabs (cToons | OG gToons | Packs) ─────────────────────────────
 // The tab lives in shared state so MyCollectionSidebar can hide the cToon-only filters while Packs is showing, and
-// honours ?tab=packs so a notification (or a link from the Redeem page) can land straight on the packs.
+// honours ?tab=packs/?tab=og so a notification (or a link from the Redeem page) can land straight on the right section.
 const route  = useRoute()
 const router = useRouter()
+const TAB_ORDER = ['ctoons', 'og', 'packs']
+function resolveTab (q) { return TAB_ORDER.includes(q) ? q : 'ctoons' }
 const tab = useState('myCollectionTab', () => 'ctoons')
-tab.value = route.query.tab === 'packs' ? 'packs' : 'ctoons'
-watch(() => route.query.tab, (t) => { tab.value = t === 'packs' ? 'packs' : 'ctoons' })
+tab.value = resolveTab(route.query.tab)
+watch(() => route.query.tab, (t) => { tab.value = resolveTab(t) })
 
 const packsSummary = useState('myPacksSummary', () => ({ total: 0, byPack: [] }))
 const packCount = computed(() => packsSummary.value?.total || 0)
@@ -163,14 +173,20 @@ const packCount = computed(() => packsSummary.value?.total || 0)
 function setTab (t) {
   if (tab.value === t) return
   tab.value = t
-  router.replace({ query: { ...route.query, tab: t === 'packs' ? 'packs' : undefined } })
+  router.replace({ query: { ...route.query, tab: t === 'ctoons' ? undefined : t } })
 }
 function onTabKeydown (e) {
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
   e.preventDefault()
-  const next = e.key === 'ArrowLeft' || e.key === 'Home' ? 'ctoons' : 'packs'
+  const idx = TAB_ORDER.indexOf(tab.value)
+  let nextIdx
+  if (e.key === 'Home') nextIdx = 0
+  else if (e.key === 'End') nextIdx = TAB_ORDER.length - 1
+  else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + TAB_ORDER.length) % TAB_ORDER.length
+  else nextIdx = (idx + 1) % TAB_ORDER.length
+  const next = TAB_ORDER[nextIdx]
   setTab(next)
-  nextTick(() => document.getElementById(next === 'packs' ? 'mc-tab-packs' : 'mc-tab-ctoons')?.focus())
+  nextTick(() => document.getElementById(`mc-tab-${next}`)?.focus())
 }
 const { tradeList, loading: tradeListLoading, add: addToTradeList, remove: removeFromTradeList } = useTradeList()
 
@@ -406,7 +422,10 @@ watch(recycleSignal, () => {
 
 const ctoons = computed(() => {
   const f = filter.value
-  let list = allCtoons.value
+  // "cToons" and "OG gToons" are mutually-exclusive slices of the same collection — same grid,
+  // same filters/sort, same pagination, just partitioned on isOgGtoon — the same way Packs
+  // already gets its own tab, just without needing a wholly separate component for it.
+  let list = allCtoons.value.filter(c => tab.value === 'og' ? c.isOgGtoon : !c.isOgGtoon)
 
   if (f.duplicatesOnly)
     list = list.filter(c => duplicateIds.value.has(c.ctoonId))
@@ -437,10 +456,20 @@ const ctoons = computed(() => {
   if (f.excludeSecondEditions)
     list = list.filter(c => !c.isSecondEdition)
 
+  if (f.hideLocked)
+    list = list.filter(c => !c.isLocked)
+
+  if (f.recycleEligibleOnly)
+    list = list.filter(c => c.canRecycle)
+
   list = [...list].sort((a, b) => {
     let cmp = 0
     if (f.sortField === 'acquiredDate') {
       cmp = new Date(a.acquiredAt) - new Date(b.acquiredAt)
+    } else if (f.sortField === 'releaseDate') {
+      const at = a.releaseDate ? new Date(a.releaseDate).getTime() : 0
+      const bt = b.releaseDate ? new Date(b.releaseDate).getTime() : 0
+      cmp = at - bt
     } else if (f.sortField === 'price') {
       // Avg. auction sale (falling back to cMart/face price on a thin
       // sample), matching the page's Worth badge -- not the flat cMart price.
@@ -484,17 +513,23 @@ const hasNarrowingFilters = computed(() => {
   const f = filter.value
   return !!(
     f.name || f.rarities.length || f.series || f.set ||
-    f.priceMin !== '' || f.priceMax !== '' || f.excludeSecondEditions
+    f.priceMin !== '' || f.priceMax !== '' || f.excludeSecondEditions ||
+    f.hideLocked || f.recycleEligibleOnly
   )
 })
 
+// The count BEFORE this tab's own filters (but after the cToons/OG gToons split), so the
+// empty-state message can tell "you own none of this kind" apart from "your filters hid them all".
+const tabScopedCount = computed(() => allCtoons.value.filter(c => tab.value === 'og' ? c.isOgGtoon : !c.isOgGtoon).length)
+
 const emptyMessage = computed(() => {
-  if (!allCtoons.value.length) return 'No cToons in your collection.'
+  const label = tab.value === 'og' ? 'OG gToons' : 'cToons'
+  if (!tabScopedCount.value) return `No ${label} in your collection.`
   if (filter.value.duplicatesOnly) {
     if (!duplicateIds.value.size) return 'You have no duplicate cToons.'
     if (hasNarrowingFilters.value) return 'All your duplicates are hidden by your other filters.'
   }
-  return 'No cToons match your filters.'
+  return `No ${label} match your filters.`
 })
 
 const totalPages = computed(() => Math.max(1, Math.ceil(ctoons.value.length / PAGE_SIZE)))

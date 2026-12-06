@@ -100,7 +100,7 @@
       </div>
     </template>
 
-    <template v-if="showHideUnavailable || showExcludeSecondEditions || showDuplicatesOnly">
+    <template v-if="showHideUnavailable || showExcludeSecondEditions || showDuplicatesOnly || showHideLocked || showRecycleEligibleOnly">
       <hr class="cf-divider" />
       <div class="cf-page-filters">
         <label v-if="showHideUnavailable" class="cf-checkbox-row">
@@ -119,6 +119,22 @@
           <input type="checkbox" v-model="filter.duplicatesOnly" />
           <span>Duplicates only</span>
         </label>
+        <label
+          v-if="showHideLocked"
+          class="cf-checkbox-row"
+          title="Hide cToons you've locked against trade requests."
+        >
+          <input type="checkbox" v-model="filter.hideLocked" />
+          <span>Hide locked cToons</span>
+        </label>
+        <label
+          v-if="showRecycleEligibleOnly"
+          class="cf-checkbox-row"
+          title="Show only copies you could recycle right now at Henry Orbit's Recyclon."
+        >
+          <input type="checkbox" v-model="filter.recycleEligibleOnly" />
+          <span>Recycle-eligible only</span>
+        </label>
       </div>
     </template>
 
@@ -135,6 +151,8 @@ const props = defineProps({
   showHideUnavailable: { type: Boolean, default: false },
   showExcludeSecondEditions: { type: Boolean, default: false },
   showDuplicatesOnly:  { type: Boolean, default: false },
+  showHideLocked:      { type: Boolean, default: false },
+  showRecycleEligibleOnly: { type: Boolean, default: false },
   showSortDir:         { type: Boolean, default: true  },
   showAuctionFilters:  { type: Boolean, default: false },
   showCommonFilters:   { type: Boolean, default: false },

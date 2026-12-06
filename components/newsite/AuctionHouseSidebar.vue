@@ -12,6 +12,8 @@
 const auctionSortOptions = [
   { value: 'endAsc',    label: 'Ending Soon'    },
   { value: 'endNewest', label: 'End: Latest'     },
+  { value: 'releaseDateOldest', label: 'Release Date: Oldest' },
+  { value: 'releaseDateNewest', label: 'Release Date: Newest' },
   { value: 'nameAsc',   label: 'Name A→Z'        },
   { value: 'nameDesc',  label: 'Name Z→A'        },
   { value: 'mintAsc',   label: 'Mint # ↑'        },
