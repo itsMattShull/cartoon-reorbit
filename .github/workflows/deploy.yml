@@ -203,6 +203,13 @@ jobs:
 
           npx prisma migrate deploy
           npx prisma generate
+
+          # Idempotent — only creates/tops-up the Official account's starter data the
+          # first time it finds that username missing, so it's safe on every deploy.
+          # Dev needs this account present to test Henry Orbit's Recyclon (recycled
+          # cToons transfer here) before it reaches production.
+          node prisma/SeedOfficialAccount.js
+
           npm run build
 
           # Graceful rolling reload (see production job for notes)
