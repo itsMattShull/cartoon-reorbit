@@ -32,6 +32,41 @@ export {
 } from './cmoonPrestigeLevels.js'
 import { findNextPrestigeLevel, CMoonPrestigeError, CMOON_PRESTIGE_ERRORS } from './cmoonPrestigeLevels.js'
 
+// Henry Orbit's Recyclon writes these two CMoonScoreLog categories (server/api/czone/recyclon/
+// recycle.post.js) — the per-donation flat reward and donation-milestone rewards. Kept here
+// rather than in recyclonRecycle.js since nothing there needs to know about cMoon prestige.
+const RECYCLON_CMOON_SCORE_CATEGORIES = ['RECYCLON_RECYCLE', 'RECYCLON_DONATION_MILESTONE']
+
+// User.cMoonPoints (the field both the rank ladder AND prestige eligibility read) is a flat,
+// unconditional sum of every CMoonScoreLog row for the player's current cMoon tenure — see
+// server/cron/cmoon-points-aggregate.js's own SQL. There is no per-category split there, so when
+// an admin turns ReOrbitRecyclonConfig.recyclonCMoonPointsCountTowardPrestige off, this computes
+// a SEPARATE "prestige-eligible" total by subtracting the player's own Recyclon-sourced points
+// back out — cMoonPoints itself (and the normal rank ladder/score display it drives) is never
+// touched, only what the prestige threshold check compares against.
+async function getPrestigeEligiblePoints(user) {
+  const config = await prisma.reOrbitRecyclonConfig.findUnique({
+    where: { id: 'singleton' },
+    select: { recyclonCMoonPointsCountTowardPrestige: true }
+  })
+  // Default true (no config row yet, or the admin never touched this toggle): unchanged behavior.
+  if (config?.recyclonCMoonPointsCountTowardPrestige !== false) return user.cMoonPoints
+  if (!user.cMoonId) return user.cMoonPoints
+
+  const recycled = await prisma.cMoonScoreLog.aggregate({
+    where: {
+      userId: user.id,
+      cMoonId: user.cMoonId,
+      category: { in: RECYCLON_CMOON_SCORE_CATEGORIES },
+      // Same tenure bound cmoon-points-aggregate.js's own cMoonPoints sum uses, so this only ever
+      // subtracts points that are actually part of the cMoonPoints total being compared against.
+      ...(user.cMoonSelectedAt ? { createdAt: { gte: user.cMoonSelectedAt } } : {})
+    },
+    _sum: { points: true }
+  })
+  return Math.max(0, user.cMoonPoints - (recycled._sum.points || 0))
+}
+
 // Read-only — never mutates anything, safe to call on every Settings-page load. Returns the full
 // picture the client needs to render the Prestige section: whether the feature is on at all,
 // the player's current level, the next level's requirement (or null if unconfigured), how many
@@ -46,7 +81,7 @@ export async function getPrestigeStatus(userId) {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: {
-      id: true, cMoonId: true, cMoonPoints: true, prestigeLevel: true, banned: true,
+      id: true, cMoonId: true, cMoonPoints: true, cMoonSelectedAt: true, prestigeLevel: true, banned: true,
       // The SECOND, prestige-exclusive rank ladder (see CMoonPrestigeRankTier's own schema
       // comment) — distinct from prestigeLevel/nextLevel above, which is purely "how many times
       // has this player prestiged." Only ever non-null while actually a member of a prestige
@@ -59,6 +94,7 @@ export async function getPrestigeStatus(userId) {
 
   const levels = await prisma.cMoonPrestigeLevel.findMany({ orderBy: { level: 'asc' } })
   const nextLevel = findNextPrestigeLevel(levels, user.prestigeLevel)
+  const prestigePoints = await getPrestigeEligiblePoints(user)
 
   const base = {
     enabled: true,
@@ -66,13 +102,16 @@ export async function getPrestigeStatus(userId) {
     nextLevel: nextLevel ? nextLevel.level : null,
     nextLevelTitle: nextLevel?.title || null,
     pointThreshold: nextLevel ? nextLevel.pointThreshold : null,
-    currentPoints: user.cMoonPoints,
+    // The same value the eligibility check below compares against (never the raw cMoonPoints when
+    // Recyclon points are excluded from prestige), so the player's progress display and their
+    // actual eligibility can never visibly disagree.
+    currentPoints: prestigePoints,
     currentPrestigeRankName: user.currentCMoonPrestigeRank?.tier?.name || null,
   }
 
   if (!user.cMoonId) return { ...base, eligible: false, blockedReason: 'NO_CMOON', prestigeCMoons: [] }
   if (!nextLevel) return { ...base, eligible: false, blockedReason: 'NO_LEVEL_CONFIGURED', prestigeCMoons: [] }
-  if (user.cMoonPoints < nextLevel.pointThreshold) {
+  if (prestigePoints < nextLevel.pointThreshold) {
     return { ...base, eligible: false, blockedReason: 'BELOW_THRESHOLD', prestigeCMoons: [] }
   }
 
@@ -115,7 +154,7 @@ export async function prestigeUser(userId, newCMoonId) {
 
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { id: true, cMoonId: true, cMoonPoints: true, prestigeLevel: true },
+    select: { id: true, cMoonId: true, cMoonPoints: true, cMoonSelectedAt: true, prestigeLevel: true },
   })
   if (!user) throw new CMoonPrestigeError(CMOON_PRESTIGE_ERRORS.NOT_FOUND)
   if (!user.cMoonId) throw new CMoonPrestigeError(CMOON_PRESTIGE_ERRORS.NO_CMOON)
@@ -124,7 +163,8 @@ export async function prestigeUser(userId, newCMoonId) {
   const levels = await prisma.cMoonPrestigeLevel.findMany({ orderBy: { level: 'asc' } })
   const nextLevel = findNextPrestigeLevel(levels, user.prestigeLevel)
   if (!nextLevel) throw new CMoonPrestigeError(CMOON_PRESTIGE_ERRORS.NO_LEVEL_CONFIGURED)
-  if (user.cMoonPoints < nextLevel.pointThreshold) throw new CMoonPrestigeError(CMOON_PRESTIGE_ERRORS.BELOW_THRESHOLD)
+  const prestigePoints = await getPrestigeEligiblePoints(user)
+  if (prestigePoints < nextLevel.pointThreshold) throw new CMoonPrestigeError(CMOON_PRESTIGE_ERRORS.BELOW_THRESHOLD)
 
   const [activeBattle, activeRaidParticipant] = await Promise.all([
     prisma.cMoonEnemyBattle.findUnique({ where: { activeUserId: userId } }),

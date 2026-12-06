@@ -49,6 +49,16 @@
           default, raise or lower it to any amount.
         </p>
 
+        <label class="flex items-center gap-2 text-[11px]">
+          <input type="checkbox" v-model="settings.recyclonCMoonPointsCountTowardPrestige" />
+          Recyclon cMoon points count toward cMoon Prestige
+        </label>
+        <p class="text-[11px] text-gray-500">
+          Recyclon cMoon points always count toward a player's normal cMoon rank/score. Uncheck
+          this to also exclude them from cMoon Prestige eligibility, so recycling alone can never
+          carry a player across a prestige threshold.
+        </p>
+
         <p v-if="settingsError" class="text-red-600">{{ settingsError }}</p>
         <button
           type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
@@ -229,6 +239,9 @@
               >{{ rowState(item).running ? 'Recycling…' : 'Recycle' }}</button>
             </div>
 
+            <p v-if="breachesFloor(item)" class="text-[11px] text-amber-700 font-semibold">
+              Warning: this bypasses the circulation floor — {{ item.name }} would drop to {{ projectedCirculatingCount(item) }} in circulation, at or below the floor of {{ settings.circulationFloor }}.
+            </p>
             <p v-if="rowState(item).running" class="text-[11px] text-gray-500">
               {{ rowState(item).progressDone }}/{{ rowState(item).progressTotal }}…
             </p>
@@ -252,7 +265,7 @@ const loading = ref(false)
 const loadError = ref('')
 
 // ── Settings ──────────────────────────────────────────────────────────
-const settings = reactive({ perDonationRewardType: 'NONE', perDonationRewardAmount: null, emptyCooldownSeconds: 60, circulationFloor: 400 })
+const settings = reactive({ perDonationRewardType: 'NONE', perDonationRewardAmount: null, emptyCooldownSeconds: 60, circulationFloor: 400, recyclonCMoonPointsCountTowardPrestige: true })
 const savingSettings = ref(false)
 const settingsError = ref('')
 
@@ -460,6 +473,19 @@ async function loadBulkSummary() {
   }
 }
 
+// How many would still be in circulation after this row's currently-selected quantity is
+// bulk-recycled — this path deliberately bypasses ReOrbitRecyclonConfig.circulationFloor (see
+// recycle-stream.post.js's own header comment), so unlike a player's own recycle there's nothing
+// stopping an admin from pushing a cToon into real scarcity by accident. Purely informational.
+function projectedCirculatingCount(item) {
+  const state = rowState(item)
+  const qty = state.mode === 'all' ? item.eligibleCount : Math.trunc(Number(state.quantity))
+  return item.circulatingCount - (Number.isInteger(qty) && qty > 0 ? qty : 0)
+}
+function breachesFloor(item) {
+  return projectedCirculatingCount(item) <= (settings.circulationFloor ?? 0)
+}
+
 async function recycleRow(item) {
   const state = rowState(item)
   const quantity = state.mode === 'all' ? 'all' : Math.trunc(Number(state.quantity))
@@ -468,7 +494,10 @@ async function recycleRow(item) {
     return
   }
   const label = state.mode === 'all' ? `all ${item.eligibleCount}` : quantity
-  if (!confirm(`Recycle ${label} copies of "${item.name}" from the Official account? This cannot be undone.`)) return
+  const floorWarning = breachesFloor(item)
+    ? `\n\nWarning: this bypasses the circulation floor — "${item.name}" would drop to ${projectedCirculatingCount(item)} in circulation, at or below the floor of ${settings.circulationFloor}.`
+    : ''
+  if (!confirm(`Recycle ${label} copies of "${item.name}" from the Official account? This cannot be undone.${floorWarning}`)) return
 
   state.running = true
   state.error = ''
@@ -551,7 +580,7 @@ async function load() {
       $fetch('/api/admin/backgrounds'),
       $fetch('/api/admin/avatars'),
     ])
-    Object.assign(settings, { perDonationRewardType: settingsData.perDonationRewardType, perDonationRewardAmount: settingsData.perDonationRewardAmount, emptyCooldownSeconds: settingsData.emptyCooldownSeconds, circulationFloor: settingsData.circulationFloor })
+    Object.assign(settings, { perDonationRewardType: settingsData.perDonationRewardType, perDonationRewardAmount: settingsData.perDonationRewardAmount, emptyCooldownSeconds: settingsData.emptyCooldownSeconds, circulationFloor: settingsData.circulationFloor, recyclonCMoonPointsCountTowardPrestige: settingsData.recyclonCMoonPointsCountTowardPrestige })
     recycleSound.value.savedPath = settingsData.recycleSoundPath || ''
     ctoonsCatalog.value = ctoonsData || []
     packsCatalog.value = packsData?.items || []

@@ -31,8 +31,12 @@ function deps() {
  * A seller's cToon up for auction, with `bids` placed in order (each { user, amount, at? }). Mirrors what the bid
  * endpoint leaves behind: the leader's points held ACTIVE, outbid leaders' holds RELEASED.
  */
-async function setup({ bids = [], endedAgo = HOUR, bidderPoints = 1000, sellerPoints = 500, official = false } = {}) {
-  const seller = await mkUser(prisma, { points: sellerPoints })
+async function setup({ bids = [], endedAgo = HOUR, bidderPoints = 1000, sellerPoints = 500, official = false, officialUser = null } = {}) {
+  // An "official-account listing" (creatorId: null) only means anything in production because the
+  // item really is the Official account's own UserCtoon at listing time — settlement's own
+  // ownership guard (see auctionSettle.js) now re-verifies that at settle time, so this fixture
+  // has to actually own the card as officialUser, not a separate throwaway seller.
+  const seller = official ? officialUser : await mkUser(prisma, { points: sellerPoints })
   const ctoon = await mkCtoon(prisma, { name: 'Auctioned Toon' })
   const card = await mkUserCtoon(prisma, seller.id, ctoon.id, { isTradeable: false }) // untradeable while listed
   const bidders = []
@@ -136,12 +140,37 @@ run('an official-account listing (no creator) pays the official user', async () 
   const official = await mkUser(prisma, { points: 0, username: `official_${Date.now()}` })
   process.env.OFFICIAL_USERNAME = official.username
   try {
-    const { card, bidders, auction } = await setup({ official: true, bids: [{ who: 0, amount: 75 }] })
+    const { card, bidders, auction } = await setup({ official: true, officialUser: official, bids: [{ who: 0, amount: 75 }] })
     await settleAuction(auction.id, deps().deps)
     assert.equal(await ownerOf(prisma, card.id), bidders[0].id)
     assert.equal(await pointsOf(prisma, official.id), 75)
     assert.equal((await prisma.ctoonOwnerLog.findFirst({ where: { userCtoonId: card.id } })).counterpartyUserId, official.id)
   } finally { delete process.env.OFFICIAL_USERNAME }
+})
+
+run('refuses to settle if the cToon is no longer the seller\'s own copy when settlement runs', async () => {
+  // Mirrors the PACK branch's own "no longer the seller's sealed pack" guard just above it in
+  // auctionSettle.js — nothing should ever be able to pull a cToon out from under a live auction
+  // and still have settlement hand it to the winner anyway (recycle.post.js's own active-auction
+  // check is supposed to make this impossible for Henry Orbit's Recyclon specifically, but this
+  // is the backstop for that guard or any other path ever failing, not a recycle-specific test).
+  const { seller, card, bidders, auction } = await setup({ bids: [{ who: 0, amount: 300 }] })
+  const otherOwner = await mkUser(prisma)
+  await prisma.userCtoon.update({ where: { id: card.id }, data: { userId: otherOwner.id, isRecycled: true } })
+
+  const { deps: d, calls } = deps()
+  const result = await settleAuction(auction.id, d)
+
+  assert.deepEqual(result, { winnerId: null, winningBid: 0 })
+  assert.equal(await ownerOf(prisma, card.id), otherOwner.id, 'left exactly where it ended up, not handed to the bidder')
+  assert.equal(await pointsOf(prisma, bidders[0].id), 1000, 'the bidder is never charged for a cToon they never received')
+  assert.equal(await pointsOf(prisma, seller.id), 500, 'the seller is never paid for a cToon that was not theirs to sell anymore')
+  assert.equal((await auctionRow(auction.id)).status, 'CLOSED')
+  assert.equal(await prisma.ctoonOwnerLog.count({ where: { userCtoonId: card.id } }), 0)
+  assert.equal(calls.won.length, 0, 'the bidder is never told they won something they did not get')
+
+  const locks = await locksFor(auction.id)
+  assert.ok(locks.every(l => l.status === 'RELEASED'), 'every hold is released, none left ACTIVE or wrongly CONSUMED')
 })
 
 run("the previous owner's trade-list entry is cleared when the cToon is won", async () => {
