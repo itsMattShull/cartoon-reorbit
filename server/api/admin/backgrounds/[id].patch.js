@@ -1,8 +1,9 @@
 import { defineEventHandler, readBody, getRequestHeader, createError } from 'h3'
 import { prisma as db } from '@/server/prisma'
 import { logAdminChange } from '@/server/utils/adminChangeLog'
+import { grantBackgroundToOfficialAccount } from '@/server/utils/systemAccounts'
 
-const VALID_VISIBILITY = ['PUBLIC', 'CODE_ONLY']
+const VALID_VISIBILITY = ['PUBLIC', 'CODE_ONLY', 'OFFICIAL_ONLY']
 
 export default defineEventHandler(async (event) => {
   const cookie = getRequestHeader(event, 'cookie') || ''
@@ -22,7 +23,7 @@ export default defineEventHandler(async (event) => {
 
   if ('visibility' in body) {
     if (!VALID_VISIBILITY.includes(body.visibility)) {
-      throw createError({ statusCode: 400, statusMessage: 'visibility must be PUBLIC or CODE_ONLY' })
+      throw createError({ statusCode: 400, statusMessage: 'visibility must be PUBLIC, CODE_ONLY, or OFFICIAL_ONLY' })
     }
     updates.visibility = body.visibility
   }
@@ -39,6 +40,10 @@ export default defineEventHandler(async (event) => {
   if (!bg) throw createError({ statusCode: 404, statusMessage: 'Background not found' })
 
   const updated = await db.background.update({ where: { id }, data: updates })
+
+  if (updates.visibility === 'OFFICIAL_ONLY') {
+    await grantBackgroundToOfficialAccount(db, updated.id)
+  }
 
   for (const [key, newValue] of Object.entries(updates)) {
     await logAdminChange(db, {

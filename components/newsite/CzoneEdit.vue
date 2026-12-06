@@ -206,7 +206,13 @@ async function loadBackgrounds() {
   bgRequested = true
   cz.value.loadingBackgrounds = true
   try {
-    const data = await $fetch('/api/czone/backgrounds-available')
+    // Only sent when editing on someone else's behalf — an admin editing the Official account's
+    // cZone, the one case cz.value.targetUsername differs from the logged-in user's own username
+    // (see server/api/czone/backgrounds-available.get.js's own targetUsername comment).
+    const isAdminEditing = cz.value.targetUsername && cz.value.targetUsername !== user.value?.username
+    const data = await $fetch('/api/czone/backgrounds-available', {
+      query: isAdminEditing ? { targetUsername: cz.value.targetUsername } : undefined
+    })
     cz.value.backgrounds = Array.isArray(data) ? data : []
   } catch (e) {
     console.error('CzoneEdit: failed to load backgrounds', e)

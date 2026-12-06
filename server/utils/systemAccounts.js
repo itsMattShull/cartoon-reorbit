@@ -51,3 +51,22 @@ export async function getSystemUserIds() {
 
   return inFlight
 }
+
+/**
+ * Grants `backgroundId` to the Official account (idempotent) — the only way an
+ * OFFICIAL_ONLY Background row is ever owned, since it's never PUBLIC and never
+ * issued through a ClaimCode. Called whenever an admin upload/edit sets a row to
+ * OFFICIAL_ONLY (server/api/admin/backgrounds.post.js / [id].patch.js).
+ */
+export async function grantBackgroundToOfficialAccount(db, backgroundId) {
+  const official = await db.user.findUnique({
+    where: { username: getOfficialUsername() },
+    select: { id: true }
+  })
+  if (!official) return
+  await db.userBackground.upsert({
+    where: { userId_backgroundId: { userId: official.id, backgroundId } },
+    update: {},
+    create: { userId: official.id, backgroundId, source: 'official-only-background' }
+  })
+}

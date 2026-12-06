@@ -7,17 +7,36 @@ import { redis } from '@/server/utils/redis'
 import { isSyntheticUserCtoonId } from '@/server/utils/userCtoonToken'
 import { NAV_CACHE_KEY } from './[username]/next.get.js'
 import { OG_GTOON_DISPLAY_SELECT, ogGtoonDisplay } from '~/server/utils/ogGtoonDisplay'
+import { requireAdmin, assertSameOrigin } from '@/server/utils/requireAdmin'
+import { getOfficialUsername } from '@/server/utils/systemAccounts'
 
 export default defineEventHandler(async (event) => {
   // 1. Auth check
-  const user = event.context.user
-  if (!user) {
+  const requester = event.context.user
+  if (!requester) {
     throw createError({ statusCode: 401, statusMessage: 'Unauthorized' })
   }
 
   // 2. Parse & validate body
-  // Expecting body: { zones: [ { background: string, toons: [ { id, x, y } ] }, ... ] }
-  const { zones } = await readBody(event)
+  // Expecting body: { zones: [ { background: string, toons: [ { id, x, y } ] }, ... ], targetUsername?: string }
+  const { zones, targetUsername } = await readBody(event)
+
+  // Nobody ever logs in as the Official account (see getOfficialUsername's own header comment),
+  // so this is the one case where `user` (whose cZone gets saved) differs from the requester —
+  // gated to a FRESH admin check (requireAdmin re-reads banned/active, not the cached
+  // event.context.user a stale session could still be carrying) and to that one account only, so
+  // this never becomes a general "admin edits anyone's cZone" capability.
+  let user = requester
+  if (targetUsername) {
+    await requireAdmin(event)
+    assertSameOrigin(event)
+    if (targetUsername !== getOfficialUsername()) {
+      throw createError({ statusCode: 403, statusMessage: 'Admins may only edit the Official account\'s cZone this way' })
+    }
+    const target = await prisma.user.findUnique({ where: { username: targetUsername } })
+    if (!target) throw createError({ statusCode: 404, statusMessage: 'User not found' })
+    user = target
+  }
   const config = await prisma.globalGameConfig.findUnique({
     where: { id: 'singleton' },
     select: { czoneCount: true }

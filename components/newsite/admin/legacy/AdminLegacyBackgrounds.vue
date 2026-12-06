@@ -23,8 +23,9 @@
               class="border rounded-md px-2 py-1.5 text-sm focus:ring-2 focus:ring-blue-600 focus:border-blue-600">
               <option value="public">Public</option>
               <option value="code-only">Code only</option>
+              <option value="official-only">Official account only</option>
             </select>
-            <p class="text-[10px] text-gray-500">"Code only" hides it from normal UI; still available to your code.</p>
+            <p class="text-[10px] text-gray-500">"Code only" hides it from normal UI; still available to your code. "Official account only" hides it from every player and gives only the Official account's own cZone access to it.</p>
           </div>
 
           <div class="flex flex-col gap-1">
@@ -124,6 +125,7 @@
             class="border rounded-md px-2 py-1.5 text-sm focus:ring-2 focus:ring-blue-600 focus:border-blue-600">
             <option value="PUBLIC">Public</option>
             <option value="CODE_ONLY">Code only</option>
+            <option value="OFFICIAL_ONLY">Official account only</option>
           </select>
         </div>
 
@@ -288,7 +290,7 @@ const deleteModal = reactive({
 
 // ── Helpers ────────────────────────────────────────────────────────────
 function shortMime(m) { return (m||'').replace('image/','').toUpperCase() }
-function fromEnum(v) { return v === 'CODE_ONLY' ? 'Code only' : 'Public' }
+function fromEnum(v) { return v === 'CODE_ONLY' ? 'Code only' : v === 'OFFICIAL_ONLY' ? 'Official account only' : 'Public' }
 function formatDate(d) { return new Date(d).toLocaleString() }
 
 const ALLOWED_SIZES = [[510,344],[512,346],[800,600]]

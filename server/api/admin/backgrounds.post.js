@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { prisma as db } from '@/server/prisma'
 import { imageSize } from 'image-size'
 import { backgroundUploadDir, backgroundPublicPath } from '@/server/utils/backgroundStorage'
+import { grantBackgroundToOfficialAccount } from '@/server/utils/systemAccounts'
 
 const ALLOWED_MIMES = ['image/png', 'image/jpeg', 'image/gif']
 const ALLOWED_SIZES = [ [510,344], [512,346], [800,600] ]
@@ -56,7 +57,10 @@ export default defineEventHandler(async (event) => {
   }
 
   const visibilityRaw = (fields.visibility || 'public').toLowerCase()
-  const visibility = visibilityRaw === 'code-only' ? 'CODE_ONLY' : 'PUBLIC'
+  const visibility =
+    visibilityRaw === 'code-only' ? 'CODE_ONLY' :
+    visibilityRaw === 'official-only' ? 'OFFICIAL_ONLY' :
+    'PUBLIC'
   const label = fields.label?.trim() || null
 
   // Decide folders & public URL
@@ -82,6 +86,10 @@ export default defineEventHandler(async (event) => {
       createdById: me.id || null
     }
   })
+
+  if (visibility === 'OFFICIAL_ONLY') {
+    await grantBackgroundToOfficialAccount(db, created.id)
+  }
 
   return { id: created.id, imagePath: created.imagePath }
 })

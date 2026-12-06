@@ -83,8 +83,15 @@ export async function startApi(routes) {
   for (const { method, path, handler } of routes) router[method](path, handler)
   // Production's server/middleware/auth.js sets event.context.userId from the session JWT; here the cookie is
   // `testUser=<id>`. Handlers that read context.userId (rather than calling /api/auth/me) rely on this.
-  const app = createApp().use(defineEventHandler((event) => {
-    event.context.userId = /testUser=([^;]+)/.exec(event.node.req.headers.cookie || '')?.[1] || null
+  //
+  // Production's server/middleware/guild-check.js separately attaches the full User row (incl.
+  // isAdmin/banned/active) as event.context.user for any handler that reads it directly instead
+  // of calling /api/auth/me — mirrored here the same way, off the same prisma instance boot()
+  // already returned, so a handler written against that convention behaves the same under test.
+  const app = createApp().use(defineEventHandler(async (event) => {
+    const id = /testUser=([^;]+)/.exec(event.node.req.headers.cookie || '')?.[1] || null
+    event.context.userId = id
+    event.context.user = id ? await booted?.prisma.user.findUnique({ where: { id } }).catch(() => null) : null
   }))
   const server = http.createServer(toNodeListener(app.use(router)))
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
