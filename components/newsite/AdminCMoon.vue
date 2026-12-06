@@ -1814,6 +1814,10 @@
             <div v-if="avatarUploadOpen" class="mt-1 space-y-1">
               <input type="file" accept="image/png,image/jpeg,image/webp" class="cm-field w-full border rounded px-2 py-1" style="font-size:16px" @change="onAvatarFileChange" />
               <input v-model="avatarUploadLabel" placeholder="Label (optional)" class="cm-field w-full border rounded px-2 py-1" style="font-size:16px" />
+              <label class="flex items-center gap-1.5 text-[11px] text-gray-600">
+                <input type="checkbox" v-model="avatarUploadCodeOnly" />
+                Code only (hide from this and every other reward picker — only grantable by redeeming a code)
+              </label>
               <button type="button" class="cm-tap px-3 border rounded text-xs" :disabled="!avatarUploadFile || avatarUploading" @click="uploadAvatar">
                 {{ avatarUploading ? 'Uploading…' : 'Upload' }}
               </button>
@@ -3115,6 +3119,7 @@ const levelSaving = ref(false)
 const avatarUploadOpen = ref(false)
 const avatarUploadFile = ref(null)
 const avatarUploadLabel = ref('')
+const avatarUploadCodeOnly = ref(false)
 const avatarUploading = ref(false)
 const avatarUploadError = ref('')
 
@@ -3125,6 +3130,7 @@ function resetLevelForm() {
   avatarUploadOpen.value = false
   avatarUploadFile.value = null
   avatarUploadLabel.value = ''
+  avatarUploadCodeOnly.value = false
   avatarUploadError.value = ''
 }
 
@@ -3206,12 +3212,16 @@ async function uploadAvatar() {
     const fd = new FormData()
     fd.append('image', avatarUploadFile.value)
     if (avatarUploadLabel.value.trim()) fd.append('label', avatarUploadLabel.value.trim())
+    if (avatarUploadCodeOnly.value) fd.append('codeOnly', 'true')
     const created = await $fetch('/api/admin/avatars', { method: 'POST', body: fd })
     avatarsCatalog.value = await $fetch('/api/admin/avatars')
-    if (!levelForm.rewardAvatarIds.includes(created.id)) levelForm.rewardAvatarIds.push(created.id)
+    // A code-only avatar is deliberately excluded from this (and every other) reward picker —
+    // see AvatarVisibility's schema comment — so it must never end up auto-selected here either.
+    if (!avatarUploadCodeOnly.value && !levelForm.rewardAvatarIds.includes(created.id)) levelForm.rewardAvatarIds.push(created.id)
     avatarUploadOpen.value = false
     avatarUploadFile.value = null
     avatarUploadLabel.value = ''
+    avatarUploadCodeOnly.value = false
   } catch (e) {
     avatarUploadError.value = e?.data?.statusMessage || 'Upload failed'
   } finally {

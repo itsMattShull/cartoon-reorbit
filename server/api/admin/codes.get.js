@@ -134,6 +134,13 @@ export default defineEventHandler(async (event) => {
                 backgroundId: true,
                 background: { select: { id: true, label: true, imagePath: true } }
               }
+            },
+            // avatar rewards
+            avatars: {
+              select: {
+                avatarId: true,
+                avatar: { select: { id: true, label: true, imagePath: true } }
+              }
             }
           }
         }
