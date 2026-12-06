@@ -682,7 +682,7 @@ async function setMainZone(index) {
     if (viewedUsername.value === user.value?.username) await loadZone(viewedUsername.value)
   } catch {}
 }
-const { open: openCtoonModal, holidaySignal, holidayRedeem } = useCtoonModal()
+const { open: openCtoonModal, holidaySignal, holidayRedeem, recycleSignal } = useCtoonModal()
 const { mobileSidebarCollapsed } = useNewsiteLayout()
 const route  = useRoute()
 const router = useRouter()
@@ -1639,6 +1639,13 @@ watch(holidaySignal, async () => {
   if (holidayRedeem.value?.reward?.name) {
     showSearchToast(`Opened! You received ${holidayRedeem.value.reward.name} 🎉`, 'success')
   }
+  await loadZone(viewedUsername.value, { keepActiveZone: true })
+})
+
+// A recycled copy is removed from any cZone it was placed in server-side
+// (recycle.post.js) — refetch so a placed copy doesn't visibly linger here until the next load,
+// same reasoning as the holidaySignal watcher just above.
+watch(recycleSignal, async () => {
   await loadZone(viewedUsername.value, { keepActiveZone: true })
 })
 

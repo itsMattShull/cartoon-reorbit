@@ -146,7 +146,7 @@ import CtoonImage from '@/components/CtoonImage.vue'
 import MyCollectionPacks from '@/components/newsite/MyCollectionPacks.vue'
 import { duplicateCtoonIds, groupByCtoonId } from '@/utils/duplicateCtoonIds'
 
-const { open: openCtoonModal } = useCtoonModal()
+const { open: openCtoonModal, recycleSignal, recycledUserCtoonId } = useCtoonModal()
 
 // ── Tabs (cToons | Packs) ─────────────────────────────────────────
 // The tab lives in shared state so MyCollectionSidebar can hide the cToon-only filters while Packs is showing, and
@@ -393,6 +393,15 @@ async function toggleLock(c) {
 watch(createdSignal, () => {
   const ctoon = allCtoons.value.find(c => c.id === lastCreated.value)
   if (ctoon) ctoon.hasActiveAuction = true
+})
+
+// A recycled copy leaves the collection permanently (server/api/czone/recyclon/recycle.post.js
+// transfers ownership away entirely) — without this it stayed visible in the grid until the next
+// full page load, since CtoonInfoCard.vue has no reference back to this list to update it itself.
+watch(recycleSignal, () => {
+  const id = recycledUserCtoonId.value
+  if (!id) return
+  allCtoons.value = allCtoons.value.filter(c => c.id !== id)
 })
 
 const ctoons = computed(() => {

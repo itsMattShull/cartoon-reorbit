@@ -126,30 +126,33 @@ export default defineEventHandler(async (event) => {
   const officialUsername = getOfficialUsername()
   const isOfficial = user.username === officialUsername
   // RecyclonRecycle has no `userCtoon` relation field (only the scalar, unique userCtoonId — see
-  // that model's own schema comment), so this can't be one nested-relation query. Instead: take
-  // the RECYCLON_DISPLAY_COUNT most recent recycle log rows overall (cheap — @@index([recycledAt]),
-  // no WHERE, never scales with how many pending copies exist), then keep only whichever of
-  // those are STILL pending for this account right now. This is correct, not just an
-  // approximation, because "Empty" (empty.post.js) always flushes every pending copy at once:
-  // isFlushed IS NULL therefore always corresponds to exactly "recycled after the last Empty",
-  // a contiguous most-recent run in recycledAt order with no older pending row hiding behind a
-  // newer flushed one — so the true top-40-pending is always within the top-40-overall UNLESS
-  // fewer than 40 are currently pending, in which case this correctly returns fewer than 40
-  // rather than reaching further back for ones that were already cleared.
+  // that model's own schema comment), so this can't be one nested-relation query. Filter to THIS
+  // account's own still-pending copies first (indexed on [userId, isRecycled, isFlushed], and
+  // naturally bounded — "Empty" periodically clears it), THEN look up just those rows' recycledAt
+  // to order and cap the display at RECYCLON_DISPLAY_COUNT. Previously this ran the opposite way
+  // (globally most-recent RecyclonRecycle rows first, filtered down to pending-for-this-account
+  // after) on the assumption that "Empty flushes everything pending at once" keeps the two
+  // orderings equivalent — true only if this is the SOLE source of RecyclonRecycle rows between
+  // Empties. On a server with concurrent recyclers (real production traffic, or just a shared dev
+  // environment with several testers), someone else's more-recent recycle can push a genuinely
+  // still-pending row out of the global top-N entirely, well before the fetched slice is even
+  // filtered — so a real donor's own pending copies could vanish from zone 0 despite never being
+  // flushed. Scoping by account first makes that impossible: a copy can only be excluded here for
+  // being flushed, not-recycled, or ranking outside this account's OWN most-recent N.
   let pendingToons = []
   if (isOfficial) {
-    const recentLogs = await prisma.recyclonRecycle.findMany({
-      orderBy: { recycledAt: 'desc' },
-      take: RECYCLON_DISPLAY_COUNT,
-      select: { userCtoonId: true }
+    const pendingRows = await prisma.userCtoon.findMany({
+      where: { userId: user.id, isRecycled: true, isFlushed: null },
+      select: { id: true }
     })
-    if (recentLogs.length) {
-      const stillPending = await prisma.userCtoon.findMany({
-        where: { id: { in: recentLogs.map(r => r.userCtoonId) }, userId: user.id, isRecycled: true, isFlushed: null },
-        select: { id: true }
+    if (pendingRows.length) {
+      const recentLogs = await prisma.recyclonRecycle.findMany({
+        where: { userCtoonId: { in: pendingRows.map(r => r.id) } },
+        orderBy: { recycledAt: 'desc' },
+        take: RECYCLON_DISPLAY_COUNT,
+        select: { userCtoonId: true }
       })
-      const pendingSet = new Set(stillPending.map(uc => uc.id))
-      pendingToons = recentLogs.filter(r => pendingSet.has(r.userCtoonId)).map((r, i) => ({ id: r.userCtoonId, ...gridPlacement(i) }))
+      pendingToons = recentLogs.map((r, i) => ({ id: r.userCtoonId, ...gridPlacement(i) }))
     }
   }
 

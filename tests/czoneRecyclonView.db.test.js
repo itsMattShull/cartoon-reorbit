@@ -90,6 +90,37 @@ run('caps the display at 40 even when more pending copies exist', async () => {
   assert.equal(res.body.cZone.zones[0].toons.length, 40)
 })
 
+run('a genuinely still-pending copy is never crowded out by newer RecyclonRecycle rows whose copies are no longer pending', async () => {
+  // Reproduces a real report: a player's own recycled copy stopped showing on the Official
+  // account's zone 0, despite never being flushed. RecyclonRecycle rows are a permanent audit
+  // log -- they survive both "Empty" (only clears isFlushed) and the two ways a copy can leave
+  // the Recyclon without an Empty (an admin manually scheduling it into a featured auction, or
+  // the Official account sending it away in a trade -- both reset isRecycled/isFlushed to false,
+  // see auctionOnlyRecycledFlag.db.test.js / tradeOwnership.db.test.js). If the query looked at
+  // the globally most-recent RecyclonRecycle rows FIRST and only THEN checked which are still
+  // pending, a flood of newer rows whose copies already left the Recyclon this way would push a
+  // genuinely still-pending OLDER row out of the slice before that check ever ran.
+  await prisma.recyclonRecycle.deleteMany({})
+  const recycler = await mkUser(prisma)
+  const ctoon = await mkCtoon(prisma)
+  const now = Date.now()
+
+  const stillPending = await mkPendingRecycled(recycler.id, ctoon.id, new Date(now - 100000))
+
+  // 45 newer RecyclonRecycle rows whose copies have since left the Recyclon without an Empty.
+  for (let i = 0; i < 45; i++) {
+    const uc = await mkUserCtoon(prisma, official.id, ctoon.id, { isRecycled: false })
+    await prisma.recyclonRecycle.create({
+      data: { userId: recycler.id, ctoonId: ctoon.id, userCtoonId: uc.id, mintNumber: uc.mintNumber, recycledAt: new Date(now - i * 1000) }
+    })
+  }
+
+  const res = await api.call('get', `/api/czone/${official.username}`, { userId: official.id })
+  assert.equal(res.status, 200)
+  const zone0Ids = res.body.cZone.zones[0].toons.map(t => t.id)
+  assert.ok(zone0Ids.includes(stillPending.id), 'the older, still-genuinely-pending copy must still appear')
+})
+
 run('an ordinary user\'s own zone 0 is untouched and isReOrbitRecyclon is false', async () => {
   const player = await mkUser(prisma)
   const ctoon = await mkCtoon(prisma)

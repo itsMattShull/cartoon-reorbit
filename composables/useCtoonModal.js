@@ -11,6 +11,12 @@ export function useCtoonModal() {
   }))
   const holidaySignal = useState('ctoon-modal-holiday-signal', () => 0)
   const holidayRedeem = useState('ctoon-modal-holiday-redeem', () => null)
+  // Same shape as holidaySignal/notifyHolidayRedeem above: a copy recycled to Henry Orbit's
+  // Recyclon (server/api/czone/recyclon/recycle.post.js) leaves the collection and any cZone it
+  // was placed in for good, but the modal that triggered it has no reference back to whichever
+  // list/grid opened it. Whoever's watching (MyCollection.vue, MyCzone.vue) reacts to the id.
+  const recycleSignal = useState('ctoon-modal-recycle-signal', () => 0)
+  const recycledUserCtoonId = useState('ctoon-modal-recycled-id', () => null)
 
   // `context` resets to neutral on every open() unless the caller passes one
   // explicitly (context: { source: 'market', ... }) — context is a shared
@@ -83,6 +89,11 @@ export function useCtoonModal() {
     holidaySignal.value += 1
   }
 
+  function notifyRecycle(userCtoonId) {
+    recycledUserCtoonId.value = userCtoonId || null
+    recycleSignal.value += 1
+  }
+
   return {
     isOpen,
     loading,
@@ -91,10 +102,13 @@ export function useCtoonModal() {
     context,
     holidaySignal,
     holidayRedeem,
+    recycleSignal,
+    recycledUserCtoonId,
     open,
     close,
     setContext,
     clearContext,
-    notifyHolidayRedeem
+    notifyHolidayRedeem,
+    notifyRecycle
   }
 }
