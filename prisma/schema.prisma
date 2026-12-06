@@ -303,6 +303,12 @@ model ReOrbitRecyclonConfig {
   // range (0-1000000), but this column itself can hold any non-negative value a migration or a
   // future admin tool might want.
   circulationFloor         Int                           @default(400)
+  // When false, cMoon points a player earned from recycling (CMoonScoreLog rows with category
+  // RECYCLON_RECYCLE/RECYCLON_DONATION_MILESTONE — see recycle.post.js) still count toward their
+  // normal cMoon rank/score as always, but are excluded from the points total cMoon Prestige
+  // checks against (server/utils/cmoonPrestige.js) — so recycling alone can never carry a player
+  // across a prestige threshold. Default true: no behavior change until an admin turns it off.
+  recyclonCMoonPointsCountTowardPrestige Boolean         @default(true)
   updatedAt                DateTime                      @updatedAt
 }
 
