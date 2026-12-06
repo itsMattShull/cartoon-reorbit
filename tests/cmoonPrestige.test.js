@@ -74,6 +74,18 @@ test('prestigeUser resets purchased cMoon battle upgrades, never a manual HP/Sta
   assert.match(txBody, /userCMoonBattleUpgrade\.deleteMany/, 'the purchase-row deleteMany must be inside the prestige transaction')
 })
 
+test('prestigeUser passes preserveCaptaincy so a captain keeps captaining the cMoon they prestige away from', () => {
+  // The actual DB-level behavior (a captain's CMoonCaptain row survives the move, every other
+  // caller of reassignUserCMoon still cleans it up as before) is covered live in
+  // tests/cmoonCaptainPrestige.db.test.js — this just pins that prestigeUser is the one passing
+  // the option, since a refactor could otherwise silently drop it from the call site.
+  assert.match(
+    prestigeSrc,
+    /reassignUserCMoon\(userId,\s*newCMoonId,\s*\{\s*preserveCaptaincy:\s*true\s*\}\)/,
+    'prestigeUser must call reassignUserCMoon with { preserveCaptaincy: true } — a captain (always an isAdmin:true user) prestiging into a different cMoon must keep captaining their home team',
+  )
+})
+
 test('findNextPrestigeLevel finds the row for currentLevel + 1', () => {
   const levels = [
     { level: 1, pointThreshold: 1000 },
