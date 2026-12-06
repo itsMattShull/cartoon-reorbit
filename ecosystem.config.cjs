@@ -32,8 +32,15 @@ require('dotenv').config()
 
 const NUXT_PORT             = process.env.NUXT_PORT   || '3000'
 const SOCKET_PORT           = process.env.SOCKET_PORT || '3001'
+// Both environments fall back to the same account name: prisma/SeedOfficialAccount.js (now run
+// on every dev deploy, see .github/workflows/deploy.yml) seeds/maintains whatever OFFICIAL_USERNAME
+// resolves to via its own identical fallback — if this ever diverged from that, the account the
+// live app treats as official and the one the seed script actually populates would be two
+// different accounts. UmbraRobotTycoon was a real player account repurposed as a dev stand-in
+// before the seed script was wired in; see server/api/czone/[username].get.js's own isOfficial
+// check for why pointing this at an arbitrary real account is never what's actually wanted.
 const OFFICIAL_USERNAME_PROD = process.env.OFFICIAL_USERNAME || 'CartoonReOrbitOfficial'
-const OFFICIAL_USERNAME_DEV  = process.env.OFFICIAL_USERNAME || 'UmbraRobotTycoon'
+const OFFICIAL_USERNAME_DEV  = process.env.OFFICIAL_USERNAME || 'CartoonReOrbitOfficial'
 
 const DIAG_ENV = {
   // Off by default. To turn on per-minute telemetry (heap/handles/request counts by route) and

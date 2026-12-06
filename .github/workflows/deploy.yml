@@ -203,6 +203,16 @@ jobs:
 
           npx prisma migrate deploy
           npx prisma generate
+
+          # Dev-only: make sure the configured OFFICIAL_USERNAME account exists and is fully
+          # stocked (cToons, points, a cZone) so the Recyclon/official-account features can be
+          # exercised here before anything reaches production. Every step is idempotent (see the
+          # script's own header), so this is safe to re-run on every dev deploy. Never run on
+          # production (deploy_production, above, has no equivalent step) — an auto-created admin
+          # account with 1,000,000 points has no business existing there. Non-fatal: a failure here
+          # shouldn't take down the rest of the dev deploy.
+          node prisma/SeedOfficialAccount.js || echo "WARNING: SeedOfficialAccount.js failed, continuing deploy"
+
           npm run build
 
           # Graceful rolling reload (see production job for notes)
