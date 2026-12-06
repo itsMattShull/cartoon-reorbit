@@ -121,6 +121,7 @@ export const ADMIN_API_SEGMENT_PERMS = {
   'cmoon-pvp-settings': ['cMoonPvp'],
   'daily-streak-rewards': ['dailyStreak'],
   'daily-streak-settings': ['dailyStreak'],
+  'official-czone-background': ['reorbitRecyclon'],
   'recyclon-donation-rewards': ['reorbitRecyclon'],
   'reorbit-recyclon-bulk': ['reorbitRecyclon'],
   'reorbit-recyclon-settings': ['reorbitRecyclon'],
