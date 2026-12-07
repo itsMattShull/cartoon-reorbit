@@ -85,6 +85,13 @@
         :active="cmartTab === 'holiday'"
         @click="cmartTab = 'holiday'"
       >{{ holidayEvent.name }}</GreenButton>
+
+      <!-- Page controls (cToons tab only), right-aligned in the nav row -->
+      <div v-if="showPagination" class="cm-pager cm-pager--top">
+        <GreenButton class="cm-pager-btn" :disabled="currentPage <= 1" @click="prevPage">Previous</GreenButton>
+        <span class="cm-pager-info">{{ currentPage }} / {{ totalPages }}</span>
+        <GreenButton class="cm-pager-btn" :disabled="currentPage >= totalPages" @click="nextPage">Next</GreenButton>
+      </div>
     </div>
 
     <!-- ── Header bar ────────────────────────────────────────────── -->
@@ -105,7 +112,7 @@
     </div>
 
     <!-- ── cToons grid ───────────────────────────────────────────── -->
-    <div v-if="cmartTab === 'ctoons'" class="cmart-grid">
+    <div v-if="cmartTab === 'ctoons'" class="cmart-grid" ref="gridEl">
       <!-- ── Active Sale showcase (sits above the cards grid, sized to its
            own content — not a grid item, see .cmart-grid CSS note) ────── -->
       <div v-if="!loading && activeSale" class="sale-showcase">
@@ -180,7 +187,7 @@
       <div v-else-if="!ctoons.length" class="cmart-status">No cToons available.</div>
       <div v-else class="cmart-cards-grid">
         <ShortCard
-          v-for="c in ctoons"
+          v-for="c in pagedCtoons"
           :key="c.id"
           :style="isSoldOut(c) && !hasCountdown(c)
             ? { '--sc-footer-left-width': '100%', '--sc-footer-right-width': '0%' }
@@ -242,6 +249,12 @@
             </template>
           </template>
         </ShortCard>
+      </div>
+
+      <div v-if="showPagination" class="cm-pager cm-pager--bottom">
+        <GreenButton class="cm-pager-btn" :disabled="currentPage <= 1" @click="prevPage">Previous</GreenButton>
+        <span class="cm-pager-info">{{ currentPage }} / {{ totalPages }}</span>
+        <GreenButton class="cm-pager-btn" :disabled="currentPage >= totalPages" @click="nextPage">Next</GreenButton>
       </div>
     </div>
 
@@ -430,6 +443,7 @@ const allCtoons  = useState('cmartCtoons', () => [])
 const loading    = ref(true)
 const buyingIds  = ref([])
 const cmartEl    = ref(null)
+const gridEl     = ref(null)
 const filter     = useNewSiteCtoonFilter()
 const aFilters   = useAuctionHouseFilters()
 
@@ -815,6 +829,32 @@ const ctoons = computed(() => {
   return list
 })
 
+// ── Pagination (client-side, 100 cToons per page) ───────────────
+const PAGE_SIZE   = 100
+const currentPage = ref(1)
+const totalPages  = computed(() => Math.max(1, Math.ceil(ctoons.value.length / PAGE_SIZE)))
+const pagedCtoons = computed(() => {
+  const start = (currentPage.value - 1) * PAGE_SIZE
+  return ctoons.value.slice(start, start + PAGE_SIZE)
+})
+const showPagination = computed(() =>
+  cmartTab.value === 'ctoons' && !loading.value && ctoons.value.length > PAGE_SIZE
+)
+
+function goToPage(n) {
+  const clamped = Math.min(Math.max(1, n), totalPages.value)
+  if (clamped === currentPage.value) return
+  currentPage.value = clamped
+  nextTick(() => { if (gridEl.value) gridEl.value.scrollTop = 0 })
+}
+function prevPage() { goToPage(currentPage.value - 1) }
+function nextPage() { goToPage(currentPage.value + 1) }
+
+// Back to page 1 whenever the filters/sort change; also keep the page in
+// range if the list shrinks (e.g. a refresh after a purchase).
+watch([filter, aFilters], () => { currentPage.value = 1 }, { deep: true })
+watch(totalPages, n => { if (currentPage.value > n) currentPage.value = n })
+
 const toast = reactive({ visible: false, message: '', type: 'success', top: 0, left: 0 })
 let toastTimer = null
 
@@ -1041,9 +1081,8 @@ async function closeOverlay() {
 .cmart-header {
   flex-shrink: 0;
   width: 100%;
-  height: 23px;
-  line-height: 21px;
-  padding-bottom: 2px;
+  line-height: 1.2;
+  padding: 10px 0 12px;
   overflow: hidden;
   text-align: center;
   font-size: 1.6rem;
@@ -1051,6 +1090,39 @@ async function closeOverlay() {
   color: #ffffff;
   background: var(--OrbitLightBlue);
   box-sizing: border-box;
+}
+
+/* ── Pagination ──────────────────────────────────────────────── */
+.cm-pager {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.cm-pager--top {
+  margin-left: auto;
+}
+
+.cm-pager--bottom {
+  justify-content: center;
+  padding: 10px 0 6px;
+  background: var(--bg-color);
+  margin-top: 4px;
+  border-radius: 6px;
+}
+
+.cm-pager-btn {
+  white-space: nowrap;
+}
+
+.cm-pager-info {
+  font-size: 0.75rem;
+  font-weight: bold;
+  color: #fff;
+  min-width: 48px;
+  text-align: center;
+  white-space: nowrap;
 }
 
 /* ── Sale showcase ───────────────────────────────────────────── */
