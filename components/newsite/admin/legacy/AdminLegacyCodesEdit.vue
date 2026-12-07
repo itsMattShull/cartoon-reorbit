@@ -287,6 +287,20 @@
               <button type="button" @click="addBgReward" class="text-blue-600 hover:underline text-xs text-left">+ Add background</button>
             </div>
 
+            <!-- Avatar Rewards -->
+            <div class="flex flex-col gap-1">
+              <label class="text-xs font-medium">Avatar Rewards (CODE_ONLY)</label>
+              <datalist id="av-list">
+                <option v-for="a in avOptions" :key="a.id" :value="a.label || a.id" />
+              </datalist>
+              <div v-for="(ra, idx) in avRewards" :key="idx" class="flex items-center gap-2">
+                <input v-model="ra.avLabel" list="av-list" class="flex-1 border rounded-md px-2 py-1.5 text-sm" placeholder="Type or select avatar label" />
+                <img v-if="findAv(ra.avLabel)?.imagePath" :src="findAv(ra.avLabel).imagePath" class="w-7 h-7 object-cover rounded-full border" />
+                <button type="button" @click="removeAvReward(idx)" class="text-red-700 hover:underline text-[11px]">Remove</button>
+              </div>
+              <button type="button" @click="addAvReward" class="text-blue-600 hover:underline text-xs text-left">+ Add avatar</button>
+            </div>
+
             <!-- Submit & Errors -->
             <div class="pt-3 border-t flex items-center justify-between flex-wrap gap-2">
               <button
@@ -332,6 +346,7 @@ const initialPacks  = ref([])
 // options
 const ctoonOptions  = ref([])
 const bgOptions     = ref([])
+const avOptions     = ref([])
 
 // loading state
 const pending       = ref(true)
@@ -357,6 +372,15 @@ function findBg(value) {
 function addBgReward() { bgRewards.value.push({ bgLabel: '' }) }
 function removeBgReward(i) { bgRewards.value.splice(i,1) }
 
+// avatars state + helpers
+const avRewards = ref([{ avLabel: '' }])
+function findAv(value) {
+  const v = (value ?? '').trim()
+  return avOptions.value.find(a => a.label === v || a.id === v)
+}
+function addAvReward() { avRewards.value.push({ avLabel: '' }) }
+function removeAvReward(i) { avRewards.value.splice(i,1) }
+
 onMounted(async () => {
   try {
     // 1) fetch all cToon names/ids
@@ -367,6 +391,9 @@ onMounted(async () => {
     // 2) fetch backgrounds options
     const resBgs = await fetch('/api/admin/list-backgrounds', { credentials: 'include' })
     if (resBgs.ok) bgOptions.value = await resBgs.json() // [{id,label,imagePath}]
+
+    const resAvs = await fetch('/api/admin/list-avatars', { credentials: 'include' })
+    if (resAvs.ok) avOptions.value = await resAvs.json() // [{id,label,imagePath}]
 
     const target = Array.isArray(route.query.code) ? route.query.code[0] : route.query.code
     if (!target) throw new Error('No code specified')
@@ -407,6 +434,15 @@ onMounted(async () => {
       })
     )
     if (!bgRewards.value.length) bgRewards.value = [{ bgLabel: '' }]
+
+    // map existing avatars into UI, using label OR id so it round-trips
+    avRewards.value = entry.rewards.flatMap(r =>
+      (r.avatars||[]).map(ra => {
+        const found = avOptions.value.find(a => a.id === ra.avatarId)
+        return { avLabel: found?.label || found?.id || ra.avatarId }
+      })
+    )
+    if (!avRewards.value.length) avRewards.value = [{ avLabel: '' }]
 
     // map existing cToon rewards
     ctoonRewards.value = entry.rewards.flatMap(r =>
@@ -544,11 +580,21 @@ async function submitForm() {
     })
     .filter(Boolean)
 
+  const avatarsPayload = avRewards.value
+    .map(r => {
+      const v = (r.avLabel || '').trim()
+      if (!v) return null
+      const match = avOptions.value.find(a => a.label === v || a.id === v)
+      if (!match) { error.value = `Unrecognized avatar: “${v}”`; throw new Error(error.value) }
+      return { avatarId: match.id }
+    })
+    .filter(Boolean)
+
   const packResult = packRewardsEl.value?.toPayload() || { ok: true, packs: [] }
   if (!packResult.ok) { error.value = packResult.error; return }
 
   // build either fixed cToons or pooled
-  let rewardBlock = { points: points.value, backgrounds: backgroundsPayload, packs: packResult.packs }
+  let rewardBlock = { points: points.value, backgrounds: backgroundsPayload, avatars: avatarsPayload, packs: packResult.packs }
 
   if (pooledEnabled.value) {
     const validPool = []

@@ -88,6 +88,61 @@
         <p v-if="recycleSound.error" class="text-red-600">{{ recycleSound.error }}</p>
       </div>
 
+      <!-- ── Empty sound ──────────────────────────────────────────────── -->
+      <div class="bg-white border rounded p-3 space-y-2">
+        <h2 class="font-semibold text-sm">Empty sound effect</h2>
+        <p class="text-[11px] text-gray-500">Plays for whichever player just pressed Empty.</p>
+        <div class="flex items-center gap-2 flex-wrap">
+          <audio v-if="emptySound.savedPath" :src="emptySound.savedPath" controls class="h-8 flex-shrink-0" style="max-width: 220px;" />
+          <span v-else class="text-[10px] text-gray-400 flex-shrink-0">No sound set</span>
+          <button
+            v-if="emptySound.savedPath" type="button" class="text-red-600 hover:underline text-[11px]"
+            @click="removeEmptySound"
+          >Remove</button>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <input type="file" accept="audio/mpeg,audio/ogg,audio/wav,.mp3,.ogg,.wav" class="text-[11px]" @change="onEmptySoundFile" />
+          <button
+            type="button" class="px-2 py-1 text-[11px] font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+            :disabled="!emptySound.pendingFile || emptySound.uploading" @click="uploadEmptySound"
+          >{{ emptySound.uploading ? 'Uploading…' : 'Upload' }}</button>
+        </div>
+        <p v-if="emptySound.error" class="text-red-600">{{ emptySound.error }}</p>
+      </div>
+
+      <!-- ── Official account avatar ───────────────────────────────────── -->
+      <div class="bg-white border rounded p-3 space-y-2">
+        <h2 class="font-semibold text-sm">Official account avatar</h2>
+        <p class="text-[11px] text-gray-500">
+          Shown on the Official account's own cZone header. Nobody ever logs in as Official, so
+          this is the only way to change it — pick from an existing avatar it can already use, or
+          upload a custom one reserved exclusively for this account.
+        </p>
+        <div class="flex items-center gap-2 flex-wrap">
+          <img v-if="officialAvatar.current" :src="`/avatars/${officialAvatar.current}`" class="w-10 h-10 rounded-full object-cover border flex-shrink-0" />
+          <span v-else class="text-[10px] text-gray-400 flex-shrink-0">No avatar set</span>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <select v-model="officialAvatar.selected" class="border rounded px-2 py-1">
+            <option value="">Choose an existing avatar…</option>
+            <option v-for="a in officialAvatar.available" :key="a.filename" :value="a.filename">{{ a.label || a.filename }}</option>
+          </select>
+          <button
+            type="button" class="px-2 py-1 text-[11px] font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+            :disabled="!officialAvatar.selected || officialAvatar.saving" @click="chooseOfficialAvatar"
+          >{{ officialAvatar.saving ? 'Saving…' : 'Set' }}</button>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <input type="file" accept="image/png,image/jpeg,image/webp" class="text-[11px]" @change="onOfficialAvatarFile" />
+          <input v-model="officialAvatar.uploadLabel" placeholder="Label (optional)" class="border rounded px-2 py-1 text-[11px]" />
+          <button
+            type="button" class="px-2 py-1 text-[11px] font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+            :disabled="!officialAvatar.pendingFile || officialAvatar.uploading" @click="uploadOfficialAvatar"
+          >{{ officialAvatar.uploading ? 'Uploading…' : 'Upload exclusive avatar' }}</button>
+        </div>
+        <p v-if="officialAvatar.error" class="text-red-600">{{ officialAvatar.error }}</p>
+      </div>
+
       <!-- ── Donation milestone rewards ───────────────────────────────── -->
       <div class="bg-white border rounded p-3 space-y-3">
         <h2 class="font-semibold text-sm">Donation milestone rewards</h2>
@@ -276,6 +331,7 @@ async function saveSettings() {
     const res = await $fetch('/api/admin/reorbit-recyclon-settings', { method: 'POST', body: { ...settings } })
     Object.assign(settings, res)
     recycleSound.value.savedPath = res.recycleSoundPath || ''
+    emptySound.value.savedPath = res.emptySoundPath || ''
   } catch (e) {
     settingsError.value = e?.data?.statusMessage || 'Failed to save settings'
   } finally {
@@ -326,6 +382,118 @@ async function removeRecycleSound() {
     recycleSound.value.savedPath = ''
   } catch (e) {
     recycleSound.value.error = e?.data?.statusMessage || 'Failed to remove sound.'
+  }
+}
+
+// ── Empty sound ──────────────────────────────────────────────────────
+const emptySound = ref({ savedPath: '', pendingFile: null, uploading: false, error: '' })
+
+function onEmptySoundFile(ev) {
+  const f = ev.target.files?.[0] || null
+  emptySound.value.error = ''
+  if (f && !/audio\/(mpeg|ogg|wav)/.test(f.type) && !/\.(mp3|ogg|wav)$/i.test(f.name)) {
+    emptySound.value.error = 'Only MP3, OGG, or WAV audio is allowed.'
+    ev.target.value = ''
+    return
+  }
+  if (f && f.size > 3 * 1024 * 1024) {
+    emptySound.value.error = 'Audio must be 3MB or smaller.'
+    ev.target.value = ''
+    return
+  }
+  emptySound.value.pendingFile = f
+}
+
+async function uploadEmptySound() {
+  if (!emptySound.value.pendingFile) return
+  emptySound.value.uploading = true
+  emptySound.value.error = ''
+  try {
+    const fd = new FormData()
+    fd.append('audio', emptySound.value.pendingFile)
+    const res = await $fetch('/api/admin/reorbit-recyclon-empty-sound', { method: 'POST', body: fd })
+    emptySound.value.savedPath = res.emptySoundPath || emptySound.value.savedPath
+    emptySound.value.pendingFile = null
+  } catch (e) {
+    emptySound.value.error = e?.data?.statusMessage || 'Upload failed.'
+  } finally {
+    emptySound.value.uploading = false
+  }
+}
+
+async function removeEmptySound() {
+  emptySound.value.error = ''
+  try {
+    await $fetch('/api/admin/reorbit-recyclon-empty-sound', { method: 'DELETE' })
+    emptySound.value.savedPath = ''
+  } catch (e) {
+    emptySound.value.error = e?.data?.statusMessage || 'Failed to remove sound.'
+  }
+}
+
+// ── Official account avatar ──────────────────────────────────────────────
+const officialAvatar = ref({ current: '', available: [], selected: '', uploadLabel: '', pendingFile: null, saving: false, uploading: false, error: '' })
+
+async function loadOfficialAvatar() {
+  try {
+    const res = await $fetch('/api/admin/reorbit-recyclon-official-avatar')
+    officialAvatar.value.current = res?.current || ''
+    officialAvatar.value.available = res?.available || []
+  } catch (e) {
+    officialAvatar.value.error = e?.data?.statusMessage || 'Failed to load the Official account avatar.'
+  }
+}
+
+async function chooseOfficialAvatar() {
+  if (!officialAvatar.value.selected) return
+  officialAvatar.value.saving = true
+  officialAvatar.value.error = ''
+  try {
+    const res = await $fetch('/api/admin/reorbit-recyclon-official-avatar', { method: 'POST', body: { avatar: officialAvatar.value.selected } })
+    officialAvatar.value.current = res.avatar || officialAvatar.value.selected
+    officialAvatar.value.selected = ''
+  } catch (e) {
+    officialAvatar.value.error = e?.data?.statusMessage || 'Failed to set the avatar.'
+  } finally {
+    officialAvatar.value.saving = false
+  }
+}
+
+function onOfficialAvatarFile(ev) {
+  const f = ev.target.files?.[0] || null
+  officialAvatar.value.error = ''
+  if (f && !/image\/(png|jpeg|webp)/.test(f.type)) {
+    officialAvatar.value.error = 'Only PNG, JPEG, or WebP images are allowed.'
+    ev.target.value = ''
+    return
+  }
+  if (f && f.size > 5 * 1024 * 1024) {
+    officialAvatar.value.error = 'Image must be 5MB or smaller.'
+    ev.target.value = ''
+    return
+  }
+  officialAvatar.value.pendingFile = f
+}
+
+async function uploadOfficialAvatar() {
+  if (!officialAvatar.value.pendingFile) return
+  officialAvatar.value.uploading = true
+  officialAvatar.value.error = ''
+  try {
+    const fd = new FormData()
+    fd.append('image', officialAvatar.value.pendingFile)
+    if (officialAvatar.value.uploadLabel.trim()) fd.append('label', officialAvatar.value.uploadLabel.trim())
+    const res = await $fetch('/api/admin/reorbit-recyclon-official-avatar-upload', { method: 'POST', body: fd })
+    officialAvatar.value.current = res.avatar || officialAvatar.value.current
+    officialAvatar.value.pendingFile = null
+    officialAvatar.value.uploadLabel = ''
+    // The new row is OFFICIAL_ONLY and already granted to Official — refresh so it shows up as
+    // an "existing avatar" choice too (e.g. after picking a different one and wanting it back).
+    await loadOfficialAvatar()
+  } catch (e) {
+    officialAvatar.value.error = e?.data?.statusMessage || 'Upload failed.'
+  } finally {
+    officialAvatar.value.uploading = false
   }
 }
 
@@ -570,9 +738,9 @@ async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    // Only for the donation milestone reward form's own BACKGROUND/AVATAR pickers below — this
-    // panel no longer edits any account's own avatar/background (see this component's own
-    // header comment: there's no separate dedicated account to have one any more).
+    // backgroundsData/avatarsData here are only for the donation milestone reward form's own
+    // BACKGROUND/AVATAR pickers below — the Official account's OWN avatar (loadOfficialAvatar,
+    // below) is a separate, dedicated flow since it isn't just another reward catalog pick.
     const [settingsData, ctoonsData, packsData, backgroundsData, avatarsData] = await Promise.all([
       $fetch('/api/admin/reorbit-recyclon-settings'),
       $fetch('/api/admin/list-ctoons'),
@@ -582,10 +750,12 @@ async function load() {
     ])
     Object.assign(settings, { perDonationRewardType: settingsData.perDonationRewardType, perDonationRewardAmount: settingsData.perDonationRewardAmount, emptyCooldownSeconds: settingsData.emptyCooldownSeconds, circulationFloor: settingsData.circulationFloor, recyclonCMoonPointsCountTowardPrestige: settingsData.recyclonCMoonPointsCountTowardPrestige })
     recycleSound.value.savedPath = settingsData.recycleSoundPath || ''
+    emptySound.value.savedPath = settingsData.emptySoundPath || ''
     ctoonsCatalog.value = ctoonsData || []
     packsCatalog.value = packsData?.items || []
     backgroundsCatalog.value = Array.isArray(backgroundsData) ? backgroundsData : (backgroundsData?.items || [])
     avatarsCatalog.value = Array.isArray(avatarsData) ? avatarsData : (avatarsData?.items || [])
+    await loadOfficialAvatar()
     await loadRewards()
     await loadBulkSummary()
   } catch (e) {

@@ -26,7 +26,7 @@ export const ADMIN_PERMISSION_KEYS = [
   'errorLogs', 'cronRunLogs', 'queueMonitor', 'authLogs', 'tradeLogs', 'auctionLogs',
   'ctoonOwnerLogs', 'czoneSearchLogs', 'pointLogs', 'cmoonPointLogs', 'cMoonBattleLogs',
   'achievementLogs', 'gtoonsClashLogs', 'ogGtoonsLogs', 'edRpsLogs', 'pokemonBattleLogs',
-  'lottoLogs', 'winWheelLogs', 'scavengerLogs', 'adminChanges',
+  'lottoLogs', 'winWheelLogs', 'scavengerLogs', 'recyclonLogs', 'adminChanges',
   'globalSettings', 'production'
 ]
 
@@ -85,7 +85,7 @@ export const ADMIN_API_SEGMENT_PERMS = {
   'auction-winners': ['auctionLogs'],
   auctions: ['auctionLogs'],
   'auth-logs': ['authLogs'],
-  avatars: ['cMoon', 'cMoonEnemies'],
+  avatars: ['cMoon', 'cMoonEnemies', 'cMoonPvp', 'reorbitRecyclon'],
   backgrounds: ['backgrounds', 'czoneSearch', 'cMoon', 'cMoonEnemies', 'achievements', 'reorbitRecyclon'],
   'cheat-finder': ['cheatFinder'],
   'cheating-tool-apply': ['cheatingTool'],
@@ -122,7 +122,12 @@ export const ADMIN_API_SEGMENT_PERMS = {
   'daily-streak-rewards': ['dailyStreak'],
   'daily-streak-settings': ['dailyStreak'],
   'recyclon-donation-rewards': ['reorbitRecyclon'],
+  'recyclon-logs': ['recyclonLogs'],
+  'recyclon-logs-summary': ['recyclonLogs'],
   'reorbit-recyclon-bulk': ['reorbitRecyclon'],
+  'reorbit-recyclon-empty-sound': ['reorbitRecyclon'],
+  'reorbit-recyclon-official-avatar': ['reorbitRecyclon'],
+  'reorbit-recyclon-official-avatar-upload': ['reorbitRecyclon'],
   'reorbit-recyclon-settings': ['reorbitRecyclon'],
   'reorbit-recyclon-sound': ['reorbitRecyclon'],
   'cmoon-pvp-tournaments': ['cMoonPvp'],
@@ -175,6 +180,7 @@ export const ADMIN_API_SEGMENT_PERMS = {
   'handicap-redeems': ['handicapRedeems'],
   'holiday-events': ['holidayEvents'],
   homepage: ['homepage'],
+  'list-avatars': ['codes'],
   'list-backgrounds': ['czoneContest', 'codes'],
   'list-ctoons': ['czoneContest', 'codes', 'cMoon', 'cMoonEnemies', 'achievements'],
   'locked-points': ['manageUsers'],
@@ -264,7 +270,22 @@ export const ADMIN_API_SEGMENT_PERMS = {
 // running Manage Games can read the global config but not rewrite it). Reads use the table above.
 const WRITE_ONLY_PERMS = {
   'global-config': ['globalSettings'],
-  'rarity-defaults': ['globalSettings']
+  'rarity-defaults': ['globalSettings'],
+  // GET /api/admin/avatars is shared read access for every reward picker that lists the
+  // catalog (cMoon affinity/PvP/enemy, Recyclon donation rewards — see ADMIN_API_SEGMENT_PERMS
+  // above), but POST creates a new catalog row and should stay limited to the one tool that
+  // actually has upload UI for it (AdminCMoon.vue's affinity-level reward editor) — otherwise a
+  // sub-admin granted only, say, reorbitRecyclon or cMoonPvp could call this endpoint directly
+  // and inject a NORMAL-visibility avatar into every other tool's reward picker.
+  avatars: ['cMoon'],
+  // Same shape as avatars above: GET /api/admin/backgrounds is shared read access for several
+  // tools' reward/picker UIs (ADMIN_API_SEGMENT_PERMS.backgrounds lists 6 perms), but create
+  // (POST), edit/replace-image (PATCH/POST under [id]) and delete (DELETE) manage the catalog
+  // itself and only have UI in AdminLegacyBackgrounds.vue (gated on the `backgrounds` perm) —
+  // without this, a sub-admin granted only, say, achievements or czoneSearch could call these
+  // endpoints directly to create/edit/delete catalog backgrounds, including OFFICIAL_ONLY ones
+  // that auto-grant to the Official account.
+  backgrounds: ['backgrounds']
 }
 
 const READ_METHODS = new Set(['GET', 'HEAD'])
@@ -406,7 +427,7 @@ export const ADMIN_PERMISSION_PRESETS = [
     perms: ['games', 'cMoon', 'cMoonJoinEffects', 'czoneEffects', 'cmoonChangeRequests', 'manageNavigation',
       'cMoonEnemies', 'cMoonEnemyMaps', 'cMoonPvp', 'cMoonBattleUpgrades', 'cMoonRiddles', 'cMoonHunts', 'lotto', 'dailyStreak', 'reorbitRecyclon', 'clashTournaments', 'ogGtoonTournaments', 'scavenger',
       'achievements', 'holidayEvents', 'achievementLogs', 'lottoLogs', 'winWheelLogs', 'scavengerLogs',
-      'cMoonBattleLogs', 'cMoonEnemyAnalytics']
+      'cMoonBattleLogs', 'cMoonEnemyAnalytics', 'recyclonLogs']
   },
   {
     id: 'logs',
@@ -414,6 +435,6 @@ export const ADMIN_PERMISSION_PRESETS = [
     perms: ['analytics', 'errorLogs', 'cronRunLogs', 'queueMonitor', 'tradeLogs', 'auctionLogs',
       'ctoonOwnerLogs', 'czoneSearchLogs', 'pointLogs', 'cmoonPointLogs', 'cMoonBattleLogs',
       'achievementLogs', 'gtoonsClashLogs', 'ogGtoonsLogs', 'edRpsLogs', 'pokemonBattleLogs',
-      'lottoLogs', 'winWheelLogs', 'scavengerLogs']
+      'lottoLogs', 'winWheelLogs', 'scavengerLogs', 'recyclonLogs']
   }
 ]

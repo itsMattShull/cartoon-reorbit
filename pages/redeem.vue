@@ -92,6 +92,20 @@
                 </div>
               </div>
             </div>
+
+            <!-- Avatar unlocks -->
+            <div v-if="rewards.avatars?.length" class="rd-bgs">
+              <h3 class="rd-bgs-title">Avatars</h3>
+              <div class="rd-grid">
+                <div v-for="av in rewards.avatars" :key="av.id" class="rd-bg-card">
+                  <CtoonImage v-if="av.imagePath" :ctoon="av" :src="av.imagePath" class="rd-bg-img" />
+                  <div class="rd-bg-info">
+                    <div class="rd-bg-label">{{ av.label || 'Untitled' }}</div>
+                    <div class="rd-bg-sub">Unlocked</div>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
 
           <ClientOnly>
@@ -140,7 +154,7 @@ const rawHTML = '<!-- My special production comment for this page -->'
 
 const code = ref('')
 const success = ref(false)
-const rewards = ref({ points: 0, ctoons: [], backgrounds: [] })
+const rewards = ref({ points: 0, ctoons: [], backgrounds: [], avatars: [] })
 const submitting = ref(false)
 
 // ── Sealed packs awarded by the code ─────────────────────────────
@@ -250,6 +264,7 @@ function applySuccess(payload) {
   rewards.value.points = payload.points ?? 0
   rewards.value.ctoons = payload.ctoons ?? []
   rewards.value.backgrounds = payload.backgrounds ?? []
+  rewards.value.avatars = payload.avatars ?? []
   packTiles.value = (payload.packs ?? []).map(p => ({ packId: p.packId, name: p.name, imagePath: p.imagePath, userPackIds: [...p.userPackIds] }))
   hadPacks.value = packTiles.value.length > 0
   success.value = true
@@ -285,7 +300,7 @@ async function submit() {
   success.value = false
   packTiles.value = []
   hadPacks.value = false
-  rewards.value = { points: 0, ctoons: [], backgrounds: [] }
+  rewards.value = { points: 0, ctoons: [], backgrounds: [], avatars: [] }
 
   const submittedCode = code.value.trim()
   try {

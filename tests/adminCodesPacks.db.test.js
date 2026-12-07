@@ -55,6 +55,28 @@ run('REGRESSION: editing a code that already awards a pack works, and replaces t
   assert.equal(await prisma.rewardPack.count({ where: { reward: { code: { code } } } }), 0)
 })
 
+run('REGRESSION (avatars): editing a code that already awards an avatar works, and replaces the avatar rewards', async () => {
+  const mkAvatar = (over = {}) => {
+    const t = rand()
+    return prisma.avatar.create({ data: { filename: `t-${t}.png`, imagePath: `/avatars/t-${t}.png`, width: 256, height: 256, mimeType: 'image/png', ...over } })
+  }
+  const [a, b] = [await mkAvatar(), await mkAvatar()]
+  const code = `AV${rand()}`
+  const withAvatar = (c, avatarIds) => ({ code: c, maxClaims: 5, rewards: [{ points: 0, ctoons: [], packs: [], avatars: avatarIds.map(avatarId => ({ avatarId })) }] })
+  assert.equal((await create(withAvatar(code, [a.id]))).status, 200)
+  const res = await edit(withAvatar(code, [b.id]))
+  assert.equal(res.status, 200, JSON.stringify(res.body))
+  const rows = await prisma.rewardAvatar.findMany({ where: { reward: { code: { code } } } })
+  assert.deepEqual(rows.map(r => r.avatarId), [b.id])
+  // removing every avatar is fine too
+  assert.equal((await edit(withAvatar(code, []))).status, 200)
+  assert.equal(await prisma.rewardAvatar.count({ where: { reward: { code: { code } } } }), 0)
+
+  const getRes = await api.call('get', `/api/admin/codes?code=${code}`, { userId: admin.id })
+  assert.equal(getRes.status, 200)
+  assert.deepEqual(getRes.body.items[0].rewards[0].avatars, [])
+})
+
 run('the audit log records a pack change on edit', async () => {
   const [a, b] = [await mkBarePack(prisma), await mkBarePack(prisma)]
   const code = `L${rand()}`

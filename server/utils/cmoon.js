@@ -1353,7 +1353,7 @@ async function syncDiscordRolesForReassignment(user, oldRoleId, newRoleId) {
 // invalidateCMoonList() (server/api/cmoons.get.js) afterward — not done here, since importing an
 // API route file from this shared util would create a circular import (cmoons.get.js already
 // imports getGlobalConfig from this file).
-export async function reassignUserCMoon(userId, newCMoonId) {
+export async function reassignUserCMoon(userId, newCMoonId, opts = {}) {
   const target = await prisma.user.findUnique({
     where: { id: userId },
     select: { id: true, username: true, cMoonId: true, banned: true, discordId: true, inGuild: true },
@@ -1435,7 +1435,17 @@ export async function reassignUserCMoon(userId, newCMoonId) {
       // A captain who no longer belongs to a cMoon shouldn't still show as its captain — this is
       // exactly the captain/member mismatch this feature exists to prevent, so clean it up here
       // rather than leaving an orphaned CMoonCaptain row behind on every reassignment.
-      await tx.cMoonCaptain.deleteMany({ where: { cMoonId: oldCMoon.id, userId } })
+      //
+      // `opts.preserveCaptaincy` is the one deliberate exception: cmoonPrestige.js's prestigeUser()
+      // passes it so a captain (always an isAdmin:true user — see CMoonCaptain's own comment) who
+      // prestiges into a different cMoon keeps captaining their home team the whole time, the same
+      // way any other player keeps experiencing prestige normally. It's a no-op for a non-captain
+      // (nothing to delete), and no other caller of this function sets it — an admin reassigning a
+      // captain, an accepted CMoonChangeRequest, or Balance Teams (which never moves captains at
+      // all) still clean up an orphaned captaincy exactly as before.
+      if (!opts.preserveCaptaincy) {
+        await tx.cMoonCaptain.deleteMany({ where: { cMoonId: oldCMoon.id, userId } })
+      }
     }
     if (newCMoon) {
       await tx.cMoon.update({ where: { id: newCMoon.id }, data: { memberCount: { increment: 1 } } })

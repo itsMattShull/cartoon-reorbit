@@ -550,6 +550,8 @@ function sortItems(items, sort = filter.value.sortField) {
     switch (sort) {
       case 'endAsc':    return new Date(a.endAt) - new Date(b.endAt)
       case 'endNewest': return new Date(b.endAt) - new Date(a.endAt)
+      case 'releaseDateOldest': return (a.releaseDate ? new Date(a.releaseDate).getTime() : 0) - (b.releaseDate ? new Date(b.releaseDate).getTime() : 0)
+      case 'releaseDateNewest': return (b.releaseDate ? new Date(b.releaseDate).getTime() : 0) - (a.releaseDate ? new Date(a.releaseDate).getTime() : 0)
       case 'nameAsc':   return (a.name || '').localeCompare(b.name || '')
       case 'nameDesc':  return (b.name || '').localeCompare(a.name || '')
       case 'mintAsc':   return (a.mintNumber ?? 0) - (b.mintNumber ?? 0)

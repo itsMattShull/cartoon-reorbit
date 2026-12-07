@@ -70,3 +70,23 @@ export async function grantBackgroundToOfficialAccount(db, backgroundId) {
     create: { userId: official.id, backgroundId, source: 'official-only-background' }
   })
 }
+
+/**
+ * Grants `avatarId` to the Official account (idempotent) — the only way an
+ * OFFICIAL_ONLY Avatar row is ever owned, since it's never NORMAL/CODE_ONLY and never issued
+ * through a ClaimCode. Called by the official-avatar upload endpoint
+ * (server/api/admin/reorbit-recyclon-official-avatar-upload.post.js). Mirrors
+ * grantBackgroundToOfficialAccount above exactly.
+ */
+export async function grantAvatarToOfficialAccount(db, avatarId) {
+  const official = await db.user.findUnique({
+    where: { username: getOfficialUsername() },
+    select: { id: true }
+  })
+  if (!official) return
+  await db.userAvatar.upsert({
+    where: { userId_avatarId: { userId: official.id, avatarId } },
+    update: {},
+    create: { userId: official.id, avatarId, source: 'official-only-avatar' }
+  })
+}

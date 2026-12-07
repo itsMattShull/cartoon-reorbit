@@ -188,7 +188,16 @@ export async function prestigeUser(userId, newCMoonId) {
   // (see its own comment) already makes this safe against a second concurrent mover — if this
   // user's cMoonId changed between the read above and here, that call throws STALE_STATE and
   // nothing below it (the level bump, the log row) ever runs.
-  const moveResult = await reassignUserCMoon(userId, newCMoonId)
+  //
+  // preserveCaptaincy: a captain (always an isAdmin:true user) prestiging away from their home
+  // cMoon should keep captaining it the whole time — prestiging is meant to be something a
+  // captain can experience like any other player without it costing them their team. Everywhere
+  // else this function is called from (admin reassignment, an accepted CMoonChangeRequest,
+  // captains.post.js/[id].put.js's own captain-placement, Balance Teams) leaves this unset, so a
+  // captain moved by one of those still loses their old captaincy exactly as before — including
+  // a player who's made captain of a new prestige-cMoon team, who should show no trace of
+  // whatever cMoon they belonged to previously.
+  const moveResult = await reassignUserCMoon(userId, newCMoonId, { preserveCaptaincy: true })
 
   // Battle upgrades bought from the cMart's "Upgrades" tab (CMoonBattleUpgrade) are the ONE part
   // of cMoonHpAdjustment/cMoonStaminaAdjustment that prestige resets; a manual grant from the

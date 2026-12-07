@@ -46,7 +46,7 @@ export default defineEventHandler(async (event) => {
   const existing = await prisma.claimCode.findUnique({
     where: { code },
     include: {
-      rewards: { include: { ctoons: true, poolCtoons: true, backgrounds: true, packs: true } },
+      rewards: { include: { ctoons: true, poolCtoons: true, backgrounds: true, avatars: true, packs: true } },
       prerequisites: true
     }
   })
@@ -58,6 +58,15 @@ export default defineEventHandler(async (event) => {
     return arr.map((b, idx) => {
       const id = typeof b === 'string' ? b : b?.backgroundId ?? b?.id
       if (!id || typeof id !== 'string') throw createError({ statusCode: 400, statusMessage: `Invalid backgroundId in ${where}[${idx}]` })
+      return id
+    })
+  }
+
+  function normAvIds(arr, where) {
+    if (!Array.isArray(arr)) return []
+    return arr.map((a, idx) => {
+      const id = typeof a === 'string' ? a : a?.avatarId ?? a?.id
+      if (!id || typeof id !== 'string') throw createError({ statusCode: 400, statusMessage: `Invalid avatarId in ${where}[${idx}]` })
       return id
     })
   }
@@ -81,6 +90,12 @@ export default defineEventHandler(async (event) => {
     ]
     const bgCreates = bgIds.map(id => ({ backgroundId: id }))
 
+    const avIds = [
+      ...normAvIds(r?.avatars, `rewards[${i}].avatars`),
+      ...normAvIds(r?.avatarIds, `rewards[${i}].avatarIds`)
+    ]
+    const avCreates = avIds.map(id => ({ avatarId: id }))
+
     if (usePool) {
       if (!Array.isArray(r.pool.items) || r.pool.items.length === 0) throw createError({ statusCode: 400, statusMessage: `rewards[${i}].pool.items must be a non-empty array.` })
       const poolCreates = r.pool.items.map((it, j) => {
@@ -95,7 +110,8 @@ export default defineEventHandler(async (event) => {
         pooledUniqueCount: r.pool.uniqueCount,
         poolCtoons: { create: poolCreates },
         ...packCreatesFor(i),
-        ...(bgCreates.length ? { backgrounds: { create: bgCreates } } : {})
+        ...(bgCreates.length ? { backgrounds: { create: bgCreates } } : {}),
+        ...(avCreates.length ? { avatars: { create: avCreates } } : {})
       }
     }
 
@@ -110,7 +126,8 @@ export default defineEventHandler(async (event) => {
       points: points ?? 0,
       ctoons: { create: fixedCreates },
       ...packCreatesFor(i),
-      ...(bgCreates.length ? { backgrounds: { create: bgCreates } } : {})
+      ...(bgCreates.length ? { backgrounds: { create: bgCreates } } : {}),
+      ...(avCreates.length ? { avatars: { create: avCreates } } : {})
     }
   })
 
@@ -131,6 +148,7 @@ export default defineEventHandler(async (event) => {
     prisma.rewardCtoon.deleteMany({ where: { reward: { codeId } } }),
     prisma.rewardCtoonPool.deleteMany({ where: { reward: { codeId } } }), // NEW
     prisma.rewardBackground.deleteMany({ where: { reward: { codeId } } }),
+    prisma.rewardAvatar.deleteMany({ where: { reward: { codeId } } }),
     // RewardPack has no ON DELETE CASCADE: leaving this out makes editing any code that awards a pack fail on the FK.
     prisma.rewardPack.deleteMany({ where: { reward: { codeId } } }),
     prisma.claimCodeReward.deleteMany({ where: { codeId } }),
@@ -143,7 +161,7 @@ export default defineEventHandler(async (event) => {
   const updated = await prisma.claimCode.findUnique({
     where: { code },
     include: {
-      rewards: { include: { ctoons: true, poolCtoons: true, backgrounds: true, packs: true } },
+      rewards: { include: { ctoons: true, poolCtoons: true, backgrounds: true, avatars: true, packs: true } },
       prerequisites: true
     }
   })
@@ -160,6 +178,7 @@ export default defineEventHandler(async (event) => {
         ctoons: (r.ctoons || []).map(x => ({ ctoonId: x.ctoonId, quantity: x.quantity, endBonusAt: x.endBonusAt ? new Date(x.endBonusAt).toISOString() : null })),
         pool: (r.poolCtoons || []).map(x => ({ ctoonId: x.ctoonId, weight: x.weight })),
         backgrounds: (r.backgrounds || []).map(b => b.backgroundId),
+        avatars: (r.avatars || []).map(a => a.avatarId),
         packs: (r.packs || []).map(x => ({ packId: x.packId, quantity: x.quantity })).sort((a, b) => (a.packId < b.packId ? -1 : 1))
       })),
       prerequisites: (cc.prerequisites || []).map(p => p.ctoonId)

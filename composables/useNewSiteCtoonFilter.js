@@ -21,6 +21,8 @@ export const NEW_SITE_CTOON_FILTER_DEFAULTS = {
   hideUnavailable: false,
   excludeSecondEditions: false,
   duplicatesOnly:  false,
+  hideLocked:      false,
+  recycleEligibleOnly: false,
 }
 
 // Always hand back a fresh `rarities` array so callers can't share the one on

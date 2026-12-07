@@ -72,6 +72,7 @@ export async function redeemClaimCode(userId, code, { bypassHandicap = false } =
       ctoons: { include: { ctoon: { select: { id: true, name: true, initialQuantity: true, assetPath: true, ...OG_GTOON_DISPLAY_SELECT, rarity: true, set: true } } } },
       poolCtoons: { include: { ctoon: { select: { id: true, name: true, initialQuantity: true, assetPath: true, ...OG_GTOON_DISPLAY_SELECT, rarity: true, set: true } } } },
       backgrounds: { include: { background: { select: { id: true, label: true, imagePath: true, visibility: true } } } },
+      avatars: { include: { avatar: { select: { id: true, label: true, imagePath: true, visibility: true } } } },
       packs: { include: { pack: { select: { id: true, name: true, imagePath: true } } } }
     }
   })
@@ -171,6 +172,17 @@ export async function redeemClaimCode(userId, code, { bypassHandicap = false } =
   const seenBg = new Set(), backgroundRewards = []
   for (const b of backgroundRewardsRaw) if (!seenBg.has(b.id)) { seenBg.add(b.id); backgroundRewards.push(b) }
 
+  const avatarRewardsRaw = rewardDefs.flatMap(r =>
+    r.avatars.map(ra => ({
+      id: ra.avatarId,
+      label: ra.avatar?.label || null,
+      imagePath: ra.avatar?.imagePath || null,
+      visibility: ra.avatar?.visibility || 'CODE_ONLY'
+    }))
+  )
+  const seenAv = new Set(), avatarRewards = []
+  for (const a of avatarRewardsRaw) if (!seenAv.has(a.id)) { seenAv.add(a.id); avatarRewards.push(a) }
+
   // A pack-only code (no cToon mints) has nothing that can fail after the claim, so its packs are created in the same
   // transaction as the claim. A code that also mints cToons creates its packs only after every mint has succeeded.
   const packsInClaimTx = ctoonAwards.length === 0
@@ -197,6 +209,12 @@ export async function redeemClaimCode(userId, code, { bypassHandicap = false } =
       if (backgroundRewards.length) {
         await tx.userBackground.createMany({
           data: backgroundRewards.map(b => ({ userId, backgroundId: b.id, sourceCodeId: claimCode.id })),
+          skipDuplicates: true
+        })
+      }
+      if (avatarRewards.length) {
+        await tx.userAvatar.createMany({
+          data: avatarRewards.map(a => ({ userId, avatarId: a.id, sourceCodeId: claimCode.id })),
           skipDuplicates: true
         })
       }
@@ -280,6 +298,9 @@ export async function redeemClaimCode(userId, code, { bypassHandicap = false } =
         if (backgroundRewards.length) {
           await tx.userBackground.deleteMany({ where: { userId, sourceCodeId: claimCode.id } })
         }
+        if (avatarRewards.length) {
+          await tx.userAvatar.deleteMany({ where: { userId, sourceCodeId: claimCode.id } })
+        }
       })
     } catch {}
     throw createError({ statusCode: 500, statusMessage: mintErr?.message || 'Failed to mint cToon. Please try again.' })
@@ -303,7 +324,7 @@ export async function redeemClaimCode(userId, code, { bypassHandicap = false } =
     userPackIds: g.userPackIds
   }))
 
-  const result = { points: pointsToAward, ctoons: mintedRecords, backgrounds: backgroundRewards, packs }
+  const result = { points: pointsToAward, ctoons: mintedRecords, backgrounds: backgroundRewards, avatars: avatarRewards, packs }
 
   // A real Claim for this code now exists — check whether it just cleared the release threshold
   // for any OTHER handicapped player's pending hold on the same code. Fire-and-forget: this must

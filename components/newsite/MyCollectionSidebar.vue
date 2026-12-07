@@ -8,6 +8,8 @@
     :source-ctoons="myCtoons"
     :show-exclude-second-editions="true"
     :show-duplicates-only="true"
+    :show-hide-locked="true"
+    :show-recycle-eligible-only="true"
   />
 </template>
 
@@ -18,6 +20,7 @@ const tab = useState('myCollectionTab', () => 'ctoons')
 
 const myCollectionSortOptions = [
   { value: 'acquiredDate', label: 'Acquired Date' },
+  { value: 'releaseDate',  label: 'Release Date'  },
   { value: 'mintNumber',   label: 'Mint #'        },
   { value: 'name',         label: 'Name'          },
   { value: 'price',        label: 'Price'         },
