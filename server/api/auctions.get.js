@@ -33,7 +33,7 @@ export default defineEventHandler(async (event) => {
           userId: true,
           ctoonId: true,
           mintNumber: true,
-          ctoon: { select: { name: true, series: true, set: true, rarity: true, isGtoon: true, cost: true, power: true, assetPath: true, ...OG_GTOON_DISPLAY_SELECT, characters: true, isSecondEdition: true, secondEditionOverlayX: true, secondEditionOverlayY: true, secondEditionOverlaySize: true, cMoon: { select: { id: true, name: true, color: true } } } }
+          ctoon: { select: { name: true, series: true, set: true, rarity: true, isGtoon: true, cost: true, power: true, assetPath: true, releaseDate: true, ...OG_GTOON_DISPLAY_SELECT, characters: true, isSecondEdition: true, secondEditionOverlayX: true, secondEditionOverlayY: true, secondEditionOverlaySize: true, cMoon: { select: { id: true, name: true, color: true } } } }
         }
       },
       // Pack auctions have no userCtoon (see server/utils/auctionItem.js).
@@ -75,6 +75,7 @@ export default defineEventHandler(async (event) => {
     set:          a.userCtoon?.ctoon?.set,
     cMoon:        a.userCtoon?.ctoon?.cMoon,
     series:       a.userCtoon?.ctoon?.series,
+    releaseDate:  a.userCtoon?.ctoon?.releaseDate ?? null,
     rarity:       a.userCtoon?.ctoon?.rarity,
     isGtoon:      a.userCtoon?.ctoon?.isGtoon,
     cost:         a.userCtoon?.ctoon?.cost,

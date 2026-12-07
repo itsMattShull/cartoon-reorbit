@@ -211,9 +211,15 @@ export default defineEventHandler(async (event) => {
     // captains per cMoon) rather than dropping topRankMembers' own `take` limit and re-sorting a
     // whole roster, which for a large team could mean fetching and sorting far more rows just to
     // find captains that might not even be near the top by tier.
+    //
+    // Deliberately no `cMoonId: id` filter: captainUsernames is already scoped to THIS cMoon (it
+    // comes straight from cmoon.captains, the CMoonCaptain join), so requiring current membership
+    // on top of that would hide a captain the moment reassignUserCMoon's preserveCaptaincy option
+    // keeps their CMoonCaptain row around after they move elsewhere (see cmoonPrestige.js's
+    // prestigeUser — a captain who prestiges into a different cMoon still captains this one).
     captainUsernames.size
       ? db.user.findMany({
-          where: { cMoonId: id, active: true, banned: false, id: { not: EXCLUDED_SYSTEM_USER_ID }, username: { in: [...captainUsernames] } },
+          where: { active: true, banned: false, id: { not: EXCLUDED_SYSTEM_USER_ID }, username: { in: [...captainUsernames] } },
           orderBy: { username: 'asc' },
           select: { username: true, avatar: true },
         })

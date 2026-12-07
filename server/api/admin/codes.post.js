@@ -11,7 +11,7 @@ export default defineEventHandler(async (event) => {
   if (!me?.isAdmin) throw createError({ statusCode: 403, statusMessage: 'Forbidden — Admins only' })
 
   const body = await readBody(event)
-  const { code, maxClaims, startsAt, expiresAt, rewards, prerequisites, prereqMinOwned, backgrounds: topLevelBackgrounds, backgroundIds: topLevelBackgroundIds } = body || {}
+  const { code, maxClaims, startsAt, expiresAt, rewards, prerequisites, prereqMinOwned, backgrounds: topLevelBackgrounds, backgroundIds: topLevelBackgroundIds, avatars: topLevelAvatars, avatarIds: topLevelAvatarIds } = body || {}
 
   if (!code || typeof code !== 'string') throw createError({ statusCode: 400, statusMessage: 'Code is required.' })
   if (typeof maxClaims !== 'number' || maxClaims < 1) throw createError({ statusCode: 400, statusMessage: 'maxClaims must be a positive integer.' })
@@ -70,6 +70,21 @@ export default defineEventHandler(async (event) => {
     ...normalizeBackgroundIds(topLevelBackgroundIds, 'backgroundIds')
   ]
 
+  function normalizeAvatarIds(arr, where = 'rewards[].avatars') {
+    if (!Array.isArray(arr)) return []
+    return arr.map((a, idx) => {
+      const id = typeof a === 'string' ? a : a?.avatarId ?? a?.id
+      if (!id || typeof id !== 'string') {
+        throw createError({ statusCode: 400, statusMessage: `Invalid avatar entry at ${where}[${idx}]` })
+      }
+      return id
+    })
+  }
+  const topLevelAvatarIdsAll = [
+    ...normalizeAvatarIds(topLevelAvatars, 'avatars'),
+    ...normalizeAvatarIds(topLevelAvatarIds, 'avatarIds')
+  ]
+
   // Packs awarded by each reward batch (validated + merged per batch; limits and existence checked across the code).
   const packBatches = rewards.map((r, i) => normalizeRewardPacks(r?.packs, `rewards[${i}].packs`))
   assertRewardPackLimits(packBatches)
@@ -91,6 +106,13 @@ export default defineEventHandler(async (event) => {
     if (backgroundIds.length === 0 && topLevelIds.length > 0) backgroundIds = topLevelIds
     const backgroundCreates = backgroundIds.map(id => ({ backgroundId: id }))
 
+    let avatarIds = [
+      ...normalizeAvatarIds(r?.avatars, `rewards[${i}].avatars`),
+      ...normalizeAvatarIds(r?.avatarIds, `rewards[${i}].avatarIds`)
+    ]
+    if (avatarIds.length === 0 && topLevelAvatarIdsAll.length > 0) avatarIds = topLevelAvatarIdsAll
+    const avatarCreates = avatarIds.map(id => ({ avatarId: id }))
+
     if (usePool) {
       if (!Array.isArray(r.pool.items) || r.pool.items.length === 0) {
         throw createError({ statusCode: 400, statusMessage: `rewards[${i}].pool.items must be a non-empty array.` })
@@ -107,7 +129,8 @@ export default defineEventHandler(async (event) => {
         pooledUniqueCount: r.pool.uniqueCount,
         poolCtoons: { create: poolCreates },
         ...packCreatesFor(i),
-        ...(backgroundCreates.length ? { backgrounds: { create: backgroundCreates } } : {})
+        ...(backgroundCreates.length ? { backgrounds: { create: backgroundCreates } } : {}),
+        ...(avatarCreates.length ? { avatars: { create: avatarCreates } } : {})
       }
     }
 
@@ -123,7 +146,8 @@ export default defineEventHandler(async (event) => {
       points: points ?? 0,
       ctoons: { create: ctoonCreates },
       ...packCreatesFor(i),
-      ...(backgroundCreates.length ? { backgrounds: { create: backgroundCreates } } : {})
+      ...(backgroundCreates.length ? { backgrounds: { create: backgroundCreates } } : {}),
+      ...(avatarCreates.length ? { avatars: { create: avatarCreates } } : {})
     }
   })
 

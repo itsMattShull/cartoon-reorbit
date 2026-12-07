@@ -7,28 +7,19 @@
 // <img :src="`/avatars/${img}`"> both assume every avatar lives under that one path. Validation
 // mirrors server/api/admin/cmoons/[id]/image.post.js: content-length pre-check, magic-byte
 // sniffing (never the client-declared mime type), re-encoded through sharp, server-generated
-// filename only.
+// filename only — see server/utils/avatarCatalogUpload.js for the shared pipeline.
 import { defineEventHandler, readMultipartFormData, getRequestHeader, createError } from 'h3'
-import { mkdir, writeFile } from 'node:fs/promises'
-import path from 'node:path'
-import sharp from 'sharp'
 import { prisma as db } from '@/server/prisma'
 import { logAdminChange } from '@/server/utils/adminChangeLog'
 import { requireAdmin, assertSameOrigin } from '@/server/utils/requireAdmin'
-import { MAX_IMAGE_BYTES, sniffImageType } from '@/server/utils/imageUploadValidation'
-
-// Square icon, matches how avatars render everywhere they're used (cMoon top-members list,
-// settings picker, etc.) — re-encoding to a fixed size means any reasonably-sized source works.
-const OUTPUT_SIZE = 256
-const ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/webp']
-const MAX_UPLOAD_BYTES = MAX_IMAGE_BYTES + 64 * 1024
+import { processAvatarUpload, MAX_AVATAR_UPLOAD_BYTES } from '@/server/utils/avatarCatalogUpload'
 
 export default defineEventHandler(async (event) => {
   assertSameOrigin(event)
   const me = await requireAdmin(event)
 
   const contentLength = Number(getRequestHeader(event, 'content-length') || 0)
-  if (contentLength > MAX_UPLOAD_BYTES) {
+  if (contentLength > MAX_AVATAR_UPLOAD_BYTES) {
     throw createError({ statusCode: 413, statusMessage: 'Image must be 5MB or smaller' })
   }
 
@@ -36,43 +27,24 @@ export default defineEventHandler(async (event) => {
   if (!parts?.length) throw createError({ statusCode: 400, statusMessage: 'No form data' })
 
   const filePart = parts.find(p => p.filename)
-  if (!filePart) throw createError({ statusCode: 400, statusMessage: 'Image file is required.' })
-  if (filePart.data.length > MAX_IMAGE_BYTES) {
-    throw createError({ statusCode: 413, statusMessage: 'Image must be 5MB or smaller' })
-  }
 
   const labelPart = parts.find(p => p.name === 'label' && !p.filename)
   const label = labelPart ? Buffer.from(labelPart.data).toString('utf-8').trim().slice(0, 100) || null : null
 
-  const sniffed = sniffImageType(filePart.data)
-  if (!sniffed || !ALLOWED_TYPES.includes(sniffed)) {
-    throw createError({ statusCode: 400, statusMessage: 'Only PNG, JPEG, or WebP images are allowed' })
-  }
+  // Default off: an avatar created here behaves exactly as before this toggle existed (listed in
+  // every existing reward picker). Checking it hides the new avatar from those pickers and makes
+  // it selectable only as a ClaimCode reward (server/api/admin/list-avatars.get.js) — see
+  // AvatarVisibility's own schema comment.
+  const codeOnlyPart = parts.find(p => p.name === 'codeOnly' && !p.filename)
+  const codeOnly = codeOnlyPart ? ['true', '1', 'on'].includes(Buffer.from(codeOnlyPart.data).toString('utf-8').trim().toLowerCase()) : false
 
-  let output
-  try {
-    output = await sharp(filePart.data, { limitInputPixels: 40_000_000 })
-      .timeout({ seconds: 15 })
-      .resize({ width: OUTPUT_SIZE, height: OUTPUT_SIZE, fit: 'cover', position: 'attention' })
-      .png()
-      .toBuffer()
-  } catch {
-    throw createError({ statusCode: 400, statusMessage: 'Could not process that image' })
-  }
-
-  const dir = path.resolve('public/avatars')
-  await mkdir(dir, { recursive: true })
-
-  // Server-generated name only — never the client's filename or extension.
-  const filename = `affinity-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`
-  await writeFile(path.join(dir, filename), output)
-  const imagePath = `/avatars/${filename}`
+  const { filename, imagePath, width, height, mimeType } = await processAvatarUpload(filePart, { filenamePrefix: 'affinity' })
 
   const created = await db.avatar.create({
-    data: { label, filename, imagePath, width: OUTPUT_SIZE, height: OUTPUT_SIZE, mimeType: 'image/png', createdById: me.id },
+    data: { label, filename, imagePath, width, height, mimeType, createdById: me.id, visibility: codeOnly ? 'CODE_ONLY' : 'NORMAL' },
   })
 
-  await logAdminChange(db, { userId: me.id, area: 'Avatar', key: `create:${created.id}`, prevValue: null, newValue: { id: created.id, filename } })
+  await logAdminChange(db, { userId: me.id, area: 'Avatar', key: `create:${created.id}`, prevValue: null, newValue: { id: created.id, filename, visibility: created.visibility } })
 
-  return { id: created.id, filename: created.filename, imagePath: created.imagePath, label: created.label }
+  return { id: created.id, filename: created.filename, imagePath: created.imagePath, label: created.label, visibility: created.visibility }
 })

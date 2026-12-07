@@ -58,6 +58,14 @@ function buildSortOrder(sort) {
       return [{ endAt: 'asc' }, { id: 'desc' }]
     case 'endNewest':
       return [{ endAt: 'desc' }, { id: 'desc' }]
+    case 'releaseDateOldest':
+      // Explicit nulls placement, matching the epoch-0-as-oldest convention the JS-side sorts in
+      // my-auctions.get.js/auction/mybids.get.js/AuctionHouse.vue use for the same option — a
+      // cToon with no releaseDate counts as the oldest, so it sorts first here too (Postgres's
+      // own default would otherwise put it LAST on asc, the opposite end from those other tabs).
+      return [{ userCtoon: { ctoon: { releaseDate: { sort: 'asc', nulls: 'first' } } } }, { id: 'desc' }]
+    case 'releaseDateNewest':
+      return [{ userCtoon: { ctoon: { releaseDate: { sort: 'desc', nulls: 'last' } } } }, { id: 'desc' }]
     default:
       return [{ endAt: 'asc' }, { id: 'desc' }]
   }
@@ -265,6 +273,7 @@ export default defineEventHandler(async (event) => {
                 power: true,
                 series: true,
                 set: true,
+                releaseDate: true,
                 characters: true,
                 price: true,
                 isSecondEdition: true,
@@ -322,6 +331,7 @@ export default defineEventHandler(async (event) => {
       set: a.userCtoon?.ctoon?.set ?? null,
       cMoon: a.userCtoon?.ctoon?.cMoon ?? null,
       series: a.userCtoon?.ctoon?.series ?? null,
+      releaseDate: a.userCtoon?.ctoon?.releaseDate ?? null,
       rarity: a.userCtoon?.ctoon?.rarity ?? null,
       isGtoon: a.userCtoon?.ctoon?.isGtoon ?? false,
       cost: a.userCtoon?.ctoon?.cost ?? null,

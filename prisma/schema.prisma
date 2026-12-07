@@ -292,6 +292,9 @@ model ReOrbitRecyclonConfig {
   // Uploaded via the same admin-upload convention as MyOrbitRoom.ambientSoundPath — played
   // client-side the moment a recycle succeeds, for whichever player just recycled.
   recycleSoundPath         String?
+  // Same convention as recycleSoundPath above, for the Empty button instead (empty.post.js) —
+  // played client-side for whichever player just emptied the Recyclon's display.
+  emptySoundPath           String?
   // How many copies of a cToon must remain in circulation before it stops being recycle-eligible
   // (server/utils/recyclonRecycle.js's isRecycleEligible — circulation must be STRICTLY GREATER
   // than this). Originally a fixed, non-admin-configurable 500 (see that file's old comment);
@@ -1407,6 +1410,7 @@ model ClaimCode {
   rewards               ClaimCodeReward[]
   prerequisites         ClaimCodePrerequisite[]
   userBackgroundUnlocks UserBackground[]        @relation("UserBackgroundSourceCode")
+  userAvatarUnlocks     UserAvatar[]            @relation("UserAvatarSourceCode")
   handicapHolds         HandicapRedeemHold[]
   failedAttempts        RedeemAttemptLog[]
 }
@@ -1522,6 +1526,7 @@ model ClaimCodeReward {
   ctoons      RewardCtoon[]
   packs       RewardPack[]
   backgrounds RewardBackground[]
+  avatars     RewardAvatar[]
 }
 
 model RewardCtoonPool {
@@ -5878,20 +5883,39 @@ model UserCMoonGlow {
   @@unique([userId, cMoonId])
 }
 
+// Unlike BackgroundVisibility, there is no PUBLIC tier here: every Avatar row already requires a
+// UserAvatar ownership row to equip (set-avatar.post.js), regardless of visibility — visibility
+// only controls which ADMIN PICKERS list a row, never whether a player needs to own it.
+//   NORMAL        — default; listed in every existing reward picker (cMoon affinity/PvP/enemy,
+//                   Recyclon donation rewards) exactly as before this enum existed.
+//   CODE_ONLY     — hidden from those other reward pickers (server/api/admin/avatars.get.js) so
+//                   it can't be accidentally double-granted there; listed only in
+//                   server/api/admin/list-avatars.get.js, the ClaimCode reward picker.
+//   OFFICIAL_ONLY — never listed anywhere; the only way one is ever owned is the auto-grant in
+//                   the official-avatar upload endpoint (server/api/admin/
+//                   reorbit-recyclon-official-avatar-upload.post.js), mirroring
+//                   BackgroundVisibility.OFFICIAL_ONLY exactly.
+enum AvatarVisibility {
+  NORMAL
+  CODE_ONLY
+  OFFICIAL_ONLY
+}
+
 // Restricted/exclusive avatar catalog — distinct from the free-for-all files in public/avatars,
 // which stay ungoverned (any authenticated user may still pick any of those). A row here is only
 // selectable via /api/auth/set-avatar by a user holding the matching UserAvatar ownership row,
 // letting cMoon-affinity (and, later, other systems) grant a genuinely exclusive avatar. Mirrors
 // the existing Background/UserBackground ownership pattern.
 model Avatar {
-  id          String   @id @default(uuid())
+  id          String           @id @default(uuid())
   label       String?
-  filename    String   @unique
+  filename    String           @unique
   imagePath   String
   width       Int
   height      Int
   mimeType    String
-  createdAt   DateTime @default(now())
+  visibility  AvatarVisibility @default(NORMAL)
+  createdAt   DateTime         @default(now())
   createdById String?
 
   createdBy              User?                            @relation("AvatarCreatedBy", fields: [createdById], references: [id])
@@ -5902,20 +5926,34 @@ model Avatar {
   cMoonPvpRewards        CMoonPvpReward[]
   cMoonPrestigeRankTiers CMoonPrestigeRankTier[]
   recyclonDonationRewards ReOrbitRecyclonDonationReward[]
+  rewardAvatars          RewardAvatar[]                   @relation("AvatarReward")
 
   @@index([createdAt])
 }
 
-model UserAvatar {
-  id         String   @id @default(uuid())
-  userId     String
-  avatarId   String
-  unlockedAt DateTime @default(now())
-  // Free-text provenance, same convention as UserBackground.source above.
-  source     String?
+model RewardAvatar {
+  id       String @id @default(uuid())
+  rewardId String
+  avatarId String
 
-  user   User   @relation("User_UserAvatars", fields: [userId], references: [id], onDelete: Cascade)
-  avatar Avatar @relation(fields: [avatarId], references: [id], onDelete: Cascade)
+  reward ClaimCodeReward @relation(fields: [rewardId], references: [id])
+  avatar Avatar          @relation("AvatarReward", fields: [avatarId], references: [id])
+
+  @@unique([rewardId, avatarId])
+}
+
+model UserAvatar {
+  id           String    @id @default(uuid())
+  userId       String
+  avatarId     String
+  unlockedAt   DateTime  @default(now())
+  // Free-text provenance, same convention as UserBackground.source above.
+  source       String?
+  sourceCodeId String?
+
+  user       User      @relation("User_UserAvatars", fields: [userId], references: [id], onDelete: Cascade)
+  avatar     Avatar    @relation(fields: [avatarId], references: [id], onDelete: Cascade)
+  sourceCode ClaimCode? @relation("UserAvatarSourceCode", fields: [sourceCodeId], references: [id])
 
   @@unique([userId, avatarId])
 }

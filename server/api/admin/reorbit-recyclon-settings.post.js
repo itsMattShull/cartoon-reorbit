@@ -100,6 +100,7 @@ export default defineEventHandler(async (event) => {
     perDonationRewardAmount: updated.perDonationRewardAmount,
     emptyCooldownSeconds: updated.emptyCooldownSeconds,
     recycleSoundPath: updated.recycleSoundPath || null,
+    emptySoundPath: updated.emptySoundPath || null,
     circulationFloor: updated.circulationFloor,
     recyclonCMoonPointsCountTowardPrestige: updated.recyclonCMoonPointsCountTowardPrestige
   }

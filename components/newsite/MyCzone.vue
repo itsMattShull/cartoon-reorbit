@@ -2170,8 +2170,11 @@ async function emptyRecyclon() {
   if (emptyPending.value) return
   emptyPending.value = true
   try {
-    await $fetch('/api/czone/recyclon/empty', { method: 'POST' })
+    const res = await $fetch('/api/czone/recyclon/empty', { method: 'POST' })
     showSearchToast('Emptied! ♻️')
+    if (res?.soundPath) {
+      try { new Audio(res.soundPath).play().catch(() => {}) } catch {}
+    }
     await loadZone(viewedUsername.value, { keepActiveZone: true })
   } catch (err) {
     showSearchToast(err?.data?.statusMessage || err?.statusMessage || 'Could not empty.', 'error')

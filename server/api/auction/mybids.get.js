@@ -75,6 +75,10 @@ function sortMyBids(items, sortKey, now) {
       return sorted.sort((a, b) => new Date(a.endAt) - new Date(b.endAt))
     case 'endNewest':
       return sorted.sort((a, b) => new Date(b.endAt) - new Date(a.endAt))
+    case 'releaseDateOldest':
+      return sorted.sort((a, b) => (a.releaseDate ? new Date(a.releaseDate).getTime() : 0) - (b.releaseDate ? new Date(b.releaseDate).getTime() : 0))
+    case 'releaseDateNewest':
+      return sorted.sort((a, b) => (b.releaseDate ? new Date(b.releaseDate).getTime() : 0) - (a.releaseDate ? new Date(a.releaseDate).getTime() : 0))
     case 'biggestBid':
       return sorted.sort((a, b) => {
         const aBid = a.myBid ?? Number.NEGATIVE_INFINITY
@@ -136,7 +140,7 @@ export default defineEventHandler(async (event) => {
   const notGtoonsOnly = isTruthy(query.notGtoon)
   const cMoonFilter = typeof query.cMoon === 'string' ? query.cMoon.trim() : ''
   const sortKey = typeof query.sort === 'string' ? query.sort : 'recentDesc'
-  const validSorts = ['recentDesc', 'recentAsc', 'endOldest', 'endNewest', 'biggestBid', 'recentlyWon', 'recentlyLost']
+  const validSorts = ['recentDesc', 'recentAsc', 'endOldest', 'endNewest', 'releaseDateOldest', 'releaseDateNewest', 'biggestBid', 'recentlyWon', 'recentlyLost']
   const effectiveSort = validSorts.includes(sortKey) ? sortKey : 'recentDesc'
 
   let wishlistSet = null
@@ -231,6 +235,7 @@ export default defineEventHandler(async (event) => {
       set: a.userCtoon?.ctoon?.set ?? null,
       cMoon: a.userCtoon?.ctoon?.cMoon ?? null,
       series: a.userCtoon?.ctoon?.series ?? null,
+      releaseDate: a.userCtoon?.ctoon?.releaseDate ?? null,
       rarity: a.userCtoon?.ctoon?.rarity ?? null,
       isGtoon: a.userCtoon?.ctoon?.isGtoon ?? false,
       cost: a.userCtoon?.ctoon?.cost ?? null,

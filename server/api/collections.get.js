@@ -6,6 +6,7 @@ import { ensureEconomyDataFresh } from '@/server/utils/economyFreshness'
 import { getDailyReferenceValues, MAX_WORTH_CTOON_TYPES } from '@/server/utils/collectionWorth'
 import { MIN_SAMPLE_SIZE } from '@/server/utils/economyValuation'
 import { ogGtoonDisplay } from '~/server/utils/ogGtoonDisplay'
+import { isRecycleEligible, DEFAULT_RECYCLON_CIRCULATION_FLOOR } from '@/server/utils/recyclonRecycle'
 
 export default defineEventHandler(async (event) => {
   // auth
@@ -71,6 +72,15 @@ export default defineEventHandler(async (event) => {
     : []
   const holidaySet = new Set(holidayRows.map(r => r.ctoonId))
 
+  // Same composite definition server/api/ctoon/modal.get.js's own canRecycle uses, so the
+  // "Recycle-eligible only" collection filter and the info card's actual Recycle button never
+  // disagree about which copies currently qualify.
+  const recyclonConfig = await prisma.reOrbitRecyclonConfig.findUnique({
+    where: { id: 'singleton' },
+    select: { circulationFloor: true }
+  })
+  const circulationFloor = recyclonConfig?.circulationFloor ?? DEFAULT_RECYCLON_CIRCULATION_FLOOR
+
   // Sort-by-Price on My Collection uses the same "avg auction sale, falling
   // back to cMart/face price on a thin sample" metric as the page's Worth
   // badge (server/utils/collectionWorth.js) instead of the flat cMart price
@@ -132,6 +142,12 @@ export default defineEventHandler(async (event) => {
     const auctionPriced = !!auctionRef && auctionRef.pricedVolume >= MIN_SAMPLE_SIZE && auctionRef.avgPrice != null
     const avgAuctionSalePrice = auctionPriced ? auctionRef.avgPrice : uc.ctoon.price
 
+    const isLocked = isLockedCopy(uc)
+    // Mirrors server/api/ctoon/modal.get.js's own canRecycle exactly — a best-effort "could this
+    // be recycled right now" hint, not the final say (recycle.post.js still re-checks active
+    // auctions/pending trades/tournament-deck freezes at the moment of the actual recycle).
+    const canRecycle = !uc.burnedAt && !isLocked && isRecycleEligible(uc.ctoon, circulationFloor)
+
     return {
     id: uc.id,
     userId: uc.userId,
@@ -157,7 +173,8 @@ export default defineEventHandler(async (event) => {
     isHolidayItem: holidaySet.has(uc.ctoonId),
     // Every row here belongs to the caller (the query is scoped userId: me.id),
     // so the honest flag is the caller's own data rather than a disclosure.
-    isLocked: isLockedCopy(uc),
+    isLocked,
+    canRecycle,
     isSecondEdition: uc.ctoon.isSecondEdition,
     secondEditionOverlayX: uc.ctoon.secondEditionOverlayX,
     secondEditionOverlayY: uc.ctoon.secondEditionOverlayY,

@@ -141,6 +141,7 @@ export const ADMIN_SECTIONS = [
   S('lottoLogs', 'Lotto Logs', 'logs', nu('AdminLottoLogs')),
   S('winWheelLogs', 'Win Wheel Logs', 'logs', nu('AdminWinWheelLogs')),
   S('scavengerLogs', 'Scavenger Logs', 'logs', nu('AdminScavengerLogs')),
+  S('recyclonLogs', 'Recyclon Recycle Logs', 'logs', nu('AdminRecyclonLogs')),
   S('adminChanges', 'Admin Changes', 'logs', legacy('AdminLegacyAdminChanges'), { sensitive: true, desc: 'Audit trail of every admin action' }),
 
   // ── System ──────────────────────────────────────────────────

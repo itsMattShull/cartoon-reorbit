@@ -241,7 +241,7 @@ test('the isSubAdmin data migration grants exactly the standard preset', () => {
   // The migration is a snapshot of the preset on the day it was written. Tools retired since
   // are dropped on read (cleanAdminPermissions), and tools added since are not back-granted.
   const RETIRED_SINCE = ['monsters', 'monsterBattleLogs']
-  const ADDED_SINCE = ['retention', 'ogGtoonTournaments', 'cMoonEnemyAnalytics', 'cMoonBattleUpgrades', 'cMoonPvp', 'cMoonEnemyMaps', 'myOrbitTiles', 'myOrbitFurniture', 'myOrbitRooms', 'myOrbitModeration', 'handicapRedeems', 'dailyStreak', 'ogGtoonsLogs', 'reorbitRoundUp', 'reorbitRecyclon']
+  const ADDED_SINCE = ['retention', 'ogGtoonTournaments', 'cMoonEnemyAnalytics', 'cMoonBattleUpgrades', 'cMoonPvp', 'cMoonEnemyMaps', 'myOrbitTiles', 'myOrbitFurniture', 'myOrbitRooms', 'myOrbitModeration', 'handicapRedeems', 'dailyStreak', 'ogGtoonsLogs', 'reorbitRoundUp', 'reorbitRecyclon', 'recyclonLogs']
   assert.deepEqual(
     fromSql.filter(k => !RETIRED_SINCE.includes(k)),
     ADMIN_PERMISSION_PRESETS.find(p => p.id === 'standard').perms.filter(k => !ADDED_SINCE.includes(k))
@@ -300,4 +300,37 @@ test('global config: read for any tool that uses it, write only with Global Sett
   assert.equal(adminScopeDenial(sub('games'), '/api/admin/global-config', 'GET'), null)
   assert.notEqual(adminScopeDenial(sub('games'), '/api/admin/global-config', 'POST'), null)
   assert.equal(adminScopeDenial(sub('globalSettings'), '/api/admin/global-config', 'POST'), null)
+})
+
+test('avatars: shared read for every reward picker that lists the catalog, upload limited to cMoon (its own upload UI)', () => {
+  // GET is the shared reward-picker list — cMoon/cMoonEnemies/cMoonPvp/reorbitRecyclon all read it.
+  for (const perm of ['cMoon', 'cMoonEnemies', 'cMoonPvp', 'reorbitRecyclon']) {
+    assert.equal(adminScopeDenial(sub(perm), '/api/admin/avatars', 'GET'), null, `${perm} should read the avatar catalog`)
+  }
+  // POST creates a new catalog row, visible to every one of those pickers — only the tool with
+  // real upload UI for it (AdminCMoon.vue's affinity-level reward editor) may call it; a
+  // sub-admin granted only, say, reorbitRecyclon or cMoonPvp must not be able to inject an
+  // avatar into every other tool's reward picker by hitting the endpoint directly.
+  assert.equal(adminScopeDenial(sub('cMoon'), '/api/admin/avatars', 'POST'), null)
+  for (const perm of ['cMoonEnemies', 'cMoonPvp', 'reorbitRecyclon']) {
+    assert.notEqual(adminScopeDenial(sub(perm), '/api/admin/avatars', 'POST'), null, `${perm} must not be able to upload a new avatar`)
+  }
+})
+
+test('backgrounds: shared read for every tool that lists the catalog, writes limited to the backgrounds tool (its own catalog UI)', () => {
+  // GET is the shared reward/picker list — all 6 ADMIN_API_SEGMENT_PERMS.backgrounds perms read it.
+  for (const perm of ['backgrounds', 'czoneSearch', 'cMoon', 'cMoonEnemies', 'achievements', 'reorbitRecyclon']) {
+    assert.equal(adminScopeDenial(sub(perm), '/api/admin/backgrounds', 'GET'), null, `${perm} should read the background catalog`)
+  }
+  // POST/PATCH/DELETE manage the catalog itself, only exposed in AdminLegacyBackgrounds.vue
+  // (gated on the `backgrounds` perm) — a sub-admin granted only, say, achievements or
+  // czoneSearch must not be able to create, edit or delete catalog backgrounds (including
+  // OFFICIAL_ONLY ones, which auto-grant to the Official account) by hitting the endpoint
+  // directly.
+  assert.equal(adminScopeDenial(sub('backgrounds'), '/api/admin/backgrounds', 'POST'), null)
+  assert.equal(adminScopeDenial(sub('backgrounds'), '/api/admin/backgrounds/some-id', 'DELETE'), null)
+  for (const perm of ['czoneSearch', 'cMoon', 'cMoonEnemies', 'achievements', 'reorbitRecyclon']) {
+    assert.notEqual(adminScopeDenial(sub(perm), '/api/admin/backgrounds', 'POST'), null, `${perm} must not be able to create a background`)
+    assert.notEqual(adminScopeDenial(sub(perm), '/api/admin/backgrounds/some-id', 'DELETE'), null, `${perm} must not be able to delete a background`)
+  }
 })

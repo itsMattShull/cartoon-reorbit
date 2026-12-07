@@ -83,6 +83,10 @@ function sortMyAuctions(items, sort) {
       return list.sort((a, b) => new Date(a.endAt) - new Date(b.endAt))
     case 'endNewest':
       return list.sort((a, b) => new Date(b.endAt) - new Date(a.endAt))
+    case 'releaseDateOldest':
+      return list.sort((a, b) => (a?.releaseDate ? new Date(a.releaseDate).getTime() : 0) - (b?.releaseDate ? new Date(b.releaseDate).getTime() : 0))
+    case 'releaseDateNewest':
+      return list.sort((a, b) => (b?.releaseDate ? new Date(b.releaseDate).getTime() : 0) - (a?.releaseDate ? new Date(a.releaseDate).getTime() : 0))
     case 'endAsc':
     default: {
       const now = Date.now()
@@ -166,6 +170,7 @@ export default defineEventHandler(async (event) => {
               rarity: true,
               series: true,
               set: true,
+              releaseDate: true,
               isGtoon: true,
               cost: true,
               power: true,
@@ -236,6 +241,7 @@ export default defineEventHandler(async (event) => {
     set:              a.userCtoon?.ctoon?.set ?? null,
     cMoon:            a.userCtoon?.ctoon?.cMoon ?? null,
     series:           a.userCtoon?.ctoon?.series ?? null,
+    releaseDate:      a.userCtoon?.ctoon?.releaseDate ?? null,
     rarity:           a.userCtoon?.ctoon?.rarity ?? null,
     isGtoon:          a.userCtoon?.ctoon?.isGtoon ?? false,
     cost:             a.userCtoon?.ctoon?.cost ?? null,
