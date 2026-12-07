@@ -268,7 +268,14 @@ export const ADMIN_API_SEGMENT_PERMS = {
 // running Manage Games can read the global config but not rewrite it). Reads use the table above.
 const WRITE_ONLY_PERMS = {
   'global-config': ['globalSettings'],
-  'rarity-defaults': ['globalSettings']
+  'rarity-defaults': ['globalSettings'],
+  // GET /api/admin/avatars is shared read access for every reward picker that lists the
+  // catalog (cMoon affinity/PvP/enemy, Recyclon donation rewards — see ADMIN_API_SEGMENT_PERMS
+  // above), but POST creates a new catalog row and should stay limited to the one tool that
+  // actually has upload UI for it (AdminCMoon.vue's affinity-level reward editor) — otherwise a
+  // sub-admin granted only, say, reorbitRecyclon or cMoonPvp could call this endpoint directly
+  // and inject a NORMAL-visibility avatar into every other tool's reward picker.
+  avatars: ['cMoon']
 }
 
 const READ_METHODS = new Set(['GET', 'HEAD'])

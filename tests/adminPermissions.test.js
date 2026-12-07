@@ -301,3 +301,18 @@ test('global config: read for any tool that uses it, write only with Global Sett
   assert.notEqual(adminScopeDenial(sub('games'), '/api/admin/global-config', 'POST'), null)
   assert.equal(adminScopeDenial(sub('globalSettings'), '/api/admin/global-config', 'POST'), null)
 })
+
+test('avatars: shared read for every reward picker that lists the catalog, upload limited to cMoon (its own upload UI)', () => {
+  // GET is the shared reward-picker list — cMoon/cMoonEnemies/cMoonPvp/reorbitRecyclon all read it.
+  for (const perm of ['cMoon', 'cMoonEnemies', 'cMoonPvp', 'reorbitRecyclon']) {
+    assert.equal(adminScopeDenial(sub(perm), '/api/admin/avatars', 'GET'), null, `${perm} should read the avatar catalog`)
+  }
+  // POST creates a new catalog row, visible to every one of those pickers — only the tool with
+  // real upload UI for it (AdminCMoon.vue's affinity-level reward editor) may call it; a
+  // sub-admin granted only, say, reorbitRecyclon or cMoonPvp must not be able to inject an
+  // avatar into every other tool's reward picker by hitting the endpoint directly.
+  assert.equal(adminScopeDenial(sub('cMoon'), '/api/admin/avatars', 'POST'), null)
+  for (const perm of ['cMoonEnemies', 'cMoonPvp', 'reorbitRecyclon']) {
+    assert.notEqual(adminScopeDenial(sub(perm), '/api/admin/avatars', 'POST'), null, `${perm} must not be able to upload a new avatar`)
+  }
+})

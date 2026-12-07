@@ -59,9 +59,13 @@ function buildSortOrder(sort) {
     case 'endNewest':
       return [{ endAt: 'desc' }, { id: 'desc' }]
     case 'releaseDateOldest':
-      return [{ userCtoon: { ctoon: { releaseDate: 'asc' } } }, { id: 'desc' }]
+      // Explicit nulls placement, matching the epoch-0-as-oldest convention the JS-side sorts in
+      // my-auctions.get.js/auction/mybids.get.js/AuctionHouse.vue use for the same option — a
+      // cToon with no releaseDate counts as the oldest, so it sorts first here too (Postgres's
+      // own default would otherwise put it LAST on asc, the opposite end from those other tabs).
+      return [{ userCtoon: { ctoon: { releaseDate: { sort: 'asc', nulls: 'first' } } } }, { id: 'desc' }]
     case 'releaseDateNewest':
-      return [{ userCtoon: { ctoon: { releaseDate: 'desc' } } }, { id: 'desc' }]
+      return [{ userCtoon: { ctoon: { releaseDate: { sort: 'desc', nulls: 'last' } } } }, { id: 'desc' }]
     default:
       return [{ endAt: 'asc' }, { id: 'desc' }]
   }

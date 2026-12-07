@@ -165,7 +165,12 @@ const TAB_ORDER = ['ctoons', 'og', 'packs']
 function resolveTab (q) { return TAB_ORDER.includes(q) ? q : 'ctoons' }
 const tab = useState('myCollectionTab', () => 'ctoons')
 tab.value = resolveTab(route.query.tab)
-watch(() => route.query.tab, (t) => { tab.value = resolveTab(t) })
+watch(() => route.query.tab, (t) => {
+  const resolved = resolveTab(t)
+  if (resolved === tab.value) return
+  tab.value = resolved
+  currentPage.value = 1
+})
 
 const packsSummary = useState('myPacksSummary', () => ({ total: 0, byPack: [] }))
 const packCount = computed(() => packsSummary.value?.total || 0)
@@ -173,6 +178,7 @@ const packCount = computed(() => packsSummary.value?.total || 0)
 function setTab (t) {
   if (tab.value === t) return
   tab.value = t
+  currentPage.value = 1
   router.replace({ query: { ...route.query, tab: t === 'ctoons' ? undefined : t } })
 }
 function onTabKeydown (e) {
