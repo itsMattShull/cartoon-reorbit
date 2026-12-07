@@ -316,3 +316,21 @@ test('avatars: shared read for every reward picker that lists the catalog, uploa
     assert.notEqual(adminScopeDenial(sub(perm), '/api/admin/avatars', 'POST'), null, `${perm} must not be able to upload a new avatar`)
   }
 })
+
+test('backgrounds: shared read for every tool that lists the catalog, writes limited to the backgrounds tool (its own catalog UI)', () => {
+  // GET is the shared reward/picker list — all 6 ADMIN_API_SEGMENT_PERMS.backgrounds perms read it.
+  for (const perm of ['backgrounds', 'czoneSearch', 'cMoon', 'cMoonEnemies', 'achievements', 'reorbitRecyclon']) {
+    assert.equal(adminScopeDenial(sub(perm), '/api/admin/backgrounds', 'GET'), null, `${perm} should read the background catalog`)
+  }
+  // POST/PATCH/DELETE manage the catalog itself, only exposed in AdminLegacyBackgrounds.vue
+  // (gated on the `backgrounds` perm) — a sub-admin granted only, say, achievements or
+  // czoneSearch must not be able to create, edit or delete catalog backgrounds (including
+  // OFFICIAL_ONLY ones, which auto-grant to the Official account) by hitting the endpoint
+  // directly.
+  assert.equal(adminScopeDenial(sub('backgrounds'), '/api/admin/backgrounds', 'POST'), null)
+  assert.equal(adminScopeDenial(sub('backgrounds'), '/api/admin/backgrounds/some-id', 'DELETE'), null)
+  for (const perm of ['czoneSearch', 'cMoon', 'cMoonEnemies', 'achievements', 'reorbitRecyclon']) {
+    assert.notEqual(adminScopeDenial(sub(perm), '/api/admin/backgrounds', 'POST'), null, `${perm} must not be able to create a background`)
+    assert.notEqual(adminScopeDenial(sub(perm), '/api/admin/backgrounds/some-id', 'DELETE'), null, `${perm} must not be able to delete a background`)
+  }
+})

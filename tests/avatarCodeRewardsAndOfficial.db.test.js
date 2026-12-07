@@ -11,10 +11,10 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFile, unlink, mkdir } from 'node:fs/promises'
 import path from 'node:path'
-import { skipUnlessDb, boot, mkUser, startApi } from './helpers/dbKit.js'
+import { skipUnlessDb, boot, mkUser, mkCtoon, startApi } from './helpers/dbKit.js'
 
 const run = skipUnlessDb ? test.skip : test
-let prisma, api, official, TINY_PNG
+let prisma, api, official, TINY_PNG, mintQueue, worker
 const prevOfficialUsername = process.env.OFFICIAL_USERNAME
 const rand = () => randomUUID().slice(0, 8)
 
@@ -29,10 +29,22 @@ function mkAvatar(prisma, over = {}) {
   })
 }
 
-async function mkCode({ maxClaims = 100, avatarIds = [] } = {}) {
+function mkBackground(prisma, over = {}) {
+  const t = rand()
+  return prisma.background.create({
+    data: { filename: `test-bg-${t}.png`, imagePath: `/backgrounds/test-bg-${t}.png`, width: 256, height: 256, mimeType: 'image/png', ...over }
+  })
+}
+
+async function mkCode({ maxClaims = 100, avatarIds = [], backgroundIds = [], ctoonIds = [] } = {}) {
   const code = `AV${rand()}`
   await prisma.claimCode.create({
-    data: { code, maxClaims, rewards: { create: [{ points: 0, avatars: { create: avatarIds.map(avatarId => ({ avatarId })) } }] } }
+    data: { code, maxClaims, rewards: { create: [{
+      points: 0,
+      avatars: { create: avatarIds.map(avatarId => ({ avatarId })) },
+      backgrounds: { create: backgroundIds.map(backgroundId => ({ backgroundId })) },
+      ...(ctoonIds.length ? { ctoons: { create: ctoonIds.map(id => ({ ctoonId: id, quantity: 1 })) } } : {})
+    }] } }
   })
   return code
 }
@@ -41,6 +53,14 @@ before(async () => {
   if (skipUnlessDb) return
   process.env.OFFICIAL_USERNAME = `CartoonReOrbitOfficial_${rand()}`
   ;({ prisma } = await boot())
+  ;({ mintQueue } = await import('../server/utils/queues.js'))
+  const { processMintJob } = await import('../server/utils/mintCtoon.js')
+  const { Worker } = await import('bullmq')
+  // A real mint worker, as in production, so a code that also mints cToons (used below to test
+  // the mint-failure rollback path) actually runs end to end instead of hanging on the queue wait.
+  worker = new Worker(mintQueue.name, job => processMintJob(job, prisma), {
+    connection: { host: process.env.REDIS_HOST, port: Number(process.env.REDIS_PORT) }
+  })
   const redeemHandler = (await import('../server/api/redeem.post.js')).default
   const avatarsGet = (await import('../server/api/admin/avatars.get.js')).default
   const avatarsPost = (await import('../server/api/admin/avatars.post.js')).default
@@ -64,7 +84,8 @@ before(async () => {
 })
 after(async () => {
   await api?.close()
-  if (!skipUnlessDb) await prisma.$disconnect()
+  await worker?.close()
+  if (!skipUnlessDb) { await mintQueue.obliterate({ force: true }); await mintQueue.close(); await prisma.$disconnect() }
   process.env.OFFICIAL_USERNAME = prevOfficialUsername
 })
 
@@ -114,6 +135,39 @@ run('a code already redeemed cannot be redeemed again, and no second grant happe
   const second = await api.call('post', '/api/redeem', { userId: user.id, body: { code } })
   assert.equal(second.status, 400)
   assert.equal(await prisma.userAvatar.count({ where: { userId: user.id, avatarId: avatar.id } }), 1)
+})
+
+run('a code with both a background and an avatar reward grants both together', async () => {
+  const avatar = await mkAvatar(prisma)
+  const background = await mkBackground(prisma)
+  const code = await mkCode({ avatarIds: [avatar.id], backgroundIds: [background.id] })
+  const user = await mkUser(prisma)
+
+  const res = await api.call('post', '/api/redeem', { userId: user.id, body: { code } })
+  assert.equal(res.status, 200, JSON.stringify(res.body))
+  assert.equal(res.body.avatars.length, 1); assert.equal(res.body.avatars[0].id, avatar.id)
+  assert.equal(res.body.backgrounds.length, 1); assert.equal(res.body.backgrounds[0].id, background.id)
+  assert.ok(await prisma.userAvatar.findUnique({ where: { userId_avatarId: { userId: user.id, avatarId: avatar.id } } }))
+  assert.ok(await prisma.userBackground.findUnique({ where: { userId_backgroundId: { userId: user.id, backgroundId: background.id } } }))
+})
+
+run('a mint failure rolls back the avatar (and background) grant from the same claim, so a retry cannot double-grant', async () => {
+  const avatar = await mkAvatar(prisma)
+  const background = await mkBackground(prisma)
+  // An already-fully-minted, supply-1 cToon: the mint job fails deterministically (same trick
+  // tests/redeemPacks.db.test.js uses for its own mint-failure rollback test).
+  const holder = await mkUser(prisma)
+  const gone = await prisma.ctoon.create({ data: { name: `Gone ${rand()}`, type: 'Character', rarity: 'Common', assetPath: `/test/${rand()}.png`, price: 100, quantity: 1, initialQuantity: 1 } })
+  await prisma.userCtoon.create({ data: { userId: holder.id, ctoonId: gone.id, mintNumber: 1 } })
+
+  const user = await mkUser(prisma)
+  const code = await mkCode({ avatarIds: [avatar.id], backgroundIds: [background.id], ctoonIds: [gone.id] })
+  const res = await api.call('post', '/api/redeem', { userId: user.id, body: { code } })
+  assert.equal(res.status, 500, JSON.stringify(res.body))
+
+  assert.equal(await prisma.userAvatar.count({ where: { userId: user.id, avatarId: avatar.id } }), 0, 'avatar grant rolled back')
+  assert.equal(await prisma.userBackground.count({ where: { userId: user.id, backgroundId: background.id } }), 0, 'background grant rolled back')
+  assert.equal(await prisma.claim.count({ where: { userId: user.id } }), 0, 'claim rolled back so a retry is possible')
 })
 
 // ── Visibility toggle: NORMAL vs CODE_ONLY vs OFFICIAL_ONLY ────────────────────────────────
@@ -243,4 +297,56 @@ run('official-avatar-upload creates an OFFICIAL_ONLY avatar, auto-grants it, and
   assert.ok(!forOtherRewards.some(a => a.id === created.id))
 
   await unlink(path.resolve('public/avatars', body.avatar)).catch(() => {})
+})
+
+// ── Official account missing (never happens in production, but each endpoint has an explicit
+// branch for it — point OFFICIAL_USERNAME at a username with no matching User row) ───────────
+
+run('official-avatar GET returns an empty shell when the Official account does not exist', async () => {
+  const real = process.env.OFFICIAL_USERNAME
+  process.env.OFFICIAL_USERNAME = `nobody_${rand()}`
+  try {
+    const admin = await mkAdmin(prisma)
+    const res = await api.call('get', '/api/admin/reorbit-recyclon-official-avatar', { userId: admin.id })
+    assert.equal(res.status, 200)
+    assert.deepEqual(res.body, { current: null, available: [] })
+  } finally {
+    process.env.OFFICIAL_USERNAME = real
+  }
+})
+
+run('official-avatar POST rejects with 400 when the Official account does not exist', async () => {
+  const real = process.env.OFFICIAL_USERNAME
+  process.env.OFFICIAL_USERNAME = `nobody_${rand()}`
+  try {
+    const admin = await mkAdmin(prisma)
+    const freeFilename = `free-${rand()}.png`
+    await (await import('node:fs/promises')).writeFile(path.resolve('public/avatars', freeFilename), TINY_PNG)
+    try {
+      const res = await api.call('post', '/api/admin/reorbit-recyclon-official-avatar', { userId: admin.id, body: { avatar: freeFilename } })
+      assert.equal(res.status, 400)
+    } finally {
+      await unlink(path.resolve('public/avatars', freeFilename)).catch(() => {})
+    }
+  } finally {
+    process.env.OFFICIAL_USERNAME = real
+  }
+})
+
+run('official-avatar-upload rejects with 400 when the Official account does not exist (no catalog row is created)', async () => {
+  const real = process.env.OFFICIAL_USERNAME
+  process.env.OFFICIAL_USERNAME = `nobody_${rand()}`
+  try {
+    const admin = await mkAdmin(prisma)
+    const fd = new FormData()
+    fd.append('image', new Blob([TINY_PNG], { type: 'image/png' }), 'official.png')
+    const countBefore = await prisma.avatar.count()
+    const res = await fetch(`${api.base}/api/admin/reorbit-recyclon-official-avatar-upload`, {
+      method: 'POST', headers: { cookie: `testUser=${admin.id}` }, body: fd
+    })
+    assert.equal(res.status, 400)
+    assert.equal(await prisma.avatar.count(), countBefore, 'no Avatar row was created')
+  } finally {
+    process.env.OFFICIAL_USERNAME = real
+  }
 })

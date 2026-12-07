@@ -426,12 +426,14 @@ watch(recycleSignal, () => {
   allCtoons.value = allCtoons.value.filter(c => c.id !== id)
 })
 
+// "cToons" and "OG gToons" are mutually-exclusive slices of the same collection — same grid,
+// same filters/sort, same pagination, just partitioned on isOgGtoon — the same way Packs
+// already gets its own tab, just without needing a wholly separate component for it.
+const tabCtoons = computed(() => allCtoons.value.filter(c => tab.value === 'og' ? c.isOgGtoon : !c.isOgGtoon))
+
 const ctoons = computed(() => {
   const f = filter.value
-  // "cToons" and "OG gToons" are mutually-exclusive slices of the same collection — same grid,
-  // same filters/sort, same pagination, just partitioned on isOgGtoon — the same way Packs
-  // already gets its own tab, just without needing a wholly separate component for it.
-  let list = allCtoons.value.filter(c => tab.value === 'og' ? c.isOgGtoon : !c.isOgGtoon)
+  let list = tabCtoons.value
 
   if (f.duplicatesOnly)
     list = list.filter(c => duplicateIds.value.has(c.ctoonId))
@@ -526,7 +528,7 @@ const hasNarrowingFilters = computed(() => {
 
 // The count BEFORE this tab's own filters (but after the cToons/OG gToons split), so the
 // empty-state message can tell "you own none of this kind" apart from "your filters hid them all".
-const tabScopedCount = computed(() => allCtoons.value.filter(c => tab.value === 'og' ? c.isOgGtoon : !c.isOgGtoon).length)
+const tabScopedCount = computed(() => tabCtoons.value.length)
 
 const emptyMessage = computed(() => {
   const label = tab.value === 'og' ? 'OG gToons' : 'cToons'

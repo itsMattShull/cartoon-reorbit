@@ -275,7 +275,15 @@ const WRITE_ONLY_PERMS = {
   // actually has upload UI for it (AdminCMoon.vue's affinity-level reward editor) — otherwise a
   // sub-admin granted only, say, reorbitRecyclon or cMoonPvp could call this endpoint directly
   // and inject a NORMAL-visibility avatar into every other tool's reward picker.
-  avatars: ['cMoon']
+  avatars: ['cMoon'],
+  // Same shape as avatars above: GET /api/admin/backgrounds is shared read access for several
+  // tools' reward/picker UIs (ADMIN_API_SEGMENT_PERMS.backgrounds lists 6 perms), but create
+  // (POST), edit/replace-image (PATCH/POST under [id]) and delete (DELETE) manage the catalog
+  // itself and only have UI in AdminLegacyBackgrounds.vue (gated on the `backgrounds` perm) —
+  // without this, a sub-admin granted only, say, achievements or czoneSearch could call these
+  // endpoints directly to create/edit/delete catalog backgrounds, including OFFICIAL_ONLY ones
+  // that auto-grant to the Official account.
+  backgrounds: ['backgrounds']
 }
 
 const READ_METHODS = new Set(['GET', 'HEAD'])
