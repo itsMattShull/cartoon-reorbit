@@ -26,7 +26,7 @@ export const ADMIN_PERMISSION_KEYS = [
   'errorLogs', 'cronRunLogs', 'queueMonitor', 'authLogs', 'tradeLogs', 'auctionLogs',
   'ctoonOwnerLogs', 'czoneSearchLogs', 'pointLogs', 'cmoonPointLogs', 'cMoonBattleLogs',
   'achievementLogs', 'gtoonsClashLogs', 'ogGtoonsLogs', 'edRpsLogs', 'pokemonBattleLogs',
-  'lottoLogs', 'winWheelLogs', 'scavengerLogs', 'adminChanges',
+  'lottoLogs', 'winWheelLogs', 'scavengerLogs', 'recyclonLogs', 'adminChanges',
   'globalSettings', 'production'
 ]
 
@@ -122,6 +122,8 @@ export const ADMIN_API_SEGMENT_PERMS = {
   'daily-streak-rewards': ['dailyStreak'],
   'daily-streak-settings': ['dailyStreak'],
   'recyclon-donation-rewards': ['reorbitRecyclon'],
+  'recyclon-logs': ['recyclonLogs'],
+  'recyclon-logs-summary': ['recyclonLogs'],
   'reorbit-recyclon-bulk': ['reorbitRecyclon'],
   'reorbit-recyclon-empty-sound': ['reorbitRecyclon'],
   'reorbit-recyclon-official-avatar': ['reorbitRecyclon'],
@@ -425,7 +427,7 @@ export const ADMIN_PERMISSION_PRESETS = [
     perms: ['games', 'cMoon', 'cMoonJoinEffects', 'czoneEffects', 'cmoonChangeRequests', 'manageNavigation',
       'cMoonEnemies', 'cMoonEnemyMaps', 'cMoonPvp', 'cMoonBattleUpgrades', 'cMoonRiddles', 'cMoonHunts', 'lotto', 'dailyStreak', 'reorbitRecyclon', 'clashTournaments', 'ogGtoonTournaments', 'scavenger',
       'achievements', 'holidayEvents', 'achievementLogs', 'lottoLogs', 'winWheelLogs', 'scavengerLogs',
-      'cMoonBattleLogs', 'cMoonEnemyAnalytics']
+      'cMoonBattleLogs', 'cMoonEnemyAnalytics', 'recyclonLogs']
   },
   {
     id: 'logs',
@@ -433,6 +435,6 @@ export const ADMIN_PERMISSION_PRESETS = [
     perms: ['analytics', 'errorLogs', 'cronRunLogs', 'queueMonitor', 'tradeLogs', 'auctionLogs',
       'ctoonOwnerLogs', 'czoneSearchLogs', 'pointLogs', 'cmoonPointLogs', 'cMoonBattleLogs',
       'achievementLogs', 'gtoonsClashLogs', 'ogGtoonsLogs', 'edRpsLogs', 'pokemonBattleLogs',
-      'lottoLogs', 'winWheelLogs', 'scavengerLogs']
+      'lottoLogs', 'winWheelLogs', 'scavengerLogs', 'recyclonLogs']
   }
 ]
