@@ -334,3 +334,19 @@ test('backgrounds: shared read for every tool that lists the catalog, writes lim
     assert.notEqual(adminScopeDenial(sub(perm), '/api/admin/backgrounds/some-id', 'DELETE'), null, `${perm} must not be able to delete a background`)
   }
 })
+
+test('manage emails: its own tool, read access to the reward pickers only, never pack/background/cToon writes', () => {
+  assert.ok(ADMIN_PERMISSION_KEYS.includes('manageEmails'))
+  assert.ok(STANDARD_SUB_ADMIN_WITHHELD.includes('manageEmails'), 'mints reward codes, so withheld from the standard preset')
+  for (const path of ['/api/admin/email-campaigns', '/api/admin/email-campaigns/stats', '/api/admin/email-campaigns/WELCOME']) {
+    assert.equal(adminScopeDenial(sub('manageEmails'), path, 'PUT'), null, path)
+    assert.notEqual(adminScopeDenial(sub('analytics'), path, 'GET'), null, path)
+  }
+  for (const path of ['/api/admin/list-ctoons', '/api/admin/backgrounds', '/api/admin/packs']) {
+    assert.equal(adminScopeDenial(sub('manageEmails'), path, 'GET'), null, `${path} picker read`)
+  }
+  assert.notEqual(adminScopeDenial(sub('manageEmails'), '/api/admin/packs', 'POST'), null)
+  assert.notEqual(adminScopeDenial(sub('manageEmails'), '/api/admin/packs/some-id', 'PUT'), null)
+  assert.notEqual(adminScopeDenial(sub('manageEmails'), '/api/admin/backgrounds', 'POST'), null)
+  assert.equal(adminScopeDenial(sub('packs'), '/api/admin/packs', 'POST'), null)
+})

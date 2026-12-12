@@ -93,6 +93,8 @@ export const CRON_JOBS = [
     description: 'Recomputes Ctoon.czoneDisplayCount' },
   { name: 'syncWordleResultsDaily', tier: TIER_MAINTENANCE, pattern: '0 10 * * *', tz: CHI, intervalSec: DAY, catchUpAfterSec: 30 * 3600,
     description: 'Syncs Wordle crown results from Discord' },
+  { name: 'sendAutomatedEmails', tier: TIER_MAINTENANCE, pattern: '3-59/5 * * * *', intervalSec: 300, quiet: true,
+    description: 'Sends the automated welcome / join-Discord / come-back emails that are due (Manage Emails)' },
   { name: 'pruneCronRunLogs', tier: TIER_MAINTENANCE, pattern: '30 5 * * *', tz: CHI, intervalSec: DAY,
     description: 'Deletes old Cron Run Logs' },
 ]

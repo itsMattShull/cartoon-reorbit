@@ -1,0 +1,308 @@
+<template>
+  <div class="admin-manage-emails bg-gray-50 text-xs">
+    <div class="px-2 py-2 space-y-3">
+
+      <div v-if="loadError" class="p-2 rounded-md bg-red-50 border border-red-200 text-sm text-red-700">{{ loadError }}</div>
+      <div v-else-if="loading" class="text-sm text-gray-500 py-6 text-center">Loading…</div>
+
+      <template v-else-if="config">
+        <!-- Sending status -->
+        <div
+          v-if="!config.smtp.configured"
+          class="p-3 rounded-md bg-red-50 border border-red-200 text-sm text-red-700"
+        >
+          <strong>Email isn't set up yet.</strong> Add <code class="font-mono">SMTP_USER</code> and
+          <code class="font-mono">SMTP_PASS</code> (a Gmail App Password) to the server <code class="font-mono">.env</code>
+          — see <code class="font-mono">.env.template</code> — and restart. Nothing is sent until then.
+        </div>
+        <div v-else class="flex flex-wrap gap-2">
+          <div class="bg-green-50 border border-green-200 rounded-md px-3 py-1.5 text-[11px]">
+            <span class="text-gray-500">Sending from:</span>
+            <span class="font-semibold ml-1">{{ config.smtp.from }}</span>
+          </div>
+          <div class="bg-blue-50 border border-blue-200 rounded-md px-3 py-1.5 text-[11px]">
+            <span class="text-gray-500">Sent in the last 24h:</span>
+            <span class="font-semibold ml-1 tabular-nums">{{ config.sentLast24h }} / {{ config.dailyLimit }}</span>
+            <span class="text-gray-500 ml-1">(daily limit)</span>
+          </div>
+        </div>
+
+        <!-- Total stats -->
+        <section class="bg-white border rounded-lg shadow p-3">
+          <h2 class="text-sm font-semibold mb-2">All emails</h2>
+          <div v-if="stats" class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div class="p-3 bg-gray-50 border rounded-md text-center">
+              <div class="text-2xl font-semibold tabular-nums">{{ stats.total.sent }}</div>
+              <div class="text-[11px] text-gray-500">Emails sent</div>
+            </div>
+            <div class="p-3 bg-blue-50 border border-blue-200 rounded-md text-center">
+              <div class="text-2xl font-semibold tabular-nums">{{ stats.total.opened }}</div>
+              <div class="text-[11px] text-gray-500">Opened link <span v-if="stats.total.sent">· {{ pct(stats.total.opened, stats.total.sent) }}</span></div>
+            </div>
+            <div class="p-3 bg-green-50 border border-green-200 rounded-md text-center">
+              <div class="text-2xl font-semibold tabular-nums">{{ stats.total.redeemed }}</div>
+              <div class="text-[11px] text-gray-500">Redeemed code <span v-if="stats.total.sent">· {{ pct(stats.total.redeemed, stats.total.sent) }}</span></div>
+            </div>
+            <div class="p-3 bg-gray-50 border rounded-md text-center">
+              <div class="text-2xl font-semibold tabular-nums" :class="stats.total.failed ? 'text-red-600' : ''">{{ stats.total.failed }}</div>
+              <div class="text-[11px] text-gray-500">Failed<span v-if="stats.total.pending"> · {{ stats.total.pending }} waiting</span></div>
+            </div>
+          </div>
+          <p class="mt-2 text-[11px] text-gray-500">
+            Opened = followed a link in the email. Redeemed = redeemed that player's code after it was sent.
+          </p>
+        </section>
+
+        <!-- One card per email -->
+        <section
+          v-for="c in config.campaigns"
+          :key="c.type"
+          class="bg-white border rounded-lg shadow p-3"
+        >
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <h2 class="text-sm font-semibold">{{ c.label }}</h2>
+              <p class="text-[11px] text-gray-500 mt-0.5">{{ c.blurb }}</p>
+            </div>
+            <span
+              class="shrink-0 px-2 py-0.5 rounded text-[11px] font-medium"
+              :class="c.enabled ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-600'"
+            >{{ c.enabled ? 'On' : 'Off' }}</span>
+          </div>
+
+          <!-- This email's stats -->
+          <div v-if="stats" class="mt-2 flex flex-wrap gap-1.5 text-[11px]">
+            <span class="px-2 py-1 rounded bg-gray-50 border">Sent <strong class="tabular-nums">{{ stats.byType[c.type].sent }}</strong></span>
+            <span class="px-2 py-1 rounded bg-blue-50 border border-blue-200">Opened <strong class="tabular-nums">{{ stats.byType[c.type].opened }}</strong><template v-if="stats.byType[c.type].sent"> · {{ pct(stats.byType[c.type].opened, stats.byType[c.type].sent) }}</template></span>
+            <span class="px-2 py-1 rounded bg-green-50 border border-green-200">Redeemed <strong class="tabular-nums">{{ stats.byType[c.type].redeemed }}</strong><template v-if="stats.byType[c.type].sent"> · {{ pct(stats.byType[c.type].redeemed, stats.byType[c.type].sent) }}</template></span>
+            <span v-if="c.discordCta" class="px-2 py-1 rounded bg-indigo-50 border border-indigo-200">Clicked Join Discord <strong class="tabular-nums">{{ stats.byType[c.type].discordClicks }}</strong></span>
+            <span v-if="c.type === 'DISCORD_REMINDER'" class="px-2 py-1 rounded bg-indigo-50 border border-indigo-200">Now in Discord <strong class="tabular-nums">{{ stats.byType[c.type].inDiscord }}</strong></span>
+            <span v-if="stats.byType[c.type].failed" class="px-2 py-1 rounded bg-red-50 border border-red-200 text-red-700">Failed <strong class="tabular-nums">{{ stats.byType[c.type].failed }}</strong></span>
+          </div>
+
+          <div v-if="drafts[c.type]" class="mt-3 space-y-3">
+            <label class="flex items-center gap-2 text-sm">
+              <input v-model="drafts[c.type].enabled" type="checkbox" class="h-4 w-4" />
+              <span class="font-medium">Send this email automatically</span>
+            </label>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-[11px] font-medium text-gray-700">{{ c.delayLabel }}</label>
+                <div class="mt-1 flex items-center gap-2">
+                  <input
+                    v-model.number="drafts[c.type].delayValue"
+                    type="number" :min="c.delayMin" :max="c.delayMax" inputmode="numeric"
+                    class="w-24 border rounded-md px-2 py-2 text-base"
+                  />
+                  <span class="text-sm text-gray-600">{{ c.delayUnit }}</span>
+                </div>
+              </div>
+              <div>
+                <label class="block text-[11px] font-medium text-gray-700">Each player's code stays valid for</label>
+                <div class="mt-1 flex items-center gap-2">
+                  <input
+                    v-model.number="drafts[c.type].codeValidDays"
+                    type="number" min="1" max="365" inputmode="numeric"
+                    class="w-24 border rounded-md px-2 py-2 text-base"
+                  />
+                  <span class="text-sm text-gray-600">days</span>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <h3 class="text-xs font-semibold">What the one-off code gives the player</h3>
+              <p class="text-[11px] text-gray-500 mb-1">Every email creates a fresh single-use code with these rewards.</p>
+              <AchievementRewardBundleEditor
+                :model-value="drafts[c.type].rewards"
+                :ctoons="ctoons"
+                :backgrounds="backgrounds"
+                :packs="packs"
+              />
+            </div>
+
+            <!-- Context notes -->
+            <div class="text-[11px] text-gray-600 space-y-1">
+              <p v-if="c.type === 'WINBACK'">
+                <strong class="tabular-nums">{{ c.dueNow }}</strong> player{{ c.dueNow === 1 ? ' is' : 's are' }} inactive long enough to be emailed right now. They're
+                sent gradually — at most {{ config.dailyLimit }} a day, most recently active first — and only players still in the Discord server are included.
+              </p>
+              <p v-else>
+                <strong class="tabular-nums">{{ c.dueNow }}</strong> player{{ c.dueNow === 1 ? ' is' : 's are' }} due this email right now.
+                Only players whose send time falls <em>after</em> this is switched on are emailed, so turning it on never emails your existing players.
+                <template v-if="c.enabled && c.enabledAt"> Switched on {{ formatDate(c.enabledAt) }}.</template>
+              </p>
+              <p v-if="c.type === 'DISCORD_REMINDER'">Only players who aren't in the Discord server are emailed. Players who joined the server by then are skipped.</p>
+              <p v-if="c.discordCta && !config.discordInviteConfigured" :class="c.type === 'DISCORD_REMINDER' ? 'text-red-700' : 'text-amber-700'">
+                <code class="font-mono">DISCORD_INVITE</code> isn't set on the server, so
+                <template v-if="c.type === 'DISCORD_REMINDER'">this email won't be sent until it is.</template>
+                <template v-else>the "Join our Discord" button is left out of this email.</template>
+              </p>
+              <p v-if="c.rewardsProblem" class="text-red-700">{{ c.rewardsProblem }} — this email won't send until you fix the rewards and save.</p>
+            </div>
+
+            <div v-if="msgs[c.type]" class="text-sm" :class="msgs[c.type].kind === 'ok' ? 'text-green-700' : 'text-red-600'">{{ msgs[c.type].text }}</div>
+
+            <div class="flex flex-wrap items-center gap-2 [&>button]:flex-1 sm:[&>button]:flex-none">
+              <button
+                class="px-4 py-2 sm:px-3 sm:py-1 text-sm rounded-md text-white"
+                :class="busy[c.type] ? 'bg-blue-300 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700'"
+                :disabled="!!busy[c.type]"
+                @click="save(c.type)"
+              >{{ busy[c.type] === 'save' ? 'Saving…' : 'Save' }}</button>
+              <button
+                class="px-4 py-2 sm:px-3 sm:py-1 text-sm border rounded-md bg-white hover:bg-gray-50"
+                :disabled="!!busy[c.type] || !config.smtp.configured"
+                :title="config.smtp.configured ? 'Emails a sample to your own address using the saved settings' : 'Set up SMTP first'"
+                @click="sendTest(c.type)"
+              >{{ busy[c.type] === 'test' ? 'Sending…' : 'Send me a test' }}</button>
+              <span v-if="isDirty(c.type)" class="text-[11px] text-amber-700">Unsaved changes</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Recent -->
+        <section class="bg-white border rounded-lg shadow p-3">
+          <div class="flex items-center justify-between gap-2 mb-2">
+            <h2 class="text-sm font-semibold">Recently sent</h2>
+            <select v-model="recentType" class="px-1.5 py-1 text-xs border rounded-md" @change="loadStats">
+              <option value="">All emails</option>
+              <option v-for="c in config.campaigns" :key="c.type" :value="c.type">{{ c.label }}</option>
+            </select>
+          </div>
+          <div v-if="!stats?.recent.length" class="text-sm text-gray-500 py-3 text-center">Nothing has been sent yet.</div>
+          <ul v-else class="divide-y border rounded-md">
+            <li v-for="r in stats.recent" :key="r.id" class="flex items-center justify-between gap-2 px-3 py-2 text-sm">
+              <div class="min-w-0">
+                <div class="font-medium truncate">{{ r.username }}</div>
+                <div class="text-[11px] text-gray-500 truncate">
+                  {{ labelFor(r.type) }} • {{ formatDate(r.at) }} • <span class="font-mono">{{ r.code }}</span>
+                </div>
+                <div v-if="r.reason" class="text-[11px] text-red-600 truncate" :title="r.reason">{{ r.reason }}</div>
+              </div>
+              <span class="shrink-0 px-2 py-0.5 rounded text-[11px] font-medium" :class="statusClass(r.status)">{{ r.status }}</span>
+            </li>
+          </ul>
+        </section>
+      </template>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { ref, reactive, onMounted } from 'vue'
+import AchievementRewardBundleEditor from '@/components/newsite/admin/legacy/AchievementRewardBundleEditor.vue'
+
+const loading = ref(true)
+const loadError = ref('')
+const config = ref(null)
+const stats = ref(null)
+const recentType = ref('')
+
+const drafts = reactive({})   // type -> editable copy of the saved settings
+const saved = reactive({})    // type -> JSON of what is saved, to flag unsaved edits
+const msgs = reactive({})
+const busy = reactive({})
+
+// Pickers for the reward editor (same endpoints the Achievements reward editor uses).
+const ctoons = ref([])
+const backgrounds = ref([])
+const packs = ref([])
+
+const errText = (e, fallback) => e?.data?.statusMessage || e?.message || fallback
+const pct = (n, of) => (of ? `${Math.round((n / of) * 100)}%` : '—')
+const labelFor = type => config.value?.campaigns.find(c => c.type === type)?.label || type
+const formatDate = dt => (dt ? new Date(dt).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—')
+const statusClass = (s) => ({
+  Redeemed: 'bg-green-100 text-green-800',
+  Opened: 'bg-blue-100 text-blue-800',
+  Sent: 'bg-gray-100 text-gray-700',
+  Pending: 'bg-amber-100 text-amber-800',
+  Failed: 'bg-red-100 text-red-800'
+}[s] || 'bg-gray-100 text-gray-700')
+
+function snapshot(d) {
+  return JSON.stringify({ enabled: d.enabled, delayValue: d.delayValue, codeValidDays: d.codeValidDays, rewards: d.rewards })
+}
+const isDirty = type => !!drafts[type] && snapshot(drafts[type]) !== saved[type]
+
+function adoptConfig(res) {
+  config.value = res
+  for (const c of res.campaigns) {
+    drafts[c.type] = {
+      enabled: c.enabled,
+      delayValue: c.delayValue,
+      codeValidDays: c.codeValidDays,
+      rewards: {
+        points: c.rewards?.points || 0,
+        ctoons: [...(c.rewards?.ctoons || [])].map(x => ({ ...x })),
+        packs: [...(c.rewards?.packs || [])].map(x => ({ ...x })),
+        backgrounds: [...(c.rewards?.backgrounds || [])].map(x => ({ ...x }))
+      }
+    }
+    saved[c.type] = snapshot(drafts[c.type])
+  }
+}
+
+async function loadStats() {
+  try {
+    stats.value = await $fetch('/api/admin/email-campaigns/stats', { query: recentType.value ? { type: recentType.value } : {} })
+  } catch (e) {
+    loadError.value = errText(e, 'Failed to load stats.')
+  }
+}
+
+async function loadAll() {
+  try {
+    const [cfg, , ctoonRes, bgRes, packRes] = await Promise.all([
+      $fetch('/api/admin/email-campaigns'),
+      loadStats(),
+      $fetch('/api/admin/list-ctoons').catch(() => []),
+      $fetch('/api/admin/backgrounds').catch(() => []),
+      $fetch('/api/admin/packs', { query: { limit: 200 } }).catch(() => ({ items: [] }))
+    ])
+    adoptConfig(cfg)
+    ctoons.value = Array.isArray(ctoonRes) ? ctoonRes : []
+    backgrounds.value = Array.isArray(bgRes) ? bgRes : []
+    packs.value = packRes?.items || []
+  } catch (e) {
+    loadError.value = errText(e, 'Failed to load Manage Emails.')
+  } finally {
+    loading.value = false
+  }
+}
+
+async function save(type) {
+  busy[type] = 'save'
+  msgs[type] = null
+  const d = drafts[type]
+  try {
+    await $fetch(`/api/admin/email-campaigns/${type}`, {
+      method: 'PUT',
+      body: { enabled: d.enabled, delayValue: Number(d.delayValue), codeValidDays: Number(d.codeValidDays), rewards: d.rewards }
+    })
+    adoptConfig(await $fetch('/api/admin/email-campaigns'))
+    msgs[type] = { kind: 'ok', text: 'Saved.' }
+  } catch (e) {
+    msgs[type] = { kind: 'err', text: errText(e, 'Failed to save.') }
+  } finally {
+    busy[type] = null
+  }
+}
+
+async function sendTest(type) {
+  busy[type] = 'test'
+  msgs[type] = null
+  try {
+    await $fetch(`/api/admin/email-campaigns/${type}/test`, { method: 'POST' })
+    msgs[type] = { kind: 'ok', text: 'Test email sent to your address (it uses the saved settings).' }
+  } catch (e) {
+    msgs[type] = { kind: 'err', text: errText(e, 'Failed to send the test.') }
+  } finally {
+    busy[type] = null
+  }
+}
+
+onMounted(loadAll)
+</script>

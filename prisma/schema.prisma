@@ -802,6 +802,9 @@ model User {
   mainZoneIndex                     Int       @default(0)
   usernameChangedAt                 DateTime?
   vpnDetected                       Boolean   @default(false)
+  // Set when the player follows the unsubscribe link in an automated email (Manage Emails). Every
+  // automated campaign skips opted-out players; it never affects account notices or anything in-game.
+  emailOptOut                       Boolean   @default(false)
 
   // cMoon (faction) membership
   cMoonId                String?
@@ -1010,8 +1013,7 @@ model User {
   notifications               Notification[]
   claims                      Claim[]
   redeemAttemptLogs           RedeemAttemptLog[]
-  welcomeEmails               WelcomeEmail[]      @relation("WelcomeEmailUser")
-  welcomeEmailsSent           WelcomeEmail[]      @relation("WelcomeEmailSentBy")
+  automatedEmails             AutomatedEmail[]
   visits                      Visit[]
   points                      UserPoints?
   ctoons                      UserCtoon[]
@@ -1415,7 +1417,7 @@ model ClaimCode {
   userAvatarUnlocks     UserAvatar[]            @relation("UserAvatarSourceCode")
   handicapHolds         HandicapRedeemHold[]
   failedAttempts        RedeemAttemptLog[]
-  welcomeEmails         WelcomeEmail[]
+  automatedEmails       AutomatedEmail[]
 }
 
 model Claim {
@@ -1518,30 +1520,59 @@ model HandicapRedeemHold {
   @@index([codeId, status])
 }
 
-// One row per "Welcome to Cartoon ReOrbit" email an admin sends from Manage Users (see
-// server/api/admin/users/[id]/welcome-email.post.js). Only `sentAt` and `openedAt` are stored:
-// "Redeemed" is derived at read time from the Claim row for (userId, codeId) made on/after
-// `sentAt`, so redemption (server/utils/codeRedemption.js) never has to know this table exists.
-// `token` is the unguessable id in the email's tracked button link
-// (server/api/welcome-email/open/[token].get.js) — it stamps `openedAt` once, then redirects the
-// player to /redeem with the code filled in. `codeText` is a snapshot so the stats list still
-// reads correctly if the code is later removed (codeId then goes null).
-model WelcomeEmail {
-  id       String    @id @default(uuid())
-  userId   String
-  codeId   String?
-  codeText String
-  sentById String?
-  token    String    @unique
-  sentAt   DateTime  @default(now())
-  openedAt DateTime?
+// The automated emails sent from the admin "Manage Emails" page (see server/utils/emailCampaigns.js).
+enum EmailCampaignType {
+  WELCOME
+  DISCORD_REMINDER
+  WINBACK
+}
 
-  user   User       @relation("WelcomeEmailUser", fields: [userId], references: [id], onDelete: Cascade)
-  sentBy User?      @relation("WelcomeEmailSentBy", fields: [sentById], references: [id], onDelete: SetNull)
-  code   ClaimCode? @relation(fields: [codeId], references: [id], onDelete: SetNull)
+// One settings row per automated email type, created on first read of Manage Emails.
+//   delayValue    WELCOME: hours after the player joins · DISCORD_REMINDER: days after they join
+//                 without being in the Discord server · WINBACK: days since their last activity
+//   enabledAt     stamped each time the campaign is switched on. WELCOME / DISCORD_REMINDER only email
+//                 players whose send time falls after it, so switching one on never blasts the
+//                 existing player base.
+//   rewards       { points, ctoons:[{ctoonId,quantity}], packs:[{packId,quantity}],
+//                 backgrounds:[{backgroundId}] } — what every one-off code this campaign mints awards
+model EmailCampaign {
+  type          EmailCampaignType @id
+  enabled       Boolean           @default(false)
+  enabledAt     DateTime?
+  delayValue    Int
+  codeValidDays Int               @default(30)
+  rewards       Json              @default("{}")
+  updatedAt     DateTime          @updatedAt
+}
 
+// One row per automated email: the slot is claimed (with its one-off ClaimCode) just before sending,
+// `sentAt` is set once SMTP accepts it, and a failed send is retried a few times (attempts/failedAt).
+// "Redeemed" is derived at read time from the Claim for (userId, codeId) made on/after `sentAt`, so
+// redemption (server/utils/codeRedemption.js) never has to know this table exists. `token` is the
+// unguessable id in the email's tracked links (server/api/email/open/[token].get.js) and its
+// unsubscribe link. `codeText` is a snapshot so the stats list still reads correctly if the code is
+// later removed (codeId then goes null).
+model AutomatedEmail {
+  id               String            @id @default(uuid())
+  type             EmailCampaignType @default(WELCOME)
+  userId           String
+  codeId           String?
+  codeText         String
+  token            String            @unique
+  createdAt        DateTime          @default(now())
+  sentAt           DateTime?
+  attempts         Int               @default(0)
+  failedAt         DateTime?
+  failureReason    String?
+  openedAt         DateTime?
+  discordClickedAt DateTime?
+
+  user User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  code ClaimCode? @relation(fields: [codeId], references: [id], onDelete: SetNull)
+
+  @@index([type, sentAt])
+  @@index([userId, type])
   @@index([sentAt])
-  @@index([userId, codeId])
 }
 
 model ClaimCodeReward {

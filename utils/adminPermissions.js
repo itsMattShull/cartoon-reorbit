@@ -14,7 +14,7 @@
 // it is super-admin only and cannot be granted.
 export const ADMIN_PERMISSION_KEYS = [
   'analytics', 'collectionAnalytics', 'setAnalytics', 'packAnalytics', 'cMoonEnemyAnalytics', 'checkUserMints', 'retention',
-  'manageUsers', 'manageUserHp', 'manageCollection', 'cheatFinder', 'checkCheating', 'cheatingTool', 'handicapRedeems',
+  'manageUsers', 'manageEmails', 'manageUserHp', 'manageCollection', 'cheatFinder', 'checkCheating', 'cheatingTool', 'handicapRedeems',
   'suspiciousActivity', 'deviceFingerprints', 'vpn-queue', 'initiateTrade', 'tradeReversal', 'tradeAuctionBans', 'myOrbitModeration',
   'ctoons', 'ctoonsBulkUpload', 'submittedCtoons', 'ctoonSuggestions', 'starterSets', 'packs',
   'backgrounds', 'czoneSearch', 'czoneContest', 'homepage', 'announcements', 'ads', 'tutorial',
@@ -86,7 +86,7 @@ export const ADMIN_API_SEGMENT_PERMS = {
   auctions: ['auctionLogs'],
   'auth-logs': ['authLogs'],
   avatars: ['cMoon', 'cMoonEnemies', 'cMoonPvp', 'reorbitRecyclon'],
-  backgrounds: ['backgrounds', 'czoneSearch', 'cMoon', 'cMoonEnemies', 'achievements', 'reorbitRecyclon'],
+  backgrounds: ['backgrounds', 'czoneSearch', 'cMoon', 'cMoonEnemies', 'achievements', 'reorbitRecyclon', 'manageEmails'],
   'cheat-finder': ['cheatFinder'],
   'cheating-tool-apply': ['cheatingTool'],
   'cheating-tool-apply-stream': ['cheatingTool'],
@@ -141,6 +141,7 @@ export const ADMIN_API_SEGMENT_PERMS = {
   'cmoon-element-matchups': ['cMoon', 'cMoonEnemies'],
   cmoons: ['manageUsers', 'cMoon', 'cMoonEnemies', 'achievements'],
   codes: ['codes'],
+  'email-campaigns': ['manageEmails'],
   'codes-redeemed': ['analytics'],
   'collection-worth': ['manageCollection'],
   'cron-error-logs': ['errorLogs'],
@@ -182,7 +183,7 @@ export const ADMIN_API_SEGMENT_PERMS = {
   homepage: ['homepage'],
   'list-avatars': ['codes'],
   'list-backgrounds': ['czoneContest', 'codes'],
-  'list-ctoons': ['czoneContest', 'codes', 'cMoon', 'cMoonEnemies', 'achievements'],
+  'list-ctoons': ['czoneContest', 'codes', 'cMoon', 'cMoonEnemies', 'achievements', 'manageEmails'],
   'locked-points': ['manageUsers'],
   'lotto-logs': ['lottoLogs'],
   'lotto-logs-summary': ['lottoLogs'],
@@ -204,7 +205,7 @@ export const ADMIN_API_SEGMENT_PERMS = {
   'og-gtoons-logs': ['ogGtoonsLogs'],
   'pack-analytics': ['packAnalytics'],
   'pack-analytics-detail': ['setAnalytics', 'packAnalytics'],
-  packs: ['packs'],
+  packs: ['packs', 'manageEmails'],
   'percentage-first-purchase': ['analytics'],
   'points-distribution': ['analytics'],
   'points-issued-by-category': ['analytics'],
@@ -285,7 +286,10 @@ const WRITE_ONLY_PERMS = {
   // without this, a sub-admin granted only, say, achievements or czoneSearch could call these
   // endpoints directly to create/edit/delete catalog backgrounds, including OFFICIAL_ONLY ones
   // that auto-grant to the Official account.
-  backgrounds: ['backgrounds']
+  backgrounds: ['backgrounds'],
+  // Manage Emails only needs to READ the pack list for its reward picker; creating or editing packs
+  // stays with the packs tool.
+  packs: ['packs']
 }
 
 const READ_METHODS = new Set(['GET', 'HEAD'])
@@ -397,7 +401,7 @@ export function adminScopeDenial (scope, rawPath, method = 'GET') {
 // settings. Everything else stays on. Existing isSubAdmin accounts were migrated to exactly this
 // list (prisma/migrations/20261018130000_sub_admin_permissions).
 export const STANDARD_SUB_ADMIN_WITHHELD = [
-  'manageUsers', 'manageUserHp', 'initiateTrade', 'production', 'cheatingTool', 'checkCheating', 'codes',
+  'manageUsers', 'manageEmails', 'manageUserHp', 'initiateTrade', 'production', 'cheatingTool', 'checkCheating', 'codes',
   'auctions', 'dissolveQueue', 'globalSettings', 'myOrbitModeration', 'handicapRedeems', 'tradeReversal',
   'tradeAuctionBans', 'auctionAdministration'
 ]
