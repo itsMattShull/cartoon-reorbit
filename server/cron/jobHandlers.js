@@ -41,6 +41,7 @@ import { runProcessDailyStreaks } from './process-daily-streaks.js'
 import { runResolvePendingDailyStreaks } from './resolve-pending-daily-streaks.js'
 import { checkAndRunCMoonDailyScoring } from './cmoon-daily-score.js'
 import { reconcileHolidayRedemptions } from './reconcile-holiday-redemptions.js'
+import { runEmailCampaigns } from '../utils/emailCampaigns.js'
 
 const BOT_TOKEN   = process.env.BOT_TOKEN
 const ANNOUNCEMENTS_BOT_TOKEN = process.env.DISCORD_ANNOUNCEMENTS_BOT_TOKEN || BOT_TOKEN
@@ -1146,6 +1147,7 @@ export const JOB_HANDLERS = {
   runEconomyAggregate,
   runCzoneDisplayCountAggregate,
   pruneCronRunLogs,
+  sendAutomatedEmails: () => runEmailCampaigns(),
 }
 
 // Handlers for the exact-time delayed jobs (server/utils/queues.js scheduledEventsQueue). Each one

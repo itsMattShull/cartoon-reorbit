@@ -1,4 +1,6 @@
 import jwt from 'jsonwebtoken'
+import { getCookie, deleteCookie } from 'h3'
+import { POST_LOGIN_COOKIE, safePostLoginPath } from '@/server/utils/postLoginRedirect'
 import { prisma } from '@/server/prisma'
 
 // Utility: parse a Discord “snowflake” ID into its creation Date
@@ -208,7 +210,10 @@ export default defineEventHandler(async (event) => {
     maxAge: 60 * 60 * 24 * 30, path: '/'
   })
 
-  // 6) Redirect: new accounts go to username setup
+  // 6) Redirect: new accounts go to username setup. Otherwise honour a parked destination (e.g. the
+  // welcome email's Redeem button) — allowlisted, one-shot — and fall back to /home.
+  const parked = safePostLoginPath(getCookie(event, POST_LOGIN_COOKIE))
+  if (getCookie(event, POST_LOGIN_COOKIE)) deleteCookie(event, POST_LOGIN_COOKIE, { path: '/' })
   if (result.isNew) return sendRedirect(event, '/setup-username')
-  return sendRedirect(event, '/home')
+  return sendRedirect(event, parked || '/home')
 })

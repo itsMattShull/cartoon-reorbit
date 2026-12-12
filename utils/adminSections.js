@@ -44,6 +44,7 @@ export const ADMIN_SECTIONS = [
 
   // ── Users & Moderation ──────────────────────────────────────
   S('manageUsers', 'Manage Users', 'users', nu('AdminManageUsers'), { sensitive: true, desc: 'Ban, suspend, dissolve, rename' }),
+  S('manageEmails', 'Manage Emails', 'users', nu('AdminManageEmails'), { sensitive: true, desc: 'Automated welcome, join-Discord and come-back emails with one-off reward codes' }),
   S('myOrbitModeration', 'MyOrbit Moderation', 'users', nu('AdminMyOrbitModeration'), { sensitive: true, desc: 'Spectate live chat; mute, ban, delete messages' }),
   S('manageUserHp', 'Manage User HP & Stamina', 'users', nu('AdminManageUserHp'), { sensitive: true, desc: 'Set cMoon battle HP and stamina, individually or in bulk' }),
   S('manageCollection', 'Manage Collection', 'users', nu('AdminManageCollection'), { sensitive: true, desc: 'Edit what a user owns' }),
