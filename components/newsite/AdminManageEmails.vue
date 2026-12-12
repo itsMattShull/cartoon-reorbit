@@ -205,70 +205,99 @@
           </div>
         </section>
 
-        <!-- Held / waiting -->
-        <section class="bg-white border rounded-lg shadow p-3">
-          <div class="flex items-center justify-between gap-2 mb-2">
-            <h2 class="text-sm font-semibold">Held &amp; waiting</h2>
-            <button class="px-2 py-1 text-xs border rounded-md bg-white hover:bg-gray-50" :disabled="queueLoading" @click="loadQueue">{{ queueLoading ? 'Refreshing…' : 'Refresh' }}</button>
-          </div>
-          <template v-if="queue">
-            <div
-              class="text-sm rounded-md border px-3 py-2 mb-2"
-              :class="queue.state.kind === 'running' || queue.state.kind === 'idle' ? 'bg-green-50 border-green-200 text-green-800' : 'bg-amber-50 border-amber-300 text-amber-900'"
-            >
-              <div>{{ queue.state.message }}</div>
-              <div v-if="queue.state.reason" class="text-[11px] mt-1 font-mono break-words">{{ queue.state.reason }}</div>
-              <div v-if="queue.state.resumesAt" class="text-[11px] mt-1">Next attempt: {{ formatDate(queue.state.resumesAt) }}</div>
+        <!-- Held / waiting + Recently sent open as modals -->
+        <div class="flex flex-wrap gap-2">
+          <button class="px-3 py-1.5 text-sm font-medium border rounded-md bg-white hover:bg-gray-50 shadow-sm" @click="showQueue = true">
+            Held &amp; waiting
+            <span v-if="queue" class="ml-1 px-1.5 py-0.5 rounded text-[11px] tabular-nums" :class="queue.counts.waiting + queue.counts.retrying + queue.counts.failed ? 'bg-amber-100 text-amber-800' : 'bg-gray-100 text-gray-700'">{{ queue.counts.waiting + queue.counts.retrying + queue.counts.failed }}</span>
+          </button>
+          <button class="px-3 py-1.5 text-sm font-medium border rounded-md bg-white hover:bg-gray-50 shadow-sm" @click="showRecent = true">Recently sent</button>
+        </div>
+
+        <!-- Held / waiting modal -->
+        <div v-if="showQueue" class="fixed inset-0 z-50 flex items-center justify-center p-3 bg-black/50" @click.self="showQueue = false">
+          <div class="bg-white rounded-lg shadow-xl w-full max-w-2xl max-h-[85vh] flex flex-col" role="dialog" aria-modal="true" aria-label="Held and waiting">
+            <div class="flex items-center justify-between gap-2 px-4 py-3 border-b shrink-0">
+              <h2 class="text-sm font-semibold">Held &amp; waiting</h2>
+              <div class="flex items-center gap-2">
+                <button class="px-2 py-1 text-xs border rounded-md bg-white hover:bg-gray-50" :disabled="queueLoading" @click="loadQueue">{{ queueLoading ? 'Refreshing…' : 'Refresh' }}</button>
+                <button class="px-2 py-1 text-xs border rounded-md bg-white hover:bg-gray-50" aria-label="Close" @click="showQueue = false">✕</button>
+              </div>
             </div>
-            <div class="flex flex-wrap gap-1.5 mb-2 text-[11px]">
-              <span class="px-2 py-0.5 rounded bg-gray-100 text-gray-700">{{ queue.counts.waiting }} waiting</span>
-              <span class="px-2 py-0.5 rounded bg-amber-100 text-amber-800">{{ queue.counts.retrying }} retrying</span>
-              <span class="px-2 py-0.5 rounded bg-red-100 text-red-800">{{ queue.counts.failed }} failed</span>
-              <span class="px-2 py-0.5 rounded bg-gray-100 text-gray-700">{{ queue.sentLast24h }} / {{ queue.dailyLimit }} sent in the last 24h</span>
-            </div>
-            <div v-if="!queue.items.length" class="text-sm text-gray-500 py-3 text-center">Nothing is held or waiting.</div>
-            <ul v-else class="divide-y border rounded-md max-h-96 overflow-auto">
-              <li v-for="q in queue.items" :key="q.id" class="flex items-center justify-between gap-2 px-3 py-2 text-sm">
-                <div class="min-w-0">
-                  <div class="font-medium truncate">{{ q.username }}</div>
-                  <div class="text-[11px] text-gray-500 truncate">
-                    {{ labelFor(q.type) }}<template v-if="q.attempts"> • attempt {{ q.attempts }} of 3</template><template v-if="q.nextAttemptAt"> • next try {{ formatDate(q.nextAttemptAt) }}</template>
+            <div class="flex-1 min-h-0 overflow-y-auto px-4 py-3">
+            <template v-if="queue">
+              <div
+                class="text-sm rounded-md border px-3 py-2 mb-2"
+                :class="queue.state.kind === 'running' || queue.state.kind === 'idle' ? 'bg-green-50 border-green-200 text-green-800' : 'bg-amber-50 border-amber-300 text-amber-900'"
+              >
+                <div>{{ queue.state.message }}</div>
+                <div v-if="queue.state.reason" class="text-[11px] mt-1 font-mono break-words">{{ queue.state.reason }}</div>
+                <div v-if="queue.state.resumesAt" class="text-[11px] mt-1">Next attempt: {{ formatDate(queue.state.resumesAt) }}</div>
+              </div>
+              <div class="flex flex-wrap gap-1.5 mb-2 text-[11px]">
+                <span class="px-2 py-0.5 rounded bg-gray-100 text-gray-700">{{ queue.counts.waiting }} waiting</span>
+                <span class="px-2 py-0.5 rounded bg-amber-100 text-amber-800">{{ queue.counts.retrying }} retrying</span>
+                <span class="px-2 py-0.5 rounded bg-red-100 text-red-800">{{ queue.counts.failed }} failed</span>
+                <span class="px-2 py-0.5 rounded bg-gray-100 text-gray-700">{{ queue.sentLast24h }} / {{ queue.dailyLimit }} sent in the last 24h</span>
+              </div>
+              <div v-if="!queue.items.length" class="text-sm text-gray-500 py-3 text-center">Nothing is held or waiting.</div>
+              <ul v-else class="divide-y border rounded-md">
+                <li v-for="q in queue.items" :key="q.id" class="flex items-center justify-between gap-2 px-3 py-2 text-sm">
+                  <div class="min-w-0">
+                    <div class="font-medium truncate">{{ q.username }}</div>
+                    <div class="text-[11px] text-gray-500 truncate">
+                      {{ labelFor(q.type) }}<template v-if="q.attempts"> • attempt {{ q.attempts }} of 3</template><template v-if="q.nextAttemptAt"> • next try {{ formatDate(q.nextAttemptAt) }}</template>
+                    </div>
+                    <div class="text-[11px] break-words" :class="q.status === 'Failed' || q.status === 'Held' ? 'text-red-600' : 'text-gray-600'">{{ q.detail }}</div>
                   </div>
-                  <div class="text-[11px] break-words" :class="q.status === 'Failed' || q.status === 'Held' ? 'text-red-600' : 'text-gray-600'">{{ q.detail }}</div>
+                  <span class="shrink-0 px-2 py-0.5 rounded text-[11px] font-medium" :class="queueStatusClass(q.status)">{{ q.status }}</span>
+                </li>
+              </ul>
+              <p v-if="queue.counts.waiting > queue.items.filter(i => i.status === 'Waiting' || i.status === 'Held').length" class="mt-1 text-[11px] text-gray-500">
+                Showing the first few waiting players per email ({{ queue.counts.waiting }} in total).
+              </p>
+              </template>
+              <div v-else class="text-sm text-gray-500 py-3 text-center">Loading…</div>
+            </div>
+            <div class="flex justify-end px-4 py-3 border-t shrink-0">
+              <button class="px-4 py-1.5 text-sm border rounded-md bg-white hover:bg-gray-50" @click="showQueue = false">Close</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Recently sent modal -->
+        <div v-if="showRecent" class="fixed inset-0 z-50 flex items-center justify-center p-3 bg-black/50" @click.self="showRecent = false">
+          <div class="bg-white rounded-lg shadow-xl w-full max-w-2xl max-h-[85vh] flex flex-col" role="dialog" aria-modal="true" aria-label="Recently sent">
+            <div class="flex items-center justify-between gap-2 px-4 py-3 border-b shrink-0">
+              <h2 class="text-sm font-semibold">Recently sent</h2>
+              <div class="flex items-center gap-2">
+                <select v-model="recentType" class="px-1.5 py-1 text-xs border rounded-md" @change="loadStats">
+                  <option value="">All emails</option>
+                  <option v-for="c in config.campaigns" :key="c.type" :value="c.type">{{ c.label }}</option>
+                </select>
+                <button class="px-2 py-1 text-xs border rounded-md bg-white hover:bg-gray-50" aria-label="Close" @click="showRecent = false">✕</button>
+              </div>
+            </div>
+            <div class="flex-1 min-h-0 overflow-y-auto px-4 py-3">
+            <div v-if="!stats?.recent.length" class="text-sm text-gray-500 py-3 text-center">Nothing has been sent yet.</div>
+            <ul v-else class="divide-y border rounded-md">
+              <li v-for="r in stats.recent" :key="r.id" class="flex items-center justify-between gap-2 px-3 py-2 text-sm">
+                <div class="min-w-0">
+                  <div class="font-medium truncate">{{ r.username }}</div>
+                  <div class="text-[11px] text-gray-500 truncate">
+                    {{ labelFor(r.type) }} • {{ formatDate(r.at) }} • <span class="font-mono">{{ r.code }}</span>
+                  </div>
+                  <div v-if="r.reason" class="text-[11px] text-red-600 truncate" :title="r.reason">{{ r.reason }}</div>
                 </div>
-                <span class="shrink-0 px-2 py-0.5 rounded text-[11px] font-medium" :class="queueStatusClass(q.status)">{{ q.status }}</span>
+                <span class="shrink-0 px-2 py-0.5 rounded text-[11px] font-medium" :class="statusClass(r.status)">{{ r.status }}</span>
               </li>
             </ul>
-            <p v-if="queue.counts.waiting > queue.items.filter(i => i.status === 'Waiting' || i.status === 'Held').length" class="mt-1 text-[11px] text-gray-500">
-              Showing the first few waiting players per email ({{ queue.counts.waiting }} in total).
-            </p>
-          </template>
-          <div v-else class="text-sm text-gray-500 py-3 text-center">Loading…</div>
-        </section>
-
-        <!-- Recent -->
-        <section class="bg-white border rounded-lg shadow p-3">
-          <div class="flex items-center justify-between gap-2 mb-2">
-            <h2 class="text-sm font-semibold">Recently sent</h2>
-            <select v-model="recentType" class="px-1.5 py-1 text-xs border rounded-md" @change="loadStats">
-              <option value="">All emails</option>
-              <option v-for="c in config.campaigns" :key="c.type" :value="c.type">{{ c.label }}</option>
-            </select>
+            </div>
+            <div class="flex justify-end px-4 py-3 border-t shrink-0">
+              <button class="px-4 py-1.5 text-sm border rounded-md bg-white hover:bg-gray-50" @click="showRecent = false">Close</button>
+            </div>
           </div>
-          <div v-if="!stats?.recent.length" class="text-sm text-gray-500 py-3 text-center">Nothing has been sent yet.</div>
-          <ul v-else class="divide-y border rounded-md">
-            <li v-for="r in stats.recent" :key="r.id" class="flex items-center justify-between gap-2 px-3 py-2 text-sm">
-              <div class="min-w-0">
-                <div class="font-medium truncate">{{ r.username }}</div>
-                <div class="text-[11px] text-gray-500 truncate">
-                  {{ labelFor(r.type) }} • {{ formatDate(r.at) }} • <span class="font-mono">{{ r.code }}</span>
-                </div>
-                <div v-if="r.reason" class="text-[11px] text-red-600 truncate" :title="r.reason">{{ r.reason }}</div>
-              </div>
-              <span class="shrink-0 px-2 py-0.5 rounded text-[11px] font-medium" :class="statusClass(r.status)">{{ r.status }}</span>
-            </li>
-          </ul>
-        </section>
+        </div>
       </template>
     </div>
   </div>
@@ -285,6 +314,8 @@ const stats = ref(null)
 const recentType = ref('')
 const queue = ref(null)
 const queueLoading = ref(false)
+const showQueue = ref(false)
+const showRecent = ref(false)
 
 const drafts = reactive({})   // type -> editable copy of the saved settings
 const saved = reactive({})    // type -> JSON of what is saved, to flag unsaved edits
@@ -361,7 +392,7 @@ async function loadQueue() {
 
 async function loadAll() {
   try {
-    const [cfg, , ctoonRes, bgRes, packRes] = await Promise.all([
+    const [cfg, , , ctoonRes, bgRes, packRes] = await Promise.all([
       $fetch('/api/admin/email-campaigns'),
       loadStats(),
       loadQueue(),
