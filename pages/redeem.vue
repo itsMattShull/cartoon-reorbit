@@ -152,7 +152,9 @@ clearSidebarMiddle()
 
 const rawHTML = '<!-- My special production comment for this page -->'
 
-const code = ref('')
+// The welcome email's button lands here as /redeem?code=XXXX (see server/api/welcome-email/open).
+const routeCode = useRoute().query.code
+const code = ref(typeof routeCode === 'string' ? routeCode.slice(0, 100) : '')
 const success = ref(false)
 const rewards = ref({ points: 0, ctoons: [], backgrounds: [], avatars: [] })
 const submitting = ref(false)
