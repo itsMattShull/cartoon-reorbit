@@ -13,7 +13,7 @@
         >
           <strong>Email isn't set up yet.</strong> Add <code class="font-mono">SMTP_USER</code> and
           <code class="font-mono">SMTP_PASS</code> (a Gmail App Password) to the server <code class="font-mono">.env</code>
-          — see <code class="font-mono">.env.template</code> — and restart. Nothing is sent until then.
+          (see <code class="font-mono">.env.template</code>) and restart. Nothing is sent until then.
         </div>
         <div v-else class="flex flex-wrap gap-2">
           <div class="bg-green-50 border border-green-200 rounded-md px-3 py-1.5 text-[11px]">
@@ -126,7 +126,7 @@
             <div class="text-[11px] text-gray-600 space-y-1">
               <p v-if="c.type === 'WINBACK'">
                 <strong class="tabular-nums">{{ c.dueNow }}</strong> player{{ c.dueNow === 1 ? ' is' : 's are' }} inactive long enough to be emailed right now. They're
-                sent gradually — at most {{ config.dailyLimit }} a day, most recently active first — and only players still in the Discord server are included.
+                sent gradually (at most {{ config.dailyLimit }} a day, most recently active first), and only players still in the Discord server are included.
               </p>
               <p v-else>
                 <strong class="tabular-nums">{{ c.dueNow }}</strong> player{{ c.dueNow === 1 ? ' is' : 's are' }} due this email right now.
@@ -139,7 +139,7 @@
                 <template v-if="c.type === 'DISCORD_REMINDER'">this email won't be sent until it is.</template>
                 <template v-else>the "Join our Discord" button is left out of this email.</template>
               </p>
-              <p v-if="c.rewardsProblem" class="text-red-700">{{ c.rewardsProblem }} — this email won't send until you fix the rewards and save.</p>
+              <p v-if="c.rewardsProblem" class="text-red-700">{{ c.rewardsProblem }} This email won't send until you fix the rewards and save.</p>
             </div>
 
             <div v-if="msgs[c.type]" class="text-sm" :class="msgs[c.type].kind === 'ok' ? 'text-green-700' : 'text-red-600'">{{ msgs[c.type].text }}</div>
@@ -256,9 +256,9 @@ const backgrounds = ref([])
 const packs = ref([])
 
 const errText = (e, fallback) => e?.data?.statusMessage || e?.message || fallback
-const pct = (n, of) => (of ? `${Math.round((n / of) * 100)}%` : '—')
+const pct = (n, of) => (of ? `${Math.round((n / of) * 100)}%` : '-')
 const labelFor = type => config.value?.campaigns.find(c => c.type === type)?.label || type
-const formatDate = dt => (dt ? new Date(dt).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—')
+const formatDate = dt => (dt ? new Date(dt).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-')
 const statusClass = (s) => ({
   Redeemed: 'bg-green-100 text-green-800',
   Opened: 'bg-blue-100 text-blue-800',

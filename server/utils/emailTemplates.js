@@ -55,7 +55,7 @@ function content(type, { name, rawName, hasDiscord }) {
         cta: 'Redeem Your Code',
         discordLead: 'Haven&#8217;t joined our Discord yet?',
         discordLeadText: 'Haven\'t joined our Discord yet?',
-        discordSub: 'Our community lives there &#8212; jump in to play with everyone.',
+        discordSub: 'Our community lives there. Jump in to play with everyone.',
         discordSubText: 'Our community lives there - jump in to play with everyone.',
         discordCta: 'Join our Discord'
       }
@@ -64,7 +64,7 @@ function content(type, { name, rawName, hasDiscord }) {
         subject: 'Your Cartoon ReOrbit gift is waiting',
         preheader: 'Join our Discord, then redeem your one-time code.',
         heading: `${name}, your gift is waiting`,
-        intro: 'You&#8217;ve created your Cartoon ReOrbit account, but you haven&#8217;t joined our Discord server yet &#8212; and joining is how you unlock the game. We&#8217;ve saved a one-time code just for you.',
+        intro: 'You&#8217;ve created your Cartoon ReOrbit account, but you haven&#8217;t joined our Discord server yet, and joining is how you unlock the game. We&#8217;ve saved a one-time code just for you.',
         introText: 'You\'ve created your Cartoon ReOrbit account, but you haven\'t joined our Discord server yet - and joining is how you unlock the game. We\'ve saved a one-time code just for you.',
         cta: 'Redeem Your Code',
         discordCta: 'Join our Discord'
@@ -74,7 +74,7 @@ function content(type, { name, rawName, hasDiscord }) {
         subject: 'We miss you at Cartoon ReOrbit!',
         preheader: 'Come back and claim a one-time gift.',
         heading: `We miss you, ${name}!`,
-        intro: 'It&#8217;s been a while since your last visit, and there&#8217;s plenty new to explore. Come back and see &#8212; here&#8217;s a one-time code just for you.',
+        intro: 'It&#8217;s been a while since your last visit, and there&#8217;s plenty new to explore. Come back and see what&#8217;s new. Here&#8217;s a one-time code just for you.',
         introText: 'It\'s been a while since your last visit, and there\'s plenty new to explore. Come back and see - here\'s a one-time code just for you.',
         cta: 'Come Back & Redeem'
       }
