@@ -80,3 +80,28 @@ test('redemption status is derived, not written by the redeem flow', () => {
   assert.match(stats, /"claimedAt" >= w\."sentAt"/)
   assert.ok(!/welcomeEmail/i.test(readFileSync(join(root, 'server/utils/codeRedemption.js'), 'utf8')))
 })
+
+// ── Login round-trip ─────────────────────────────────────────────────────────────────────
+const { safePostLoginPath, postLoginCookieOptions } = await import(join(root, 'server/utils/postLoginRedirect.js'))
+
+test('post-login destination is allowlisted to /redeem so it cannot become an open redirect', () => {
+  assert.equal(safePostLoginPath('/redeem'), '/redeem')
+  assert.equal(safePostLoginPath('/redeem?code=WELCOME-2026'), '/redeem?code=WELCOME-2026')
+  assert.equal(safePostLoginPath(`/redeem?code=${encodeURIComponent('A B')}`), '/redeem?code=A%20B')
+  for (const bad of [
+    'https://evil.test', '//evil.test', '/\\evil.test', '/home', '/redeem/../admin', '/redeem?code=a&next=//evil.test',
+    '/redeem?code=<script>', '/redeemx', '/redeem?code=', '', null, undefined, 42
+  ]) assert.equal(safePostLoginPath(bad), null, String(bad))
+  assert.equal(postLoginCookieOptions().sameSite, 'lax') // must survive the redirect back from discord.com
+  assert.equal(postLoginCookieOptions().httpOnly, true)
+})
+
+test('logged-out opens go through Discord sign-in and the callback returns them to /redeem', () => {
+  const open = readFileSync(join(root, 'server/api/welcome-email/open/[token].get.js'), 'utf8')
+  assert.match(open, /if \(!event\.context\.userId\)[\s\S]*setCookie\(event, POST_LOGIN_COOKIE[\s\S]*'\/api\/auth\/discord'/)
+  const cb = readFileSync(join(root, 'server/api/auth/discord/callback.get.js'), 'utf8')
+  assert.match(cb, /safePostLoginPath\(getCookie\(event, POST_LOGIN_COOKIE\)\)/)
+  assert.match(cb, /sendRedirect\(event, parked \|\| '\/home'\)/)
+  // brand-new accounts must still finish username setup first
+  assert.ok(cb.indexOf("if (result.isNew) return sendRedirect(event, '/setup-username')") < cb.indexOf('parked ||'))
+})
