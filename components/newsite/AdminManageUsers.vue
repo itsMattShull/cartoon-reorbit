@@ -3,16 +3,12 @@
     <div class="px-2 py-2">
 
       <!-- Summary banner -->
-      <div class="flex flex-wrap items-center gap-2 mb-3">
-        <div v-if="stats" class="bg-blue-50 border border-blue-200 rounded-md px-3 py-1.5 text-[11px]">
+      <div v-if="stats" class="flex flex-wrap gap-2 mb-3">
+        <div class="bg-blue-50 border border-blue-200 rounded-md px-3 py-1.5 text-[11px]">
           <span class="text-gray-500">Survey (active 30d):</span>
           <span class="font-semibold ml-1">{{ stats.surveyCompletedLast30Days }}</span>
           <span class="text-gray-500 ml-1">completed</span>
         </div>
-        <button
-          class="sm:ml-auto w-full sm:w-auto px-3 py-1.5 text-[11px] font-medium border rounded-md bg-white hover:bg-gray-50"
-          @click="openWelcomeStats"
-        >Welcome Email Stats</button>
       </div>
 
       <!-- Controls -->
@@ -284,7 +280,6 @@
                   <button class="w-full text-left px-4 py-2.5 text-sm sm:px-2 sm:py-1 sm:text-[11px] hover:bg-gray-50" @click="openUpdateUsername(menuUser); closeMenu()">Update Username</button>
                   <button class="w-full text-left px-4 py-2.5 text-sm sm:px-2 sm:py-1 sm:text-[11px] hover:bg-gray-50" @click="openUpdateCMoon(menuUser); closeMenu()">Update cMoon</button>
                   <button class="w-full text-left px-4 py-2.5 text-sm sm:px-2 sm:py-1 sm:text-[11px] hover:bg-gray-50" @click="openVpnInfo(menuUser); closeMenu()">VPN Info</button>
-                  <button class="w-full text-left px-4 py-2.5 text-sm sm:px-2 sm:py-1 sm:text-[11px] hover:bg-gray-50" @click="openWelcomeEmail(menuUser); closeMenu()">Send Welcome Email</button>
                   <button
                     v-if="!menuUser.isAdmin && !menuUser.banned"
                     class="w-full text-left px-4 py-2.5 text-sm sm:px-2 sm:py-1 sm:text-[11px] text-red-700 hover:bg-red-50"
@@ -761,133 +756,6 @@
             :disabled="dissolveWorking || !dissolveTarget"
             @click="confirmDissolve"
           >Confirm</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Send Welcome Email modal -->
-    <div v-if="showWelcomeModal" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
-      <div class="absolute inset-0 bg-black/50" @click="!welcomeSending && closeWelcomeModal()"></div>
-      <div class="relative bg-white w-full sm:w-[92%] max-w-lg rounded-t-2xl sm:rounded-lg shadow-lg flex flex-col max-h-[92dvh]">
-        <div class="flex items-center justify-between px-4 py-3 sm:px-5 sm:py-4 border-b flex-shrink-0">
-          <div class="min-w-0">
-            <h3 class="text-lg font-semibold truncate">Send Welcome Email — {{ welcomeTarget?.username || welcomeTarget?.discordTag || 'user' }}</h3>
-            <p class="text-xs text-gray-500 mt-0.5">Pick the code to include in the email.</p>
-          </div>
-          <button class="text-gray-400 hover:text-gray-600 text-xl leading-none" :disabled="welcomeSending" @click="closeWelcomeModal()">✕</button>
-        </div>
-
-        <div class="overflow-y-auto overscroll-contain flex-1 px-4 py-3 sm:px-5 sm:py-4">
-          <div v-if="welcomeBlockedReason" class="mb-3 p-2 rounded-md bg-red-50 border border-red-200 text-sm text-red-700">
-            This account is {{ welcomeBlockedReason }}, so a welcome email can't be sent.
-          </div>
-          <div v-if="welcomeTarget && !welcomeTarget.hasEmail" class="mb-3 p-2 rounded-md bg-red-50 border border-red-200 text-sm text-red-700">
-            This user has no email address on file, so a welcome email can't be sent.
-          </div>
-          <div v-if="welcomePreviousCount" class="mb-3 p-2 rounded-md bg-amber-50 border border-amber-200 text-sm text-amber-800">
-            A welcome email was already sent to this user {{ welcomePreviousCount === 1 ? 'once' : `${welcomePreviousCount} times` }}<template v-if="welcomeLastSentAt"> (last on {{ formatDate(welcomeLastSentAt) }})</template>.
-          </div>
-
-          <div v-if="welcomeLoading" class="text-sm text-gray-500 py-3">Loading codes…</div>
-          <template v-else>
-            <input
-              v-model="welcomeSearch"
-              type="text"
-              placeholder="Search codes"
-              class="w-full border rounded-md px-3 py-2 text-sm mb-2"
-            />
-            <div v-if="!welcomeCodesFiltered.length" class="text-sm text-gray-500 py-3 text-center">
-              {{ welcomeCodes.length ? 'No codes match your search.' : 'No redeemable codes available.' }}
-            </div>
-            <ul v-else class="space-y-1.5" role="radiogroup" aria-label="Code to send">
-              <li v-for="c in welcomeCodesFiltered" :key="c.id">
-                <label
-                  class="flex items-start gap-2 border rounded-md px-3 py-2 text-sm"
-                  :class="[
-                    c.alreadyRedeemed ? 'opacity-50 cursor-not-allowed bg-gray-50' : 'cursor-pointer hover:bg-gray-50',
-                    welcomeCodeId === c.id ? 'border-blue-500 bg-blue-50' : ''
-                  ]"
-                >
-                  <input v-model="welcomeCodeId" type="radio" name="welcome-code" :value="c.id" :disabled="c.alreadyRedeemed" class="mt-1" />
-                  <span class="min-w-0">
-                    <span class="font-mono font-semibold break-all">{{ c.code }}</span>
-                    <span class="block text-[11px] text-gray-500">
-                      {{ c.claimed }} / {{ c.maxClaims }} redeemed
-                      <template v-if="c.expiresAt"> • expires {{ formatDate(c.expiresAt) }}</template>
-                      <template v-else> • no expiry</template>
-                      <template v-if="c.notStarted"> • starts {{ formatDate(c.startsAt) }}</template>
-                      <template v-if="c.alreadyRedeemed"> • already redeemed by this user</template>
-                    </span>
-                  </span>
-                </label>
-              </li>
-            </ul>
-          </template>
-
-          <div v-if="welcomeError" class="mt-3 text-sm text-red-600">{{ welcomeError }}</div>
-          <div v-if="welcomeSuccess" class="mt-3 text-sm text-green-700">{{ welcomeSuccess }}</div>
-        </div>
-
-        <div class="flex items-center justify-end gap-2 px-4 py-3 sm:px-5 border-t flex-shrink-0 [&>button]:flex-1 sm:[&>button]:flex-none pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-          <button class="px-4 py-2 sm:px-3 sm:py-1 text-sm border rounded-md" :disabled="welcomeSending" @click="closeWelcomeModal()">{{ welcomeSuccess ? 'Close' : 'Cancel' }}</button>
-          <button
-            v-if="!welcomeSuccess"
-            class="px-4 py-2 sm:px-3 sm:py-1 text-sm rounded-md text-white"
-            :class="welcomeCanSend ? 'bg-blue-600 hover:bg-blue-700' : 'bg-blue-300 cursor-not-allowed'"
-            :disabled="!welcomeCanSend"
-            @click="sendWelcomeEmail"
-          >{{ welcomeSending ? 'Sending…' : 'Send Email' }}</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Welcome Email Stats modal -->
-    <div v-if="showWelcomeStatsModal" class="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
-      <div class="absolute inset-0 bg-black/50" @click="closeWelcomeStats()"></div>
-      <div class="relative bg-white w-full sm:w-[92%] max-w-2xl rounded-t-2xl sm:rounded-lg shadow-lg flex flex-col max-h-[92dvh]">
-        <div class="flex items-center justify-between px-4 py-3 sm:px-5 sm:py-4 border-b flex-shrink-0">
-          <div>
-            <h3 class="text-lg font-semibold">Welcome Email Stats</h3>
-            <p class="text-xs text-gray-500 mt-0.5">Opened = followed the link in the email. Redeemed = redeemed the code after it was sent.</p>
-          </div>
-          <button class="text-gray-400 hover:text-gray-600 text-xl leading-none" @click="closeWelcomeStats()">✕</button>
-        </div>
-
-        <div class="overflow-y-auto overscroll-contain flex-1 px-4 py-3 sm:px-5 sm:py-4">
-          <div v-if="welcomeStatsLoading" class="text-sm text-gray-500 py-3">Loading…</div>
-          <div v-else-if="welcomeStatsError" class="text-sm text-red-600">{{ welcomeStatsError }}</div>
-          <template v-else-if="welcomeStats">
-            <div class="grid grid-cols-3 gap-2">
-              <div class="p-3 bg-gray-50 border rounded-md text-center">
-                <div class="text-2xl font-semibold tabular-nums">{{ welcomeStats.sent }}</div>
-                <div class="text-[11px] text-gray-500">Emails sent</div>
-              </div>
-              <div class="p-3 bg-blue-50 border border-blue-200 rounded-md text-center">
-                <div class="text-2xl font-semibold tabular-nums">{{ welcomeStats.opened }}</div>
-                <div class="text-[11px] text-gray-500">Opened link</div>
-              </div>
-              <div class="p-3 bg-green-50 border border-green-200 rounded-md text-center">
-                <div class="text-2xl font-semibold tabular-nums">{{ welcomeStats.redeemed }}</div>
-                <div class="text-[11px] text-gray-500">Redeemed code</div>
-              </div>
-            </div>
-
-            <h4 class="mt-4 mb-2 text-sm font-semibold">Recently sent</h4>
-            <div v-if="!welcomeStats.recent.length" class="text-sm text-gray-500 py-3 text-center">No welcome emails have been sent yet.</div>
-            <ul v-else class="divide-y border rounded-md">
-              <li v-for="r in welcomeStats.recent" :key="r.id" class="flex items-center justify-between gap-2 px-3 py-2 text-sm">
-                <div class="min-w-0">
-                  <div class="font-medium truncate">{{ r.username }}</div>
-                  <div class="text-[11px] text-gray-500 truncate">{{ formatDate(r.sentAt) }} • <span class="font-mono">{{ r.code }}</span></div>
-                </div>
-                <span class="shrink-0 px-2 py-0.5 rounded text-[11px] font-medium" :class="welcomeStatusClass(r.status)">{{ r.status }}</span>
-              </li>
-            </ul>
-          </template>
-        </div>
-
-        <div class="flex items-center justify-end px-4 py-3 sm:px-5 border-t flex-shrink-0 [&>button]:flex-1 sm:[&>button]:flex-none pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-          <button class="px-4 py-2 sm:px-3 sm:py-1 text-sm border rounded-md" @click="closeWelcomeStats()">Close</button>
         </div>
       </div>
     </div>
@@ -1577,109 +1445,6 @@ async function openPendingTrades(u) {
   } finally {
     pendingTradesLoading.value = false
   }
-}
-
-// ── Welcome email ────────────────────────────────────────────────────────────────────────
-const showWelcomeModal = ref(false)
-const welcomeTarget = ref(null)
-const welcomeCodes = ref([])
-const welcomeCodeId = ref(null)
-const welcomeSearch = ref('')
-const welcomeLoading = ref(false)
-const welcomeSending = ref(false)
-const welcomeError = ref('')
-const welcomeSuccess = ref('')
-const welcomePreviousCount = ref(0)
-const welcomeLastSentAt = ref(null)
-
-const welcomeCodesFiltered = computed(() => {
-  const q = welcomeSearch.value.trim().toLowerCase()
-  return q ? welcomeCodes.value.filter(c => c.code.toLowerCase().includes(q)) : welcomeCodes.value
-})
-// Mirrors the server-side refusal in welcome-email.post.js (banned / suspended / deactivated).
-const welcomeBlockedReason = computed(() => {
-  const u = welcomeTarget.value
-  if (!u) return ''
-  if (u.banned) return 'banned'
-  if (isSuspended(u)) return 'suspended'
-  if (u.active === false) return 'deactivated'
-  return ''
-})
-const welcomeCanSend = computed(() =>
-  !welcomeBlockedReason.value && !!welcomeTarget.value?.hasEmail && !!welcomeCodeId.value && !welcomeLoading.value && !welcomeSending.value
-)
-
-function closeWelcomeModal() {
-  showWelcomeModal.value = false
-  welcomeTarget.value = null
-  welcomeCodes.value = []
-  welcomeCodeId.value = null
-  welcomeSearch.value = ''
-  welcomeError.value = ''
-  welcomeSuccess.value = ''
-  welcomePreviousCount.value = 0
-  welcomeLastSentAt.value = null
-}
-
-async function openWelcomeEmail(u) {
-  closeWelcomeModal()
-  welcomeTarget.value = u
-  showWelcomeModal.value = true
-  welcomeLoading.value = true
-  try {
-    const res = await $fetch('/api/admin/users/welcome-email-codes', { query: { userId: u.id } })
-    welcomeCodes.value = res?.codes || []
-    welcomePreviousCount.value = res?.previousCount || 0
-    welcomeLastSentAt.value = res?.lastSentAt || null
-  } catch (e) {
-    welcomeError.value = e?.data?.statusMessage || e?.message || 'Failed to load codes.'
-  } finally {
-    welcomeLoading.value = false
-  }
-}
-
-async function sendWelcomeEmail() {
-  if (!welcomeCanSend.value) return
-  welcomeSending.value = true
-  welcomeError.value = ''
-  try {
-    await $fetch(`/api/admin/users/${welcomeTarget.value.id}/welcome-email`, {
-      method: 'POST',
-      body: { codeId: welcomeCodeId.value }
-    })
-    welcomeSuccess.value = `Welcome email sent to ${welcomeTarget.value.username || 'user'}.`
-  } catch (e) {
-    welcomeError.value = e?.data?.statusMessage || e?.message || 'Failed to send the email.'
-  } finally {
-    welcomeSending.value = false
-  }
-}
-
-// Welcome Email Stats
-const showWelcomeStatsModal = ref(false)
-const welcomeStats = ref(null)
-const welcomeStatsLoading = ref(false)
-const welcomeStatsError = ref('')
-
-function closeWelcomeStats() { showWelcomeStatsModal.value = false }
-
-async function openWelcomeStats() {
-  showWelcomeStatsModal.value = true
-  welcomeStatsLoading.value = true
-  welcomeStatsError.value = ''
-  try {
-    welcomeStats.value = await $fetch('/api/admin/users/welcome-email-stats')
-  } catch (e) {
-    welcomeStatsError.value = e?.data?.statusMessage || e?.message || 'Failed to load stats.'
-  } finally {
-    welcomeStatsLoading.value = false
-  }
-}
-
-function welcomeStatusClass(status) {
-  if (status === 'Redeemed') return 'bg-green-100 text-green-800'
-  if (status === 'Opened') return 'bg-blue-100 text-blue-800'
-  return 'bg-gray-100 text-gray-700'
 }
 
 // VPN Info state

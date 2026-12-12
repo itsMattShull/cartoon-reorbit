@@ -24,7 +24,6 @@ export default defineEventHandler(async (event) => {
       username: true,
       discordTag: true,
       discordId: true,
-      email: true,
       inGuild: true,
       createdAt: true,
       lastLogin: true,
@@ -76,7 +75,6 @@ export default defineEventHandler(async (event) => {
     username:      u.username || '(no username)',
     discordTag:    u.discordTag || '(no discord)',
     discordId:     u.discordId || null,
-    hasEmail:      Boolean(u.email),
     inGuild:       u.inGuild,
     points:        u.points?.points || 0,
 
