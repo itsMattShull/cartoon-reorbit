@@ -32,14 +32,25 @@ export default defineEventHandler(async (event) => {
 
   const target = await prisma.user.findUnique({
     where: { id },
-    select: { id: true, username: true, discordTag: true, email: true, active: true, banned: true }
+    select: {
+      id: true, username: true, discordTag: true, email: true,
+      active: true, banned: true, suspendedUntil: true
+    }
   })
   if (!target) throw createError({ statusCode: 404, statusMessage: 'User not found' })
   if (!target.email) {
     throw createError({ statusCode: 400, statusMessage: 'This user has no email address on file.' })
   }
-  if (target.banned || !target.active) {
-    throw createError({ statusCode: 400, statusMessage: 'This account is banned or disabled.' })
+  // Never email a banned, suspended or deactivated account. Checked here (not just in the modal)
+  // so a stale list or a direct API call can't bypass it.
+  if (target.banned) {
+    throw createError({ statusCode: 400, statusMessage: 'This account is banned, so no email was sent.' })
+  }
+  if (target.suspendedUntil && target.suspendedUntil > new Date()) {
+    throw createError({ statusCode: 400, statusMessage: 'This account is suspended, so no email was sent.' })
+  }
+  if (!target.active) {
+    throw createError({ statusCode: 400, statusMessage: 'This account is deactivated, so no email was sent.' })
   }
 
   const code = await prisma.claimCode.findUnique({

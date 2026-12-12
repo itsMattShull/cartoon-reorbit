@@ -778,6 +778,9 @@
         </div>
 
         <div class="overflow-y-auto overscroll-contain flex-1 px-4 py-3 sm:px-5 sm:py-4">
+          <div v-if="welcomeBlockedReason" class="mb-3 p-2 rounded-md bg-red-50 border border-red-200 text-sm text-red-700">
+            This account is {{ welcomeBlockedReason }}, so a welcome email can't be sent.
+          </div>
           <div v-if="welcomeTarget && !welcomeTarget.hasEmail" class="mb-3 p-2 rounded-md bg-red-50 border border-red-200 text-sm text-red-700">
             This user has no email address on file, so a welcome email can't be sent.
           </div>
@@ -1593,8 +1596,17 @@ const welcomeCodesFiltered = computed(() => {
   const q = welcomeSearch.value.trim().toLowerCase()
   return q ? welcomeCodes.value.filter(c => c.code.toLowerCase().includes(q)) : welcomeCodes.value
 })
+// Mirrors the server-side refusal in welcome-email.post.js (banned / suspended / deactivated).
+const welcomeBlockedReason = computed(() => {
+  const u = welcomeTarget.value
+  if (!u) return ''
+  if (u.banned) return 'banned'
+  if (isSuspended(u)) return 'suspended'
+  if (u.active === false) return 'deactivated'
+  return ''
+})
 const welcomeCanSend = computed(() =>
-  !!welcomeTarget.value?.hasEmail && !!welcomeCodeId.value && !welcomeLoading.value && !welcomeSending.value
+  !welcomeBlockedReason.value && !!welcomeTarget.value?.hasEmail && !!welcomeCodeId.value && !welcomeLoading.value && !welcomeSending.value
 )
 
 function closeWelcomeModal() {
