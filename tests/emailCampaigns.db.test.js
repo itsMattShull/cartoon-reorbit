@@ -519,14 +519,15 @@ run('admin API: settings, validation, a harmless test send, and stats — admins
 
 run('admin test-send to a chosen player: goes to them with their name, never to blocked accounts, mints nothing', async () => {
   const admin = await mkPlayer({ isAdmin: true })
-  const target = await mkPlayer({ username: 'TargetTina' })
+  const tname = `TargetTina${randomUUID().slice(0, 6)}`
+  const target = await mkPlayer({ username: tname })
   const call = (body, userId = admin.id) => api.call('post', '/api/admin/email-campaigns/WELCOME/test', { userId, body })
 
   smtp.reset()
   const ok = await call({ targetUserId: target.id })
   assert.equal(ok.status, 200)
   assert.deepEqual(smtp.sentTo(), [target.email])
-  assert.ok(decodeMessage(smtp.messages[0].raw).includes('TargetTina'))
+  assert.ok(decodeMessage(smtp.messages[0].raw).includes(tname))
   assert.equal(await prisma.automatedEmail.count(), 0)
 
   smtp.reset()
@@ -544,9 +545,9 @@ run('admin test-send to a chosen player: goes to them with their name, never to 
   assert.equal(smtp.messages.length, 0, 'nothing sent to a blocked account')
 
   // Search: usernames only, with the reason a player can't be tested.
-  const found = await api.call('get', '/api/admin/email-campaigns/users?q=TargetTina', { userId: admin.id })
+  const found = await api.call('get', `/api/admin/email-campaigns/users?q=${tname}`, { userId: admin.id })
   assert.equal(found.status, 200)
-  assert.deepEqual(found.body.items.map(i => ({ u: i.username, b: i.blockedReason })), [{ u: 'TargetTina', b: null }])
+  assert.deepEqual(found.body.items.map(i => ({ u: i.username, b: i.blockedReason })), [{ u: tname, b: null }])
   assert.ok(!JSON.stringify(found.body).includes(target.email), 'never exposes the address')
   const ban = await api.call('get', `/api/admin/email-campaigns/users?q=${blocked.banned.username}`, { userId: admin.id })
   assert.match(ban.body.items[0].blockedReason, /banned/)
