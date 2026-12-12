@@ -1010,6 +1010,8 @@ model User {
   notifications               Notification[]
   claims                      Claim[]
   redeemAttemptLogs           RedeemAttemptLog[]
+  welcomeEmails               WelcomeEmail[]      @relation("WelcomeEmailUser")
+  welcomeEmailsSent           WelcomeEmail[]      @relation("WelcomeEmailSentBy")
   visits                      Visit[]
   points                      UserPoints?
   ctoons                      UserCtoon[]
@@ -1413,6 +1415,7 @@ model ClaimCode {
   userAvatarUnlocks     UserAvatar[]            @relation("UserAvatarSourceCode")
   handicapHolds         HandicapRedeemHold[]
   failedAttempts        RedeemAttemptLog[]
+  welcomeEmails         WelcomeEmail[]
 }
 
 model Claim {
@@ -1513,6 +1516,32 @@ model HandicapRedeemHold {
 
   @@unique([userId, codeId])
   @@index([codeId, status])
+}
+
+// One row per "Welcome to Cartoon ReOrbit" email an admin sends from Manage Users (see
+// server/api/admin/users/[id]/welcome-email.post.js). Only `sentAt` and `openedAt` are stored:
+// "Redeemed" is derived at read time from the Claim row for (userId, codeId) made on/after
+// `sentAt`, so redemption (server/utils/codeRedemption.js) never has to know this table exists.
+// `token` is the unguessable id in the email's tracked button link
+// (server/api/welcome-email/open/[token].get.js) — it stamps `openedAt` once, then redirects the
+// player to /redeem with the code filled in. `codeText` is a snapshot so the stats list still
+// reads correctly if the code is later removed (codeId then goes null).
+model WelcomeEmail {
+  id       String    @id @default(uuid())
+  userId   String
+  codeId   String?
+  codeText String
+  sentById String?
+  token    String    @unique
+  sentAt   DateTime  @default(now())
+  openedAt DateTime?
+
+  user   User       @relation("WelcomeEmailUser", fields: [userId], references: [id], onDelete: Cascade)
+  sentBy User?      @relation("WelcomeEmailSentBy", fields: [sentById], references: [id], onDelete: SetNull)
+  code   ClaimCode? @relation(fields: [codeId], references: [id], onDelete: SetNull)
+
+  @@index([sentAt])
+  @@index([userId, codeId])
 }
 
 model ClaimCodeReward {
