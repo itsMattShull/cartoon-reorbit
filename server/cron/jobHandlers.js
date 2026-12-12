@@ -30,6 +30,7 @@ import { applyDissolveSchedule, getDissolveScheduleConfig, requeueOverdueDissolv
 import { reconcileDissolveQueueOwnership } from '../utils/dissolveMisfire.js'
 import { reconcilePackRewards } from '../utils/ogGtoonsPackReward.js'
 import { moveSealedPacks } from '../utils/userPackTransfer.js'
+import { rebalancePackOdds } from '../utils/packOdds.js'
 import { logAuctionOnlyError } from '../utils/auctionOnlyErrorLog.js'
 import { activateAuctionOnlyRow, AUCTION_ONLY_ROW_INCLUDE } from '../utils/auctionOnlyActivate.js'
 import { logCronError } from '../utils/cronErrorLog.js'
@@ -987,13 +988,31 @@ async function togglePacks(packId = null) {
   const now = new Date()
   const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000)
   const only = packId ? { id: packId } : {}
+  const goingLive = {
+    ...only,
+    sentAt: null,
+    scheduledAt: { lte: now },
+    OR: [{ scheduledOffAt: null }, { scheduledOffAt: { gt: now } }]
+  }
+  // Auto-balanced packs get fresh odds as they go live: the cToons in them that are also sold on their own may
+  // have kept selling since the pack was saved (server/utils/packOdds.js). Done BEFORE the listing flips so nobody
+  // buys at the stale numbers. A pack whose recalculation errors still goes live, on the odds it was saved with,
+  // and the run is reported as failed further down.
+  const autoBalanced = await prisma.pack.findMany({ where: { ...goingLive, autoOdds: true }, select: { id: true } })
+  let oddsRecalculated = 0
+  const oddsFailed = []
+  for (const { id } of autoBalanced) {
+    try {
+      const odds = await rebalancePackOdds(prisma, id)
+      if (odds.applied) oddsRecalculated += 1
+      else console.warn(`[togglePacks] pack ${id} goes live on its saved odds: ${odds.message}`)
+    } catch (e) {
+      console.error(`[togglePacks] pack ${id}: odds recalculation failed`, e)
+      oddsFailed.push(id)
+    }
+  }
   const on = await prisma.pack.updateMany({
-    where: {
-      ...only,
-      sentAt: null,
-      scheduledAt: { lte: now },
-      OR: [{ scheduledOffAt: null }, { scheduledOffAt: { gt: now } }]
-    },
+    where: goingLive,
     data: { inCmart: true, sentAt: now }
   })
   const off = await prisma.pack.updateMany({
@@ -1006,7 +1025,12 @@ async function togglePacks(packId = null) {
     },
     data: { inCmart: false }
   })
-  return (on.count || off.count) ? { packsOn: on.count, packsOff: off.count } : undefined
+  if (oddsFailed.length) {
+    throw new Error(`Pack odds recalculation failed for ${oddsFailed.length} pack(s) going live (they are live on their saved odds): ${oddsFailed.join(', ')}`)
+  }
+  return (on.count || off.count)
+    ? { packsOn: on.count, packsOff: off.count, ...(oddsRecalculated ? { oddsRecalculated } : {}) }
+    : undefined
 }
 
 async function markScheduledPacksInCmart() {

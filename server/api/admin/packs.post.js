@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url'
 
 import { prisma as db } from '@/server/prisma'
 import { schedulePackToggle, bestEffort } from '@/server/utils/queues'
+import { applyAutoOdds, autoOddsBlocksSave } from '@/server/utils/packOdds'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const baseDir = process.env.NODE_ENV === 'production'
@@ -166,6 +167,10 @@ export default defineEventHandler(async (event) => {
   })
   const defaultMaxBuys = globalCfg?.packMaxDefaultBuysPerUser ?? 5
 
+  // Auto-balanced pack: the server works the odds out from what is left to mint (server/utils/packOdds.js), so the
+  // weights and rarity chances in the payload are only the form's preview and are not stored.
+  const autoOdds = meta.autoOdds === true
+
   const result = await db.$transaction(async (tx) => {
     const pack = await tx.pack.create({
       data: {
@@ -175,6 +180,7 @@ export default defineEventHandler(async (event) => {
         imagePath,
         inCmart: meta.inCmart ?? false,
         priceDecays: meta.priceDecays !== false,
+        autoOdds,
         sellOutBehavior: meta.sellOutBehavior ?? 'REMOVE_ON_ANY_RARITY_EMPTY',
         scheduledAt,
         scheduledOffAt,
@@ -184,7 +190,7 @@ export default defineEventHandler(async (event) => {
     })
 
     if (meta.rarityConfigs?.length) {
-      const probabilities = meta.rarityConfigs.map(r => r.probabilityPercent)
+      const probabilities = meta.rarityConfigs.map(r => autoOdds ? 100 : r.probabilityPercent)
       if (!probabilities.some(p => p === 100)) {
         throw createError({
           statusCode: 400,
@@ -199,11 +205,11 @@ export default defineEventHandler(async (event) => {
       }
 
       await tx.packRarityConfig.createMany({
-        data: meta.rarityConfigs.map(r => ({
+        data: meta.rarityConfigs.map((r, i) => ({
           packId: pack.id,
           rarity: r.rarity,
           count: r.count,
-          probabilityPercent: r.probabilityPercent
+          probabilityPercent: probabilities[i]
         }))
       })
     }
@@ -213,9 +219,15 @@ export default defineEventHandler(async (event) => {
         data: meta.ctoonOptions.map(o => ({
           packId: pack.id,
           ctoonId: o.ctoonId,
-          weight: o.weight || 1
+          weight: autoOdds ? 1 : (o.weight || 1)
         }))
       })
+    }
+
+    // First of the three moments an auto-balanced pack's odds are calculated (then: going live, a cToon selling out).
+    if (autoOdds) {
+      const odds = await applyAutoOdds(tx, pack.id)
+      if (autoOddsBlocksSave(odds)) throw createError({ statusCode: 400, statusMessage: odds.message })
     }
 
     return pack
