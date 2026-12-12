@@ -243,11 +243,12 @@ export async function redeemClaimCode(userId, code, { bypassHandicap = false } =
         const minted = await prisma.userCtoon.findFirst({
           where: { userId, ctoonId },
           orderBy: { createdAt: 'desc' },
-          select: { mintNumber: true, isFirstEdition: true }
+          select: { id: true, mintNumber: true, isFirstEdition: true }
         })
         mintedRecords.push({
           ctoonId,
           name,
+          userCtoonId: minted?.id ?? null,
           mintNumber: minted?.mintNumber ?? null,
           isFirstEdition: minted?.isFirstEdition ?? false,
           assetPath: award.assetPath,

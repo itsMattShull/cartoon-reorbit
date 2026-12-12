@@ -2911,6 +2911,11 @@ model TradeOffer {
   /// on accept. Not locked at creation — availability is checked on accept.
   pointsRequested Int      @default(0)
   status          String   @default("PENDING") // e.g. PENDING, ACCEPTED, REJECTED, WITHDRAWN, COUNTERED
+  /// Optional short note from the offer's creator to its recipient — set independently on a
+  /// counter (never inherited from the offer it replaces). Length-capped and checked against
+  /// MyOrbitBannedWord by server/utils/tradeOffer.js's parseTradeMessage/getBannedWords, the
+  /// same moderation already used for MyOrbit chat.
+  message         String?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
