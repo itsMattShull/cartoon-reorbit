@@ -116,6 +116,13 @@ const msg = (type, over = {}) => buildCampaignEmail(type, {
   unsubscribeUrl: 'https://x.test/unsub/abc', rewardSummary: '250 points · 1 pack', expiresAt: '2027-01-11T00:00:00Z', ...over
 })
 
+test('button labels and the plain-text version are escaped exactly once', () => {
+  const w = msg('WINBACK')
+  assert.ok(w.html.includes('Come Back &amp; Redeem'), 'the ampersand is escaped once in the HTML')
+  assert.ok(!w.html.includes('&amp;amp;'))
+  assert.ok(!/&amp;|&#39;|&quot;/.test(w.text), 'the plain-text version carries no HTML entities')
+})
+
 test('every email is mobile friendly, with the logo centred at the top, then the code and the redeem button', () => {
   for (const type of R.EMAIL_CAMPAIGN_TYPES) {
     const { html, text, subject } = msg(type)

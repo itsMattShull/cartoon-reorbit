@@ -76,7 +76,7 @@ function content(type, { name, rawName, hasDiscord }) {
         heading: `We miss you, ${name}!`,
         intro: 'It&#8217;s been a while since your last visit, and there&#8217;s plenty new to explore. Come back and see &#8212; here&#8217;s a one-time code just for you.',
         introText: 'It\'s been a while since your last visit, and there\'s plenty new to explore. Come back and see - here\'s a one-time code just for you.',
-        cta: 'Come Back &amp; Redeem'
+        cta: 'Come Back & Redeem'
       }
     default:
       throw new Error(`Unknown email type: ${type}`)
