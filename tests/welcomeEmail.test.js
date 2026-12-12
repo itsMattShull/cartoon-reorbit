@@ -105,3 +105,22 @@ test('logged-out opens go through Discord sign-in and the callback returns them 
   // brand-new accounts must still finish username setup first
   assert.ok(cb.indexOf("if (result.isNew) return sendRedirect(event, '/setup-username')") < cb.indexOf('parked ||'))
 })
+
+test('never emails banned, suspended or deactivated accounts — refused before anything is recorded or sent', () => {
+  const src = readFileSync(join(root, 'server/api/admin/users/[id]/welcome-email.post.js'), 'utf8')
+  const at = re => { const m = src.search(re); assert.ok(m >= 0, String(re)); return m }
+  const banned = at(/if \(target\.banned\)/)
+  const suspended = at(/target\.suspendedUntil && target\.suspendedUntil > new Date\(\)/)
+  const inactive = at(/if \(!target\.active\)/)
+  const firstSideEffect = Math.min(at(/welcomeEmail\.create/), at(/await sendMail\(/))
+  assert.match(src, /suspendedUntil: true/) // actually selected, not just referenced
+  for (const idx of [banned, suspended, inactive]) assert.ok(idx < firstSideEffect)
+  // each refusal is a 400 that throws
+  for (const word of ['banned', 'suspended', 'deactivated']) {
+    assert.match(src, new RegExp(`throw createError\\(\\{ statusCode: 400, statusMessage: 'This account is ${word}`))
+  }
+  // and the modal blocks it up front too
+  const ui = readFileSync(join(root, 'components/newsite/AdminManageUsers.vue'), 'utf8')
+  assert.match(ui, /welcomeBlockedReason[\s\S]{0,300}u\.banned[\s\S]{0,80}isSuspended\(u\)[\s\S]{0,80}u\.active === false/)
+  assert.match(ui, /!welcomeBlockedReason\.value && !!welcomeTarget\.value\?\.hasEmail/)
+})
