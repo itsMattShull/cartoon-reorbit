@@ -325,14 +325,43 @@ export async function runEmailCampaigns({ db = prisma, now = new Date() } = {}) 
 }
 
 /** Sends a sample of one campaign's email to `to`. Mints no code and records nothing. */
-export async function sendTestEmail(db, type, campaign, to, fallbackOrigin = '') {
+export async function sendTestEmail(db, type, campaign, to, fallbackOrigin = '', { username = 'AwesomeAlienAce' } = {}) {
   const ctx = await messageContext(db, fallbackOrigin)
   const now = new Date()
   const msg = composeMessage(type, {
-    username: 'AwesomeAlienAce', code: `${CAMPAIGN_META[type].codePrefix}-SAMPLE00`, expiresAt: codeExpiry(campaign, now),
+    username, code: `${CAMPAIGN_META[type].codePrefix}-SAMPLE00`, expiresAt: codeExpiry(campaign, now),
     token: '0'.repeat(48), rewards: campaign.rewards
   }, ctx)
   await sendMail({ to, subject: `[TEST] ${msg.subject}`, html: msg.html, text: msg.text })
+}
+
+/**
+ * Why this player must not be emailed (the same rules the automated sends use), or null when they
+ * may be. Used for admin test-sends to a chosen player, so a test can never reach a banned,
+ * suspended, deactivated or unsubscribed account.
+ */
+export function emailBlockReason(user, now = new Date()) {
+  if (!user) return 'That player was not found.'
+  if (!user.email) return 'That player has no email address on file.'
+  if (user.active === false) return 'That account is deactivated.'
+  if (user.banned) return 'That account is banned.'
+  if (user.suspendedUntil && new Date(user.suspendedUntil) > now) return 'That account is suspended.'
+  if (user.emailOptOut) return 'That player has unsubscribed from emails.'
+  return null
+}
+
+/** Player search for the "send a test to a player" picker. Never returns the email address itself. */
+export async function searchTestRecipients(db, q, limit = 8) {
+  const query = String(q || '').trim().replace(/^@+/, '')
+  if (!query) return []
+  const rows = await db.user.findMany({
+    where: { username: { contains: query, mode: 'insensitive' } },
+    orderBy: { username: 'asc' },
+    take: Math.min(Math.max(Number(limit) || 8, 1), 20),
+    select: { id: true, username: true, email: true, active: true, banned: true, suspendedUntil: true, emailOptOut: true }
+  })
+  const now = new Date()
+  return rows.filter(r => r.username).map(r => ({ id: r.id, username: r.username, blockedReason: emailBlockReason(r, now) }))
 }
 
 // ── Stats ────────────────────────────────────────────────────────────────────────────────

@@ -157,7 +157,50 @@
                 :title="config.smtp.configured ? 'Emails a sample to your own address using the saved settings' : 'Set up SMTP first'"
                 @click="sendTest(c.type)"
               >{{ busy[c.type] === 'test' ? 'Sending…' : 'Send me a test' }}</button>
+              <button
+                class="px-4 py-2 sm:px-3 sm:py-1 text-sm border rounded-md bg-white hover:bg-gray-50"
+                :disabled="!!busy[c.type] || !config.smtp.configured"
+                :title="config.smtp.configured ? 'Emails a sample to a player you pick (no code is created)' : 'Set up SMTP first'"
+                @click="togglePicker(c.type)"
+              >{{ picker[c.type]?.open ? 'Cancel' : 'Send a test to a player…' }}</button>
               <span v-if="isDirty(c.type)" class="text-[11px] text-amber-700">Unsaved changes</span>
+            </div>
+
+            <div v-if="picker[c.type]?.open" class="border rounded-md p-2 space-y-2 bg-gray-50">
+              <div class="text-xs text-gray-600">Sends the saved version of this email to the player you choose. It uses a sample code, creates nothing and doesn't affect the stats.</div>
+              <div v-if="picker[c.type].chosen" class="flex flex-wrap items-center gap-2 text-sm">
+                <span>To: <strong>{{ picker[c.type].chosen.username }}</strong></span>
+                <button class="text-xs underline text-gray-600" @click="picker[c.type].chosen = null">Change</button>
+                <button
+                  class="px-3 py-1 text-sm rounded-md text-white"
+                  :class="busy[c.type] ? 'bg-blue-300 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700'"
+                  :disabled="!!busy[c.type]"
+                  @click="sendTest(c.type, picker[c.type].chosen)"
+                >{{ busy[c.type] === 'test' ? 'Sending…' : 'Send test' }}</button>
+              </div>
+              <div v-else>
+                <input
+                  v-model="picker[c.type].q"
+                  type="text"
+                  placeholder="Search by username"
+                  class="w-full px-2 py-1.5 text-sm border rounded-md bg-white"
+                  @input="searchPlayers(c.type)"
+                />
+                <ul v-if="picker[c.type].results.length" class="mt-1 border rounded-md bg-white divide-y max-h-48 overflow-auto">
+                  <li v-for="u in picker[c.type].results" :key="u.id">
+                    <button
+                      class="w-full text-left px-2 py-1.5 text-sm flex items-center justify-between gap-2"
+                      :class="u.blockedReason ? 'text-gray-400 cursor-not-allowed' : 'hover:bg-gray-50'"
+                      :disabled="!!u.blockedReason"
+                      @click="picker[c.type].chosen = u"
+                    >
+                      <span class="truncate">{{ u.username }}</span>
+                      <span v-if="u.blockedReason" class="text-[11px] shrink-0">{{ u.blockedReason }}</span>
+                    </button>
+                  </li>
+                </ul>
+                <p v-else-if="picker[c.type].q.trim() && !picker[c.type].searching" class="mt-1 text-xs text-gray-500">No players found.</p>
+              </div>
             </div>
           </div>
         </section>
@@ -204,6 +247,8 @@ const drafts = reactive({})   // type -> editable copy of the saved settings
 const saved = reactive({})    // type -> JSON of what is saved, to flag unsaved edits
 const msgs = reactive({})
 const busy = reactive({})
+const picker = reactive({})
+let searchTimer = null
 
 // Pickers for the reward editor (same endpoints the Achievements reward editor uses).
 const ctoons = ref([])
@@ -291,12 +336,45 @@ async function save(type) {
   }
 }
 
-async function sendTest(type) {
+function togglePicker(type) {
+  const open = !picker[type]?.open
+  picker[type] = { open, q: '', results: [], chosen: null, searching: false }
+}
+
+function searchPlayers(type) {
+  clearTimeout(searchTimer)
+  const p = picker[type]
+  const q = p.q.trim()
+  if (!q) { p.results = []; return }
+  p.searching = true
+  searchTimer = setTimeout(async () => {
+    try {
+      const res = await $fetch('/api/admin/email-campaigns/users', { query: { q } })
+      if (p.q.trim() === q) p.results = res.items || []
+    } catch {
+      p.results = []
+    } finally {
+      if (p.q.trim() === q) p.searching = false
+    }
+  }, 250)
+}
+
+// target = a player picked from the search, or omitted to send the test to yourself.
+async function sendTest(type, target = null) {
   busy[type] = 'test'
   msgs[type] = null
   try {
-    await $fetch(`/api/admin/email-campaigns/${type}/test`, { method: 'POST' })
-    msgs[type] = { kind: 'ok', text: 'Test email sent to your address (it uses the saved settings).' }
+    await $fetch(`/api/admin/email-campaigns/${type}/test`, {
+      method: 'POST',
+      body: target ? { targetUserId: target.id } : {}
+    })
+    msgs[type] = {
+      kind: 'ok',
+      text: target
+        ? `Test email sent to ${target.username} (it uses the saved settings).`
+        : 'Test email sent to your address (it uses the saved settings).'
+    }
+    if (target) picker[type] = { open: false, q: '', results: [], chosen: null, searching: false }
   } catch (e) {
     msgs[type] = { kind: 'err', text: errText(e, 'Failed to send the test.') }
   } finally {

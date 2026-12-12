@@ -114,7 +114,8 @@ before(async () => {
     { method: 'get', path: '/api/admin/email-campaigns', handler: await h('../server/api/admin/email-campaigns/index.get.js') },
     { method: 'get', path: '/api/admin/email-campaigns/stats', handler: await h('../server/api/admin/email-campaigns/stats.get.js') },
     { method: 'put', path: '/api/admin/email-campaigns/:type', handler: await h('../server/api/admin/email-campaigns/[type].put.js') },
-    { method: 'post', path: '/api/admin/email-campaigns/:type/test', handler: await h('../server/api/admin/email-campaigns/[type]/test.post.js') }
+    { method: 'post', path: '/api/admin/email-campaigns/:type/test', handler: await h('../server/api/admin/email-campaigns/[type]/test.post.js') },
+    { method: 'get', path: '/api/admin/email-campaigns/users', handler: await h('../server/api/admin/email-campaigns/users.get.js') }
   ])
   await prisma.globalGameConfig.upsert({ where: { id: 'singleton' }, create: { id: 'singleton', logoPath: '/images/global/logo-test.png' }, update: { logoPath: '/images/global/logo-test.png' } })
 })
@@ -514,6 +515,43 @@ run('admin API: settings, validation, a harmless test send, and stats — admins
   assert.equal(st.status, 200)
   assert.deepEqual(st.body.total, { sent: 0, opened: 0, redeemed: 0, discordClicks: 0, inDiscord: 0, failed: 0, pending: 0 })
   assert.deepEqual(st.body.recent, [])
+})
+
+run('admin test-send to a chosen player: goes to them with their name, never to blocked accounts, mints nothing', async () => {
+  const admin = await mkPlayer({ isAdmin: true })
+  const target = await mkPlayer({ username: 'TargetTina' })
+  const call = (body, userId = admin.id) => api.call('post', '/api/admin/email-campaigns/WELCOME/test', { userId, body })
+
+  smtp.reset()
+  const ok = await call({ targetUserId: target.id })
+  assert.equal(ok.status, 200)
+  assert.deepEqual(smtp.sentTo(), [target.email])
+  assert.ok(decodeMessage(smtp.messages[0].raw).includes('TargetTina'))
+  assert.equal(await prisma.automatedEmail.count(), 0)
+
+  smtp.reset()
+  const blocked = {
+    banned: await mkPlayer({ banned: true }),
+    deactivated: await mkPlayer({ active: false }),
+    suspended: await mkPlayer({ suspendedUntil: new Date(Date.now() + DAY) }),
+    optedOut: await mkPlayer({ emailOptOut: true }),
+    noEmail: await mkPlayer({ email: null })
+  }
+  for (const [k, u] of Object.entries(blocked)) {
+    assert.equal((await call({ targetUserId: u.id })).status, 400, k)
+  }
+  assert.equal((await call({ targetUserId: 'nope' })).status, 404)
+  assert.equal(smtp.messages.length, 0, 'nothing sent to a blocked account')
+
+  // Search: usernames only, with the reason a player can't be tested.
+  const found = await api.call('get', '/api/admin/email-campaigns/users?q=TargetTina', { userId: admin.id })
+  assert.equal(found.status, 200)
+  assert.deepEqual(found.body.items.map(i => ({ u: i.username, b: i.blockedReason })), [{ u: 'TargetTina', b: null }])
+  assert.ok(!JSON.stringify(found.body).includes(target.email), 'never exposes the address')
+  const ban = await api.call('get', `/api/admin/email-campaigns/users?q=${blocked.banned.username}`, { userId: admin.id })
+  assert.match(ban.body.items[0].blockedReason, /banned/)
+  const plain = await mkPlayer()
+  assert.equal((await api.call('get', '/api/admin/email-campaigns/users?q=x', { userId: plain.id })).status, 403)
 })
 
 run('the "due now" preview counts without sending anything', async () => {
