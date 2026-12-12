@@ -24,6 +24,10 @@
         <div class="pack-preview-card">
           <button class="pack-overlay-close" @click="packPreviewVisible = false">✕</button>
           <p class="pack-preview-name">{{ packPreviewPack?.name }}</p>
+          <label class="pack-preview-hide-owned">
+            <input v-model="hideOwnedInPreview" type="checkbox" />
+            Hide Owned
+          </label>
           <div
             v-for="(list, rarity) in previewGroupedByRarity"
             :key="rarity"
@@ -34,7 +38,8 @@
               {{ previewRarityProbMap[rarity] ?? 0 }}% chance to receive
               {{ previewRarityCountMap[rarity] ?? 0 }} cToon(s)
             </p>
-            <div class="pack-preview-ctoon-grid">
+            <p v-if="hideOwnedInPreview && !list.length" class="pack-preview-all-owned">You own every {{ rarity }} cToon in this pack!</p>
+            <div v-else class="pack-preview-ctoon-grid">
               <div
                 v-for="item in list"
                 :key="item.ctoonId"
@@ -570,12 +575,33 @@ const packPreviewVisible = ref(false)
 const packPreviewPack    = ref(null)
 const packPreviewLoading = ref(false)
 
-const previewGroupedByRarity = computed(() => {
+// Remembered across visits in this browser — a per-viewer convenience, not state the server
+// needs to know about. Odds/probabilities below are never filtered by it (previewRarityProbMap/
+// previewRarityCountMap read packPreviewPack directly) — only which cToons are SHOWN changes.
+const HIDE_OWNED_PREVIEW_KEY = 'cmart-hide-owned-preview'
+const hideOwnedInPreview = ref(false)
+try { hideOwnedInPreview.value = localStorage.getItem(HIDE_OWNED_PREVIEW_KEY) === '1' } catch {}
+watch(hideOwnedInPreview, (v) => {
+  try { localStorage.setItem(HIDE_OWNED_PREVIEW_KEY, v ? '1' : '0') } catch {}
+})
+
+// Every rarity the pack actually has, unfiltered — so a rarity group's title/odds still show
+// even when "Hide Owned" leaves it with nothing to display (see previewGroupedByRarity below).
+const previewGroupsAll = computed(() => {
   if (!packPreviewPack.value?.ctoonOptions) return {}
   return packPreviewPack.value.ctoonOptions.reduce((acc, o) => {
     ;(acc[o.rarity] = acc[o.rarity] || []).push(o)
     return acc
   }, {})
+})
+
+const previewGroupedByRarity = computed(() => {
+  if (!hideOwnedInPreview.value) return previewGroupsAll.value
+  const out = {}
+  for (const [rarity, list] of Object.entries(previewGroupsAll.value)) {
+    out[rarity] = list.filter(o => !originalOwnedSet.value.has(o.ctoonId))
+  }
+  return out
 })
 
 const previewRarityProbMap = computed(() => {
@@ -1448,6 +1474,23 @@ async function closeOverlay() {
   font-weight: bold;
   text-align: center;
   color: #fff;
+  margin: 0;
+}
+
+.pack-preview-hide-owned {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: center;
+  font-size: 0.78rem;
+  color: rgba(255, 255, 255, 0.85);
+  cursor: pointer;
+}
+
+.pack-preview-all-owned {
+  font-size: 0.75rem;
+  color: rgba(255, 255, 255, 0.55);
+  font-style: italic;
   margin: 0;
 }
 

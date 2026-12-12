@@ -17,7 +17,10 @@ import {
   createTradeOfferTx,
   assertOfferHasContent,
   sendTradeOfferDM,
-  captureRequestMeta
+  captureRequestMeta,
+  parseTradeMessage,
+  containsBannedWord,
+  getBannedWords
 } from '@/server/utils/tradeOffer'
 import { notifyTradeOfferReceived } from '@/server/utils/notifications'
 
@@ -43,11 +46,20 @@ export default defineEventHandler(async (event) => {
     // Sealed packs, by TYPE and quantity: [{ packId, quantity }]. The server picks the actual copies.
     packsOffered: packsOfferedRaw = [],
     packsRequested: packsRequestedRaw = [],
-    pointsOffered = 0
+    pointsOffered = 0,
+    message: messageRaw
   } = await readBody(event)
 
   if (!recipientUsername || typeof recipientUsername !== 'string') {
     throw createError({ statusCode: 400, statusMessage: 'recipientUsername is required' })
+  }
+
+  const parsedMessage = parseTradeMessage(messageRaw)
+  if (!parsedMessage.ok) {
+    throw createError({ statusCode: 400, statusMessage: 'Message is too long.' })
+  }
+  if (parsedMessage.message && containsBannedWord(parsedMessage.message, await getBannedWords())) {
+    throw createError({ statusCode: 400, statusMessage: 'Message contains a banned word or phrase.' })
   }
 
   const { resolvedOffered, resolvedRequested } = await resolveOfferCtoons({
@@ -85,6 +97,7 @@ export default defineEventHandler(async (event) => {
     resolvedRequested,
     packsOffered,
     packsRequested,
+    message: parsedMessage.message,
     initiatorIp,
     initiatorUserAgent
   }))

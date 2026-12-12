@@ -53,6 +53,7 @@
               <span class="tr-col-stat">
                 <span class="tr-badge" :class="statusBadgeClass(offer.status)">{{ offer.status.toLowerCase() }}</span>
                 <span v-if="offer.counteredOfferId" class="tr-badge badge-countered" title="This offer is a counter to an earlier offer">counter</span>
+                <span v-if="offer.message" class="tr-msg-indicator" :title="offer.message" :aria-label="`Message: ${offer.message}`">💬</span>
               </span>
               <span class="tr-col-date">{{ formatDate(offer.createdAt) }}</span>
               <span class="tr-col-act"><button class="tr-view-btn" @click="viewOffer(offer)">View</button></span>
@@ -90,6 +91,7 @@
               <span class="tr-col-stat">
                 <span class="tr-badge" :class="statusBadgeClass(offer.status)">{{ offer.status.toLowerCase() }}</span>
                 <span v-if="offer.counteredOfferId" class="tr-badge badge-countered" title="This offer is a counter to an earlier offer">counter</span>
+                <span v-if="offer.message" class="tr-msg-indicator" :title="offer.message" :aria-label="`Message: ${offer.message}`">💬</span>
               </span>
               <span class="tr-col-date">{{ formatDate(offer.createdAt) }}</span>
               <span class="tr-col-act"><button class="tr-view-btn" @click="viewOffer(offer)">View</button></span>
@@ -550,6 +552,21 @@
               </div>
             </div>
           </div>
+
+          <div class="tr-message-field">
+            <label for="trOfferMessage" class="tr-message-label">
+              Message to {{ tradeTargetUser.username }} <span class="tr-suggest-dim">(optional)</span>
+            </label>
+            <textarea
+              id="trOfferMessage"
+              v-model="offerMessage"
+              class="tr-message-input"
+              :maxlength="TRADE_MESSAGE_MAX_LENGTH"
+              rows="2"
+              placeholder="Say something about this trade…"
+            ></textarea>
+            <div class="tr-message-count">{{ offerMessage.length }}/{{ TRADE_MESSAGE_MAX_LENGTH }}</div>
+          </div>
         </template>
 
       </template>
@@ -575,6 +592,7 @@
                 <span class="tr-badge" :class="statusBadgeClass(currentOffer.status)">{{ currentOffer.status.toLowerCase() }}</span>
                 <span class="tm-dim">{{ formatDateTime(currentOffer.createdAt) }}</span>
               </div>
+              <div v-if="currentOffer.message" class="tm-message">💬 "{{ currentOffer.message }}"</div>
             </div>
             <button class="tm-close" @click="closeModal">✕</button>
           </div>
@@ -1382,6 +1400,7 @@ async function clearTarget(focusInput = false) {
   pinnedTargetIds.value = new Set(); pinnedInitiatorIds.value = new Set()
   limitNotified.target = false; limitNotified.initiator = false
   selectedTargetCtoons.value = []; selectedInitiatorCtoons.value = []; pointsToOffer.value = 0; pointsToRequest.value = 0
+  offerMessage.value = ''
   requestedPacks.value = []; offeredPacks.value = []
   otherCtoons.value = []; selfCtoons.value = []; otherTradeList.value = []; selfTradeList.value = []
   pageOther.value = 1; pageSelf.value = 1
@@ -1755,6 +1774,11 @@ const pointsToOffer = ref(0)
 // Counter offers only; always 0 (and never sent) outside counter mode.
 const pointsToRequest = ref(0)
 const makingOffer = ref(false)
+// Optional note sent with an offer or counter — never inherited from the offer being countered
+// (clearTarget() above resets it before the counter-mirror logic runs). Server-enforced cap in
+// server/utils/tradeOffer.js's parseTradeMessage.
+const TRADE_MESSAGE_MAX_LENGTH = 500
+const offerMessage = ref('')
 
 /**
  * Locks shield you from other people asking; they never stop you giving a
@@ -1799,6 +1823,7 @@ async function sendOffer() {
     packsRequested: packPayload(requestedPacks.value),
     packsOffered: packPayload(offeredPacks.value),
     pointsOffered: pointsToOffer.value,
+    message: offerMessage.value.trim() || undefined,
   }
   try {
     makingOffer.value = true
@@ -2198,6 +2223,9 @@ onBeforeUnmount(() => {
 .badge-withdrawn { background: rgba(156,163,175,0.2); color: #9ca3af; border: 1px solid rgba(156,163,175,0.3); }
 /* Distinct from rejected: a countered offer was replaced, not turned down. */
 .badge-countered { background: rgba(96,165,250,0.2); color: #60a5fa; border: 1px solid rgba(96,165,250,0.35); }
+/* A note was sent with this offer — the emoji itself is the whole affordance; the title attribute
+   carries the message text for a hover/long-press preview without opening the detail modal. */
+.tr-msg-indicator { font-size: 0.7rem; cursor: default; }
 
 /* ── Create Trade: User picker ── */
 .tr-user-picker {
@@ -2346,6 +2374,14 @@ onBeforeUnmount(() => {
   display: grid; grid-template-columns: 1fr 1fr; gap: 10px; flex-shrink: 0;
 }
 .tr-confirm-col { background: rgba(0,0,0,0.2); border-radius: 6px; padding: 8px; }
+.tr-message-field { margin-top: 10px; flex-shrink: 0; }
+.tr-message-label { display: block; font-size: 0.68rem; font-weight: bold; color: rgba(255,255,255,0.8); margin-bottom: 4px; }
+.tr-message-input {
+  width: 100%; resize: vertical; min-height: 44px; border-radius: 6px; padding: 6px 8px;
+  background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.15); color: white; font-size: 0.75rem;
+}
+.tr-message-input::placeholder { color: rgba(255,255,255,0.4); }
+.tr-message-count { text-align: right; font-size: 0.6rem; color: rgba(255,255,255,0.5); margin-top: 2px; }
 .tr-confirm-label { font-size: 0.68rem; font-weight: bold; color: rgba(255,255,255,0.8); margin-bottom: 6px; }
 .tr-confirm-points { font-size: 0.65rem; color: var(--OrbitGreen); margin-bottom: 4px; }
 .tr-confirm-empty { margin-top: 4px; }
@@ -2484,6 +2520,7 @@ onBeforeUnmount(() => {
 .tm-head-info { display: flex; flex-direction: column; gap: 3px; }
 .tm-head-title { font-size: 0.82rem; font-weight: bold; color: white; }
 .tm-head-meta { display: flex; align-items: center; gap: 8px; font-size: 0.65rem; color: rgba(255,255,255,0.6); flex-wrap: wrap; }
+.tm-message { margin-top: 2px; font-size: 0.72rem; color: rgba(255,255,255,0.85); font-style: italic; word-break: break-word; }
 .tm-link { color: var(--OrbitLightBlue); text-decoration: none; }
 .tm-link:hover { text-decoration: underline; }
 .tm-close {

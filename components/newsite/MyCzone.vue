@@ -154,17 +154,24 @@
             </button>
           </div>
         </div>
-        <button
-          v-if="!isOwnZone && viewedUsername"
-          v-show="!cz.buildMode"
-          type="button"
-          class="cz-fav-star"
-          :class="{ active: isFavorited }"
-          :aria-pressed="isFavorited ? 'true' : 'false'"
-          :disabled="isTogglingFavorite"
-          :title="isFavorited ? 'Remove from Favorites' : 'Add to Favorites'"
-          @click="toggleFavorite"
-        >{{ isFavorited ? '★' : '☆' }}</button>
+        <div v-if="viewedUsername" v-show="!cz.buildMode" class="cz-fav-wrap">
+          <button
+            v-if="!isOwnZone"
+            type="button"
+            class="cz-fav-star"
+            :class="{ active: isFavorited }"
+            :aria-pressed="isFavorited ? 'true' : 'false'"
+            :disabled="isTogglingFavorite"
+            :title="isFavorited ? 'Remove from Favorites' : 'Add to Favorites'"
+            @click="toggleFavorite"
+          >{{ isFavorited ? '★' : '☆' }}</button>
+          <span v-else class="cz-fav-star cz-fav-star--readonly" aria-hidden="true">☆</span>
+          <span
+            class="cz-fav-count"
+            :title="`Favorited by ${favoriteCount} ${favoriteCount === 1 ? 'player' : 'players'}`"
+            :aria-label="`Favorited by ${favoriteCount} ${favoriteCount === 1 ? 'player' : 'players'}`"
+          >{{ favoriteCount }}</span>
+        </div>
         <div class="cz-owner-info" v-if="zoneLoading || viewedOwner">
           <template v-if="zoneLoading">
             <div class="cz-owner-avatar cz-skeleton cz-skeleton-avatar"></div>
@@ -1502,17 +1509,22 @@ function applyHighlightFromQuery() {
 // star's state is correct with no extra round-trip on first load.
 const isFavorited        = ref(false)
 const isTogglingFavorite = ref(false)
+// Visible to every viewer (owner included) next to the star — seeded by loadZone()'s response
+// the same way isFavorited is, and nudged optimistically by this viewer's own toggle below.
+const favoriteCount      = ref(0)
 
 async function toggleFavorite() {
   if (isOwnZone.value || !viewedUsername.value || isTogglingFavorite.value) return
   const username = viewedUsername.value
   const next = !isFavorited.value
   isFavorited.value = next // optimistic; reverted on failure below
+  favoriteCount.value = Math.max(0, favoriteCount.value + (next ? 1 : -1))
   isTogglingFavorite.value = true
   try {
     await $fetch(`/api/czone/favorites/${encodeURIComponent(username)}`, { method: next ? 'POST' : 'DELETE' })
   } catch {
     isFavorited.value = !next
+    favoriteCount.value = Math.max(0, favoriteCount.value + (next ? -1 : 1))
   } finally {
     isTogglingFavorite.value = false
   }
@@ -1554,7 +1566,10 @@ async function removeFavorite(username) {
   // no separate source of truth to reconcile against on failure beyond a
   // silent reload.
   favoriteCzones.value = favoriteCzones.value.filter(f => f.username !== username)
-  if (viewedUsername.value === username) isFavorited.value = false
+  if (viewedUsername.value === username && isFavorited.value) {
+    isFavorited.value = false
+    favoriteCount.value = Math.max(0, favoriteCount.value - 1)
+  }
   try {
     await $fetch(`/api/czone/favorites/${encodeURIComponent(username)}`, { method: 'DELETE' })
   } catch {
@@ -1766,6 +1781,7 @@ async function loadZone(username, { keepActiveZone = false } = {}) {
   viewedUsername.value = target
   zoneLoading.value    = true
   isFavorited.value    = false
+  favoriteCount.value  = 0
   // Drop the previous zone's search toon (and any in-flight search request) right away so it
   // can't linger over — or get applied to — the zone that's loading.
   cancelCzoneSearchLoad()
@@ -1780,6 +1796,7 @@ async function loadZone(username, { keepActiveZone = false } = {}) {
     cz.value.targetUsername = data.ownerName
     applyHighlightFromQuery()
     isFavorited.value      = !!data.isFavorited
+    favoriteCount.value    = Number(data.favoriteCount) || 0
     loadCzoneSearchItems()
     eagerLoadMissingDimensions()
 
@@ -3120,6 +3137,12 @@ defineExpose({ save, clearZone })
 }
 .cz-fav-star:hover { background: rgba(0,0,0,0.32); }
 .cz-fav-star.active { background: rgba(255,215,94,0.22); border-color: #ffd75e; }
+.cz-fav-star--readonly { cursor: default; }
+
+/* Wraps the star (toggle or read-only) with its favorite count — a plain flex
+   sibling so the star's own fixed circle size/position above is untouched. */
+.cz-fav-wrap { flex-shrink: 0; display: flex; align-items: center; gap: 3px; }
+.cz-fav-count { flex-shrink: 0; font-size: 0.78rem; font-weight: 600; color: #ffd75e; line-height: 1; min-width: 1ch; text-align: left; }
 .cz-fav-star:disabled { opacity: 0.6; cursor: default; }
 
 /* ── cZone search (bottombar trigger + modal) ── */

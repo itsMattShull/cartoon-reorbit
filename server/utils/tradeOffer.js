@@ -24,8 +24,42 @@ import { normalizePackWants, lockAndPickPacks } from '@/server/utils/userPackSta
 import { getClientRequestIP } from '@/server/utils/request-ip'
 import { encryptIp } from '@/server/utils/ip-encrypt'
 import { assertCanTrade } from '@/server/utils/tradeAuctionBan'
+import { containsBannedWord } from '@/server/utils/myOrbitChatFilter'
 
 export * from './tradeOfferRules'
+
+export const MAX_TRADE_MESSAGE_LENGTH = 500
+
+/**
+ * Trims and validates an optional trade/counter message. Returns `{ ok: true, message }`
+ * (message is `null` for an empty/omitted note — it stays optional) or `{ ok: false, reason }`.
+ * Same shape convention as server/utils/myOrbitChatFilter.js's parseMyOrbitChatMessage, just
+ * without the "empty is an error" rule — a trade needs no message at all.
+ */
+export function parseTradeMessage (raw) {
+  if (raw == null || raw === '') return { ok: true, message: null }
+  if (typeof raw !== 'string') return { ok: false, reason: 'not_a_string' }
+  const message = raw.trim()
+  if (!message) return { ok: true, message: null }
+  if (message.length > MAX_TRADE_MESSAGE_LENGTH) return { ok: false, reason: 'too_long' }
+  return { ok: true, message }
+}
+
+// Admin-managed banned-word list (MyOrbitBannedWord), cached the same way
+// server/utils/myOrbitSocket.js caches it for MyOrbit chat — a banned word added just now
+// taking up to BANNED_WORDS_TTL_MS to apply here is an acceptable staleness window, and far
+// cheaper than a DB round trip on every trade offer.
+const BANNED_WORDS_TTL_MS = 30_000
+let bannedWordsCache = { words: [], loadedAt: 0 }
+
+export async function getBannedWords () {
+  if (Date.now() - bannedWordsCache.loadedAt < BANNED_WORDS_TTL_MS) return bannedWordsCache.words
+  const rows = await prisma.myOrbitBannedWord.findMany({ select: { phrase: true } })
+  bannedWordsCache = { words: rows.map(r => r.phrase), loadedAt: Date.now() }
+  return bannedWordsCache.words
+}
+
+export { containsBannedWord }
 
 // Headers can be arbitrarily long; this only needs to be enough to identify a
 // browser/OS/device for the admin touch-trade report, not to store the raw
@@ -298,6 +332,9 @@ export async function createTradeOfferTx (tx, {
   packsOffered = [],
   packsRequested = [],
   counteredOfferId = null,
+  // Already validated/cleaned by the caller via parseTradeMessage + containsBannedWord —
+  // this just persists whatever it's given. `null` means no message.
+  message = null,
   // Request metadata for the offer's creator, captured by the caller (see
   // offers.post.js / counter.post.js) and stored encrypted for the admin
   // "Track Touch Trades" report — see TradeOffer.initiatorIp in schema.prisma.
@@ -349,6 +386,7 @@ export async function createTradeOfferTx (tx, {
       pointsOffered,
       pointsRequested,
       counteredOfferId,
+      message,
       initiatorIp,
       initiatorUserAgent,
       // createMany, not create: a nested `create` array emits one INSERT per
@@ -363,7 +401,7 @@ export async function createTradeOfferTx (tx, {
         }
       }
     },
-    select: { id: true, status: true, createdAt: true, counteredOfferId: true }
+    select: { id: true, status: true, createdAt: true, counteredOfferId: true, message: true }
   })
 
   const packRows = [

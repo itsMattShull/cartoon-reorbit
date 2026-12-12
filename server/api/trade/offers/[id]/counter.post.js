@@ -26,7 +26,10 @@ import {
   exceedsCounterChainDepth,
   sendTradeOfferDM,
   isUuid,
-  captureRequestMeta
+  captureRequestMeta,
+  parseTradeMessage,
+  containsBannedWord,
+  getBannedWords
 } from '@/server/utils/tradeOffer'
 import { MAX_COUNTER_CHAIN_DEPTH } from '@/server/utils/tradeOfferLimits'
 import { notifyTradeOfferReceived } from '@/server/utils/notifications'
@@ -63,9 +66,19 @@ export default defineEventHandler(async (event) => {
     pointsOffered = 0,
     // Only this route accepts it: asking the other party for points is a
     // counter-only feature, so offers.post.js deliberately has no such field.
-    pointsRequested = 0
+    pointsRequested = 0,
+    message: messageRaw
   } = await readBody(event)
   assertValidPointsRequested(pointsRequested)
+
+  // A counter's message is its own sender's note — never inherited from the offer it replaces.
+  const parsedMessage = parseTradeMessage(messageRaw)
+  if (!parsedMessage.ok) {
+    throw createError({ statusCode: 400, statusMessage: 'Message is too long.' })
+  }
+  if (parsedMessage.message && containsBannedWord(parsedMessage.message, await getBannedWords())) {
+    throw createError({ statusCode: 400, statusMessage: 'Message contains a banned word or phrase.' })
+  }
 
   // 3) Load the offer being countered
   const original = await prisma.tradeOffer.findUnique({
@@ -165,6 +178,7 @@ export default defineEventHandler(async (event) => {
       packsOffered,
       packsRequested,
       counteredOfferId: original.id,
+      message: parsedMessage.message,
       initiatorIp,
       initiatorUserAgent
     })

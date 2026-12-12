@@ -97,7 +97,7 @@ export default defineEventHandler(async (event) => {
   // Independent lookups run concurrently — this route already treats latency as
   // worth engineering around (see the ownedUserCtoons comment above). isFavorited
   // is never allowed to fail the whole zone view: default to false on error.
-  const [cMoonConfig, config, isFavorited, equippedBorderRow, equippedGlowRow] = await Promise.all([
+  const [cMoonConfig, config, isFavorited, favoriteCount, equippedBorderRow, equippedGlowRow] = await Promise.all([
     getGlobalConfig(),
     prisma.globalGameConfig.findUnique({
       where: { id: 'singleton' },
@@ -109,6 +109,9 @@ export default defineEventHandler(async (event) => {
           .then(row => !!row)
           .catch(() => false)
       : Promise.resolve(false),
+    // Shown to everyone (owner included) next to the star toggle — never allowed to fail the
+    // whole zone view, same stance as isFavorited above.
+    prisma.favoriteCzone.count({ where: { favoritedUserId: user.id } }).catch(() => 0),
     // The equippedBorder relation above only carries the CMoon's own {id, name, color} — the
     // actual granted CZoneEffect (if any) lives on the UserCMoonBorder row for this specific
     // (user, cMoon) pair, since which effect was granted depends on which affinity level the user
@@ -392,6 +395,7 @@ export default defineEventHandler(async (event) => {
     isAdminEditable,
     isBooster: user.isBooster,
     isFavorited,
+    favoriteCount,
     lastActivity: user.lastActivity ?? null,
     cMoon: (cMoonEnabled && user.cMoon) || null,
     cMoonRankName: (cMoonEnabled && user.cMoon) ? displayRankName(user.currentCMoonRank?.name, isCaptain) : null,

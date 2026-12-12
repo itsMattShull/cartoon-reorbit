@@ -24,7 +24,11 @@ before(async () => {
     connection: { host: process.env.REDIS_HOST, port: Number(process.env.REDIS_PORT) }
   })
   const redeem = (await import('../server/api/redeem.post.js')).default
-  api = await startApi([{ method: 'post', path: '/api/redeem', handler: redeem }])
+  const ctoonModal = (await import('../server/api/ctoon/modal.get.js')).default
+  api = await startApi([
+    { method: 'post', path: '/api/redeem', handler: redeem },
+    { method: 'get', path: '/api/ctoon/modal', handler: ctoonModal }
+  ])
 })
 after(async () => {
   await api?.close()
@@ -162,4 +166,27 @@ run('a code with no packs still works and reports an empty packs list', async ()
   assert.equal(res.status, 200)
   assert.deepEqual(res.body.packs, [])
   assert.equal(await pointsOf(prisma, user.id), 25)
+})
+
+run('a minted cToon reward carries its own real userCtoonId, resolvable via GET /api/ctoon/modal (so the redeem page can open its info card)', async () => {
+  const user = await mkUser(prisma)
+  const ct = await mkCtoon(prisma, { quantity: 100 })
+  const code = await mkCode({ ctoons: [{ id: ct.id, quantity: 1 }] })
+  const res = await redeem(code, user.id)
+  assert.equal(res.status, 200, JSON.stringify(res.body))
+  assert.equal(res.body.ctoons.length, 1)
+  const { userCtoonId, ctoonId, mintNumber } = res.body.ctoons[0]
+  assert.equal(ctoonId, ct.id)
+  assert.ok(userCtoonId, 'a real userCtoonId is returned, not null')
+
+  const row = await prisma.userCtoon.findUnique({ where: { id: userCtoonId } })
+  assert.ok(row, 'the id resolves to a real UserCtoon row')
+  assert.equal(row.userId, user.id)
+  assert.equal(row.mintNumber, mintNumber)
+
+  const modal = await api.call('get', `/api/ctoon/modal?userCtoonId=${userCtoonId}`, { userId: user.id })
+  assert.equal(modal.status, 200, JSON.stringify(modal.body))
+  assert.equal(modal.body.userCtoon?.userCtoonId, userCtoonId)
+  assert.equal(modal.body.userCtoon?.isOwner, true)
+  assert.equal(modal.body.userCtoon?.mintNumber, mintNumber)
 })
