@@ -116,6 +116,7 @@ before(async () => {
     { method: 'get', path: '/api/admin/email-campaigns/stats', handler: await h('../server/api/admin/email-campaigns/stats.get.js') },
     { method: 'put', path: '/api/admin/email-campaigns/:type', handler: await h('../server/api/admin/email-campaigns/[type].put.js') },
     { method: 'post', path: '/api/admin/email-campaigns/:type/test', handler: await h('../server/api/admin/email-campaigns/[type]/test.post.js') },
+    { method: 'get', path: '/api/admin/email-campaigns/queue', handler: await h('../server/api/admin/email-campaigns/queue.get.js') },
     { method: 'get', path: '/api/admin/email-campaigns/users', handler: await h('../server/api/admin/email-campaigns/users.get.js') }
   ])
   await prisma.globalGameConfig.upsert({ where: { id: 'singleton' }, create: { id: 'singleton', logoPath: '/images/global/logo-test.png' }, update: { logoPath: '/images/global/logo-test.png' } })
@@ -449,6 +450,66 @@ run("if Gmail's own daily quota is hit the run pauses, nobody is penalised, and 
   assert.equal(later.sent, 3)
   assert.deepEqual(smtp.sentTo(), ps.map(p => p.email).sort())
   assert.equal(await prisma.automatedEmail.count({ where: { sentAt: null } }), 0)
+})
+
+run('the held queue shows who is waiting, retrying or failed, and why the run is paused or capped', async () => {
+  const admin = await mkPlayer({ isAdmin: true })
+  const queueOf = async () => (await api.call('get', '/api/admin/email-campaigns/queue', { userId: admin.id })).body
+
+  // Nothing switched on.
+  assert.equal((await queueOf()).state.kind, 'idle')
+  assert.equal((await api.call('get', '/api/admin/email-campaigns/queue', { userId: (await mkPlayer()).id })).status, 403)
+
+  // Daily limit: two sent, three still waiting, with the time sending resumes.
+  const names = []
+  for (let i = 0; i < 5; i++) names.push((await mkPlayer({ createdAt: ago((3 + i) * HOUR) })).username)
+  await enable('WELCOME', { delayValue: 1, enabledAt: ago(10 * HOUR) })
+  process.env.EMAIL_DAILY_LIMIT = '2'
+  assert.equal((await runAll()).sent, 2)
+  let q = await queueOf()
+  assert.equal(q.state.kind, 'limit')
+  assert.ok(q.state.resumesAt)
+  assert.equal(q.waiting.WELCOME, 3)
+  assert.equal(q.counts.waiting, 3)
+  assert.equal(q.items.filter(i => i.status === 'Waiting').length, 3)
+  assert.match(q.items[0].detail, /daily limit/i)
+  assert.ok(q.items.every(i => names.includes(i.username)))
+
+  // Missing rewards: the waiting players are listed as Held, with the reason.
+  process.env.EMAIL_DAILY_LIMIT = '400'
+  await prisma.emailCampaign.update({ where: { type: 'WELCOME' }, data: { rewards: {} } })
+  q = await queueOf()
+  assert.ok(q.items.length >= 3 && q.items.every(i => i.status === 'Held'))
+  assert.match(q.items[0].detail, /No rewards/)
+  await prisma.emailCampaign.update({ where: { type: 'WELCOME' }, data: { rewards: rewards() } })
+
+  // A rejected address is "Retrying" with its next attempt time, then "Failed" once it gives up.
+  smtp.rejectRcpt = true
+  await runAll({ now: new Date(Date.now() + 25 * HOUR) })
+  q = await queueOf()
+  const retrying = q.items.find(i => i.status === 'Retrying')
+  assert.ok(retrying, 'a bounced email is shown as retrying')
+  assert.equal(retrying.attempts, 1)
+  assert.ok(retrying.nextAttemptAt)
+  assert.match(retrying.detail, /550|no such user/i)
+  const base = Date.now()
+  for (let i = 0; i < 6; i++) await runAll({ now: new Date(base + (i * 2 + 30) * HOUR) })
+  q = await queueOf()
+  assert.ok(q.counts.failed >= 1)
+  assert.match(q.items.find(i => i.status === 'Failed').detail, /Gave up after 3 attempts/)
+  smtp.rejectRcpt = false
+
+  // Gmail quota: the run is paused and the page says why.
+  await prisma.automatedEmail.deleteMany()
+  await prisma.user.updateMany({ data: { createdAt: ago(5 * HOUR) } })
+  smtp.quota = true
+  await runAll()
+  q = await queueOf()
+  assert.equal(q.state.kind, 'paused')
+  assert.match(q.state.reason, /quota/i)
+  assert.ok(q.state.resumesAt)
+  assert.ok(q.items.some(i => i.status === 'Retrying'))
+  assert.ok(q.items.some(i => /paused/i.test(i.detail)), 'waiting players are marked as paused')
 })
 
 run('a player who gets banned between claiming a slot and the retry is never emailed', async () => {

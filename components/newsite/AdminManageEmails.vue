@@ -205,6 +205,47 @@
           </div>
         </section>
 
+        <!-- Held / waiting -->
+        <section class="bg-white border rounded-lg shadow p-3">
+          <div class="flex items-center justify-between gap-2 mb-2">
+            <h2 class="text-sm font-semibold">Held &amp; waiting</h2>
+            <button class="px-2 py-1 text-xs border rounded-md bg-white hover:bg-gray-50" :disabled="queueLoading" @click="loadQueue">{{ queueLoading ? 'Refreshing…' : 'Refresh' }}</button>
+          </div>
+          <template v-if="queue">
+            <div
+              class="text-sm rounded-md border px-3 py-2 mb-2"
+              :class="queue.state.kind === 'running' || queue.state.kind === 'idle' ? 'bg-green-50 border-green-200 text-green-800' : 'bg-amber-50 border-amber-300 text-amber-900'"
+            >
+              <div>{{ queue.state.message }}</div>
+              <div v-if="queue.state.reason" class="text-[11px] mt-1 font-mono break-words">{{ queue.state.reason }}</div>
+              <div v-if="queue.state.resumesAt" class="text-[11px] mt-1">Next attempt: {{ formatDate(queue.state.resumesAt) }}</div>
+            </div>
+            <div class="flex flex-wrap gap-1.5 mb-2 text-[11px]">
+              <span class="px-2 py-0.5 rounded bg-gray-100 text-gray-700">{{ queue.counts.waiting }} waiting</span>
+              <span class="px-2 py-0.5 rounded bg-amber-100 text-amber-800">{{ queue.counts.retrying }} retrying</span>
+              <span class="px-2 py-0.5 rounded bg-red-100 text-red-800">{{ queue.counts.failed }} failed</span>
+              <span class="px-2 py-0.5 rounded bg-gray-100 text-gray-700">{{ queue.sentLast24h }} / {{ queue.dailyLimit }} sent in the last 24h</span>
+            </div>
+            <div v-if="!queue.items.length" class="text-sm text-gray-500 py-3 text-center">Nothing is held or waiting.</div>
+            <ul v-else class="divide-y border rounded-md max-h-96 overflow-auto">
+              <li v-for="q in queue.items" :key="q.id" class="flex items-center justify-between gap-2 px-3 py-2 text-sm">
+                <div class="min-w-0">
+                  <div class="font-medium truncate">{{ q.username }}</div>
+                  <div class="text-[11px] text-gray-500 truncate">
+                    {{ labelFor(q.type) }}<template v-if="q.attempts"> • attempt {{ q.attempts }} of 3</template><template v-if="q.nextAttemptAt"> • next try {{ formatDate(q.nextAttemptAt) }}</template>
+                  </div>
+                  <div class="text-[11px] break-words" :class="q.status === 'Failed' || q.status === 'Held' ? 'text-red-600' : 'text-gray-600'">{{ q.detail }}</div>
+                </div>
+                <span class="shrink-0 px-2 py-0.5 rounded text-[11px] font-medium" :class="queueStatusClass(q.status)">{{ q.status }}</span>
+              </li>
+            </ul>
+            <p v-if="queue.counts.waiting > queue.items.filter(i => i.status === 'Waiting' || i.status === 'Held').length" class="mt-1 text-[11px] text-gray-500">
+              Showing the first few waiting players per email ({{ queue.counts.waiting }} in total).
+            </p>
+          </template>
+          <div v-else class="text-sm text-gray-500 py-3 text-center">Loading…</div>
+        </section>
+
         <!-- Recent -->
         <section class="bg-white border rounded-lg shadow p-3">
           <div class="flex items-center justify-between gap-2 mb-2">
@@ -242,6 +283,8 @@ const loadError = ref('')
 const config = ref(null)
 const stats = ref(null)
 const recentType = ref('')
+const queue = ref(null)
+const queueLoading = ref(false)
 
 const drafts = reactive({})   // type -> editable copy of the saved settings
 const saved = reactive({})    // type -> JSON of what is saved, to flag unsaved edits
@@ -264,6 +307,13 @@ const statusClass = (s) => ({
   Opened: 'bg-blue-100 text-blue-800',
   Sent: 'bg-gray-100 text-gray-700',
   Pending: 'bg-amber-100 text-amber-800',
+  Failed: 'bg-red-100 text-red-800'
+}[s] || 'bg-gray-100 text-gray-700')
+
+const queueStatusClass = (s) => ({
+  Waiting: 'bg-gray-100 text-gray-700',
+  Retrying: 'bg-amber-100 text-amber-800',
+  Held: 'bg-red-100 text-red-800',
   Failed: 'bg-red-100 text-red-800'
 }[s] || 'bg-gray-100 text-gray-700')
 
@@ -298,11 +348,23 @@ async function loadStats() {
   }
 }
 
+async function loadQueue() {
+  queueLoading.value = true
+  try {
+    queue.value = await $fetch('/api/admin/email-campaigns/queue')
+  } catch (e) {
+    loadError.value = errText(e, 'Failed to load the queue.')
+  } finally {
+    queueLoading.value = false
+  }
+}
+
 async function loadAll() {
   try {
     const [cfg, , ctoonRes, bgRes, packRes] = await Promise.all([
       $fetch('/api/admin/email-campaigns'),
       loadStats(),
+      loadQueue(),
       $fetch('/api/admin/list-ctoons').catch(() => []),
       $fetch('/api/admin/backgrounds').catch(() => []),
       $fetch('/api/admin/packs', { query: { limit: 200 } }).catch(() => ({ items: [] }))
@@ -328,6 +390,7 @@ async function save(type) {
       body: { enabled: d.enabled, delayValue: Number(d.delayValue), codeValidDays: Number(d.codeValidDays), rewards: d.rewards }
     })
     adoptConfig(await $fetch('/api/admin/email-campaigns'))
+    loadQueue()
     msgs[type] = { kind: 'ok', text: 'Saved.' }
   } catch (e) {
     msgs[type] = { kind: 'err', text: errText(e, 'Failed to save.') }

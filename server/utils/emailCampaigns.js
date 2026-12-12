@@ -333,6 +333,121 @@ export async function runEmailCampaigns({ db = prisma, now = new Date() } = {}) 
   return result
 }
 
+// ── Held / waiting queue (admin visibility) ──────────────────────────────────────────────
+
+const FAILED_VISIBLE_MS = 14 * DAY_MS
+
+/**
+ * Everything that is due or stuck but has not been delivered, so an admin can see why.
+ *   state   running | paused (SMTP-level failure, e.g. Gmail quota) | limit (daily cap) | not_configured | idle
+ *   items   Retrying / Failed emails already queued, then players Waiting for their first send
+ *   waiting how many players are due per switched-on campaign (items shows only the first few)
+ */
+export async function getEmailQueue(db = prisma, { now = new Date(), perCampaign = 25 } = {}) {
+  const smtp = getSmtpConfig()
+  const campaigns = await getCampaigns(db)
+  const enabled = EMAIL_CAMPAIGN_TYPES.filter(t => campaigns[t].enabled)
+
+  // Overall state, in the order runEmailCampaigns checks it.
+  const pausedRow = await db.automatedEmail.findFirst({
+    where: { sentAt: null, attempts: 0, failedAt: { gt: new Date(now.getTime() - RETRY_AFTER_MS) } },
+    orderBy: { failedAt: 'desc' },
+    select: { failedAt: true, failureReason: true }
+  })
+  const sentLast24h = await countSentLast24h(db, now)
+  const limit = dailyEmailLimit()
+  let state = { kind: 'running', message: 'Sending normally.' }
+  if (!smtp.configured) {
+    state = { kind: 'not_configured', message: 'Email is not configured, so nothing is sending.' }
+  } else if (!enabled.length) {
+    state = { kind: 'idle', message: 'No email is switched on.' }
+  } else if (pausedRow) {
+    state = {
+      kind: 'paused',
+      message: 'Sending is paused because the email account is refusing mail (for example Gmail\'s daily quota). It retries automatically and everything below goes out once it works again.',
+      reason: pausedRow.failureReason || null,
+      resumesAt: new Date(pausedRow.failedAt.getTime() + RETRY_AFTER_MS)
+    }
+  } else if (sentLast24h >= limit) {
+    const oldest = await db.automatedEmail.findMany({
+      where: { sentAt: { gt: new Date(now.getTime() - DAY_MS) } },
+      orderBy: { sentAt: 'asc' }, skip: Math.max(sentLast24h - limit, 0), take: 1, select: { sentAt: true }
+    })
+    state = {
+      kind: 'limit',
+      message: `The daily limit of ${limit} emails is reached. Sending resumes as earlier sends pass 24 hours.`,
+      resumesAt: oldest[0]?.sentAt ? new Date(oldest[0].sentAt.getTime() + DAY_MS) : null
+    }
+  }
+
+  // 1) Queued emails that have not been delivered: still retrying, or gave up.
+  const held = await db.automatedEmail.findMany({
+    where: {
+      sentAt: null,
+      OR: [{ attempts: { lt: MAX_SEND_ATTEMPTS } }, { createdAt: { gt: new Date(now.getTime() - FAILED_VISIBLE_MS) } }]
+    },
+    orderBy: { createdAt: 'asc' },
+    take: 100,
+    select: {
+      id: true, type: true, codeText: true, createdAt: true, attempts: true, failedAt: true, failureReason: true,
+      user: { select: { username: true, discordTag: true } }
+    }
+  })
+  const items = held.map((r) => {
+    const failed = r.attempts >= MAX_SEND_ATTEMPTS
+    const nextAttemptAt = failed ? null
+      : new Date((r.failedAt ? r.failedAt.getTime() + RETRY_AFTER_MS : r.createdAt.getTime() + STALE_PENDING_MS))
+    return {
+      id: r.id, type: r.type, username: r.user?.username || r.user?.discordTag || '(unknown)',
+      status: failed ? 'Failed' : 'Retrying',
+      detail: failed
+        ? `Gave up after ${r.attempts} attempts${r.failureReason ? `: ${r.failureReason}` : ''}`
+        : r.failureReason || 'Waiting for the next send run',
+      attempts: r.attempts, since: r.createdAt, nextAttemptAt
+    }
+  }).sort((a, b) => (a.status === b.status ? 0 : a.status === 'Retrying' ? -1 : 1))
+
+  // 2) Players who are due but have not been picked up yet.
+  const waiting = {}
+  const ctx = await messageContext(db)
+  for (const type of enabled) {
+    const campaign = campaigns[type]
+    waiting[type] = await countDue(db, type, campaign, now)
+    if (!waiting[type]) continue
+
+    let hold = null
+    if (rewardsAreEmpty(campaign.rewards)) hold = 'No rewards are set for this email'
+    else if (type === 'DISCORD_REMINDER' && !ctx.discordInvite) hold = 'DISCORD_INVITE is not set'
+    else hold = await rewardsProblem(db, campaign.rewards)
+    const detail = hold ? `Held: ${hold}`
+      : state.kind === 'paused' ? 'Waiting: sending is paused'
+      : state.kind === 'limit' ? 'Waiting: daily limit reached'
+      : state.kind === 'not_configured' ? 'Waiting: email is not configured'
+      : 'Queued: goes out in the next send run'
+
+    const ids = (await db.$queryRaw(dueQuery(type, campaign, now, { limit: perCampaign }))).map(r => r.id)
+    const users = ids.length ? await db.user.findMany({ where: { id: { in: ids } }, select: { id: true, username: true, discordTag: true } }) : []
+    const byId = new Map(users.map(u => [u.id, u]))
+    for (const id of ids) {
+      const u = byId.get(id)
+      items.push({
+        id: `due:${type}:${id}`, type, username: u?.username || u?.discordTag || '(unknown)',
+        status: hold ? 'Held' : 'Waiting', detail, attempts: 0, since: null, nextAttemptAt: null
+      })
+    }
+  }
+
+  return {
+    state, sentLast24h, dailyLimit: limit, waiting,
+    counts: {
+      retrying: items.filter(i => i.status === 'Retrying').length,
+      failed: items.filter(i => i.status === 'Failed').length,
+      waiting: Object.values(waiting).reduce((a, b) => a + b, 0)
+    },
+    items
+  }
+}
+
 /** Sends a sample of one campaign's email to `to`. Mints no code and records nothing. */
 export async function sendTestEmail(db, type, campaign, to, fallbackOrigin = '', { username = 'AwesomeAlienAce' } = {}) {
   const ctx = await messageContext(db, fallbackOrigin)
