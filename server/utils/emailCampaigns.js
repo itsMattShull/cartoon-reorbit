@@ -18,7 +18,7 @@ import { validateRewardBundleRefs, parseRewardBundle } from './achievementReward
 import { assertPacksExist } from './codeRewardPacks.js'
 import {
   EMAIL_CAMPAIGN_TYPES, CAMPAIGN_META, SEND_PER_RUN, MAX_SEND_ATTEMPTS, RETRY_AFTER_MS, STALE_PENDING_MS,
-  defaultCampaign, rewardsAreEmpty, summarizeRewards, campaignWindow, codeExpiry, generateCode, newEmailToken
+  defaultCampaign, isSendQuotaError, rewardsAreEmpty, summarizeRewards, campaignWindow, codeExpiry, generateCode, newEmailToken
 } from './emailCampaignRules.js'
 
 const DAY_MS = 86_400_000
@@ -219,7 +219,8 @@ async function deliver(db, row, user, campaign, ctx, now) {
   try {
     await sendMail({ to: user.email, subject: msg.subject, html: msg.html, text: msg.text, headers: msg.headers })
   } catch (err) {
-    const systemic = SYSTEMIC_SMTP_CODES.has(err?.code)
+    // SMTP down / out of quota: the account's problem, not this player's. Don't burn their attempts.
+    const systemic = SYSTEMIC_SMTP_CODES.has(err?.code) || isSendQuotaError(err)
     await db.automatedEmail.update({
       where: { id: row.id },
       data: {
@@ -256,6 +257,14 @@ export async function runEmailCampaigns({ db = prisma, now = new Date() } = {}) 
 
   let budget = Math.min(SEND_PER_RUN, dailyEmailLimit() - await countSentLast24h(db, now))
   if (budget <= 0) return { skipped: 'daily email limit reached' }
+
+  // A recent SMTP-level failure (down, or out of quota) leaves one email with attempts = 0 and a
+  // failedAt. While that is less than an hour old, don't queue more players: each run would
+  // otherwise create another code + email row that cannot be sent. The one waiting email is retried
+  // after an hour, and sending resumes by itself once it goes through.
+  const paused = await db.automatedEmail.count({
+    where: { sentAt: null, attempts: 0, failedAt: { gt: new Date(now.getTime() - RETRY_AFTER_MS) } }
+  }) > 0
 
   const ctx = await messageContext(db)
   const result = { sent: 0, failed: 0, byType: {} }
@@ -309,7 +318,7 @@ export async function runEmailCampaigns({ db = prisma, now = new Date() } = {}) 
     }
 
     // 2) New players who are due.
-    if (budget <= 0) continue
+    if (budget <= 0 || paused) continue
     const due = await db.$queryRaw(dueQuery(type, campaign, now, { limit: budget }))
     for (const { id } of due) {
       if (budget <= 0) break

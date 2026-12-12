@@ -179,3 +179,15 @@ export function campaignWindow(type, campaign, now = new Date()) {
 export function codeExpiry(campaign, now = new Date()) {
   return new Date(now.getTime() + campaign.codeValidDays * DAY_MS)
 }
+
+/**
+ * True when an SMTP error means "the account is out of sending quota / being rate limited", as
+ * opposed to "this recipient is bad". Gmail answers with e.g. `550 5.4.5 Daily user sending quota
+ * exceeded`. That is the account's problem, not the player's, so the run pauses and the player is
+ * not penalised. A per-recipient rejection (`550 no such user`) deliberately does not match.
+ */
+export function isSendQuotaError(err) {
+  const text = `${err?.response || ''} ${err?.message || ''}`
+  if (/\b(5\.4\.5|4\.7\.0)\b/.test(text)) return true
+  return /(daily|user)\s+sending\s+(quota|limit)|sending\s+(quota|limit)\s+exceeded|quota\s+exceeded|unusual\s+rate|rate\s+limit|too\s+many\s+(messages|emails)/i.test(text)
+}

@@ -41,7 +41,7 @@ function decodeMessage(raw) {
 }
 
 async function startSmtp() {
-  const s = { messages: [], rejectRcpt: false }
+  const s = { messages: [], rejectRcpt: false, quota: false }
   s.server = net.createServer((sock) => {
     sock.write('220 fake ESMTP\r\n')
     let data = false, buf = '', cur = null
@@ -59,7 +59,8 @@ async function startSmtp() {
         else if (/^AUTH PLAIN/i.test(line)) sock.write('235 ok\r\n')
         else if (/^MAIL FROM/i.test(line)) { cur = { to: null, lines: [] }; sock.write('250 ok\r\n') }
         else if (/^RCPT TO/i.test(line)) {
-          if (s.rejectRcpt) sock.write('550 no such user\r\n')
+          if (s.quota) sock.write('550-5.4.5 Daily user sending quota exceeded.\r\n550 5.4.5 Learn more\r\n')
+          else if (s.rejectRcpt) sock.write('550 no such user\r\n')
           else { cur.to = /<([^>]+)>/.exec(line)[1]; sock.write('250 ok\r\n') }
         } else if (/^DATA/i.test(line)) { data = true; sock.write('354 go\r\n') }
         else if (/^QUIT/i.test(line)) { sock.write('221 bye\r\n'); sock.end() }
@@ -70,7 +71,7 @@ async function startSmtp() {
   })
   await new Promise(r => s.server.listen(0, '127.0.0.1', r))
   s.port = s.server.address().port
-  s.reset = () => { s.messages.length = 0; s.rejectRcpt = false }
+  s.reset = () => { s.messages.length = 0; s.rejectRcpt = false; s.quota = false }
   s.sentTo = () => s.messages.map(m => m.to).sort()
   s.forUser = u => s.messages.find(m => m.to === u.email)
   s.text = u => decodeMessage(s.forUser(u).raw)
@@ -420,6 +421,34 @@ run('if SMTP itself is down the run stops and players are not penalised', async 
   const later = await runAll({ now: new Date(Date.now() + 2 * HOUR) })
   assert.equal(later.sent, 2)
   assert.ok((await prisma.automatedEmail.findFirst({ where: { userId: p.id } })).sentAt)
+})
+
+run("if Gmail's own daily quota is hit the run pauses, nobody is penalised, and everyone goes out once it clears", async () => {
+  const ps = [await mkPlayer({ createdAt: ago(2 * HOUR) }), await mkPlayer({ createdAt: ago(2 * HOUR) }), await mkPlayer({ createdAt: ago(2 * HOUR) })]
+  await enable('WELCOME', { delayValue: 1, enabledAt: ago(3 * HOUR) })
+  const codesBefore = await prisma.claimCode.count()
+  smtp.quota = true
+  const first = await runAll()
+  assert.equal(first.aborted, 'SMTP unavailable')
+  assert.equal(await prisma.automatedEmail.count({ where: { attempts: { gt: 0 } } }), 0, 'no player used up an attempt')
+  assert.equal(await prisma.automatedEmail.count(), 1, 'only the email that hit the quota was queued')
+
+  // Runs every few minutes while the quota is still exhausted queue nothing more.
+  for (let i = 1; i <= 3; i++) await runAll({ now: new Date(Date.now() + i * 5 * 60 * 1000) })
+  assert.equal(await prisma.automatedEmail.count(), 1, 'no extra codes or rows while paused')
+  assert.equal(await prisma.claimCode.count() - codesBefore, 1, 'and only one code was minted')
+
+  // Still out of quota an hour later: the one waiting email is retried, fails again, still no penalty.
+  const retry = await runAll({ now: new Date(Date.now() + 70 * 60 * 1000) })
+  assert.equal(retry.aborted, 'SMTP unavailable')
+  assert.equal(await prisma.automatedEmail.count({ where: { attempts: { gt: 0 } } }), 0)
+
+  // Quota back: the waiting email and the other players all go out.
+  smtp.quota = false
+  const later = await runAll({ now: new Date(Date.now() + 3 * HOUR) })
+  assert.equal(later.sent, 3)
+  assert.deepEqual(smtp.sentTo(), ps.map(p => p.email).sort())
+  assert.equal(await prisma.automatedEmail.count({ where: { sentAt: null } }), 0)
 })
 
 run('a player who gets banned between claiming a slot and the retry is never emailed', async () => {
