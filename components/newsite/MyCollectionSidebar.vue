@@ -8,6 +8,7 @@
     :source-ctoons="myCtoons"
     :show-exclude-second-editions="true"
     :show-duplicates-only="true"
+    :show-hide-duplicates="true"
     :show-hide-locked="true"
     :show-recycle-eligible-only="true"
   />

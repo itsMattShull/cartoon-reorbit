@@ -72,3 +72,24 @@ test('groupByCtoonId is a no-op for a list with no duplicates', () => {
   assert.deepEqual(groupByCtoonId(list).map(c => c.id), ['a1', 'a2'])
   assert.deepEqual(groupByCtoonId([]), [])
 })
+
+import { earliestMintIds } from '../utils/duplicateCtoonIds.js'
+
+test('earliestMintIds keeps the lowest mint per cToon', () => {
+  const owned = [
+    { id: 'a1', ctoonId: 'bugs', mintNumber: 30 },
+    { id: 'a2', ctoonId: 'bugs', mintNumber: 4  },
+    { id: 'a3', ctoonId: 'bugs', mintNumber: 12 },
+    { id: 'a4', ctoonId: 'daffy', mintNumber: 9 },
+  ]
+  assert.deepEqual(earliestMintIds(owned), new Set(['a2', 'a4']))
+})
+
+test('earliestMintIds sorts missing mints last and breaks ties by acquiredAt', () => {
+  const owned = [
+    { id: 'b1', ctoonId: 'taz', mintNumber: null },
+    { id: 'b2', ctoonId: 'taz', mintNumber: 7, acquiredAt: '2025-02-01' },
+    { id: 'b3', ctoonId: 'taz', mintNumber: 7, acquiredAt: '2025-01-01' },
+  ]
+  assert.deepEqual(earliestMintIds(owned), new Set(['b3']))
+})

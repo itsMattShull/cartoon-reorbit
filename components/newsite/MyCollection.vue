@@ -77,6 +77,14 @@
       </button>
     </div>
 
+    <div v-if="filter.hideDuplicates" class="mc-active-filter">
+      <button class="mc-chip" title="Turn off the hide duplicates filter" @click="filter.hideDuplicates = false">
+        Earliest mint only
+        <span class="mc-chip-count">{{ ctoons.length }}</span>
+        <span class="mc-chip-x" aria-hidden="true">✕</span>
+      </button>
+    </div>
+
     <!-- ── Pagination (top) ─────────────────────────────────────── -->
     <div class="mc-pagination">
       <button class="mc-pg-btn" :disabled="currentPage <= 1" @click="prevPage">‹</button>
@@ -152,7 +160,7 @@
 <script setup>
 import CtoonImage from '@/components/CtoonImage.vue'
 import MyCollectionPacks from '@/components/newsite/MyCollectionPacks.vue'
-import { duplicateCtoonIds, groupByCtoonId } from '@/utils/duplicateCtoonIds'
+import { duplicateCtoonIds, groupByCtoonId, earliestMintIds } from '@/utils/duplicateCtoonIds'
 
 const { open: openCtoonModal, recycleSignal, recycledUserCtoonId } = useCtoonModal()
 
@@ -309,6 +317,12 @@ const gridEl      = ref(null)
 // filter key (including duplicatesOnly itself) does not recompute it.
 const duplicateIds = computed(() => duplicateCtoonIds(allCtoons.value))
 
+// Like duplicateIds, derived from the FULL collection: the copy kept by "Hide
+// duplicates" is the earliest mint you own, even if another filter (e.g. Hide
+// locked) would hide that copy — it then disappears rather than being replaced
+// by a later mint.
+const earliestIds = computed(() => earliestMintIds(allCtoons.value))
+
 watch(filter, () => {
   currentPage.value = 1
   // A shrinking list otherwise strands the user at a scroll offset that no
@@ -438,6 +452,9 @@ const ctoons = computed(() => {
   if (f.duplicatesOnly)
     list = list.filter(c => duplicateIds.value.has(c.ctoonId))
 
+  if (f.hideDuplicates)
+    list = list.filter(c => earliestIds.value.has(c.id))
+
   if (f.name)
     list = list.filter(c => c.name.toLowerCase().includes(f.name.toLowerCase()))
 
@@ -522,7 +539,7 @@ const hasNarrowingFilters = computed(() => {
   return !!(
     f.name || f.rarities.length || f.series || f.set ||
     f.priceMin !== '' || f.priceMax !== '' || f.excludeSecondEditions ||
-    f.hideLocked || f.recycleEligibleOnly
+    f.hideLocked || f.recycleEligibleOnly || f.hideDuplicates
   )
 })
 
