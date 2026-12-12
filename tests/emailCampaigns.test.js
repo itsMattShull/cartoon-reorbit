@@ -109,6 +109,18 @@ test('campaignWindow: welcome/discord are due after createdAt+delay but only if 
   assert.equal(R.codeExpiry({ codeValidDays: 30 }, now).toISOString(), '2027-01-11T12:00:00.000Z')
 })
 
+test('Gmail quota / rate-limit errors are recognised, per-recipient rejections are not', () => {
+  const e = (response, message = '') => ({ response, message })
+  assert.ok(R.isSendQuotaError(e('550-5.4.5 Daily user sending quota exceeded. Learn more')))
+  assert.ok(R.isSendQuotaError(e('', 'Daily user sending limit exceeded')))
+  assert.ok(R.isSendQuotaError(e('421 4.7.0 Try again later, closing connection.')))
+  assert.ok(R.isSendQuotaError(e('550 5.7.0 Our system has detected an unusual rate of unsolicited mail')))
+  assert.ok(!R.isSendQuotaError(e('550 5.1.1 The email account that you tried to reach does not exist')))
+  assert.ok(!R.isSendQuotaError(e('550 no such user')))
+  assert.ok(!R.isSendQuotaError(new Error('boom')))
+  assert.ok(!R.isSendQuotaError(null))
+})
+
 // ── templates ────────────────────────────────────────────────────────────────────────────
 const msg = (type, over = {}) => buildCampaignEmail(type, {
   username: 'AwesomeAlienAce', code: 'WELCOME-K7X2M9QD', logoUrl: 'https://x.test/images/newlogo.gif',
