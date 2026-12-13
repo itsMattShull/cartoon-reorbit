@@ -68,7 +68,15 @@
               >
                 <span class="rd-qty">{{ item.quantity || 1 }}×</span>
                 <h2 class="rd-card-name">{{ item.name }}</h2>
-                <div class="rd-card-img-wrap">
+                <div
+                  class="rd-card-img-wrap rd-card-img-wrap--clickable"
+                  role="button"
+                  tabindex="0"
+                  :aria-label="`View ${item.name}`"
+                  @click="openRedeemedCtoon(item)"
+                  @keydown.enter="openRedeemedCtoon(item)"
+                  @keydown.space.prevent="openRedeemedCtoon(item)"
+                >
                   <CtoonImage :ctoon="item" effects="full" :ambient="false" class="rd-card-img" />
                 </div>
                 <div class="rd-card-meta">
@@ -149,6 +157,18 @@ definePageMeta({
 
 const { clearSidebarMiddle } = useNewsiteLayout()
 clearSidebarMiddle()
+
+const { open: openCtoonModal } = useCtoonModal()
+function openRedeemedCtoon(item) {
+  openCtoonModal({
+    ctoonId: item.ctoonId,
+    userCtoonId: item.userCtoonId,
+    assetPath: item.assetPath,
+    name: item.name,
+    mintNumber: item.mintNumber,
+    context: { source: 'redeem' }
+  })
+}
 
 const rawHTML = '<!-- My special production comment for this page -->'
 
@@ -492,6 +512,20 @@ body {
   justify-content: center;
   width: 100%;
   margin-bottom: 10px;
+}
+
+.rd-card-img-wrap--clickable {
+  cursor: pointer;
+  border-radius: 8px;
+  transition: transform 0.12s ease;
+}
+.rd-card-img-wrap--clickable:hover,
+.rd-card-img-wrap--clickable:focus-visible {
+  transform: scale(1.04);
+  outline: none;
+}
+.rd-card-img-wrap--clickable:focus-visible {
+  box-shadow: 0 0 0 3px rgba(51, 153, 204, 0.6);
 }
 
 .rd-card-img {

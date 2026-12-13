@@ -21,6 +21,7 @@ export const NEW_SITE_CTOON_FILTER_DEFAULTS = {
   hideUnavailable: false,
   excludeSecondEditions: false,
   duplicatesOnly:  false,
+  hideDuplicates:  false,
   hideLocked:      false,
   recycleEligibleOnly: false,
 }

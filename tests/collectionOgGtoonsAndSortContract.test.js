@@ -90,3 +90,12 @@ test('Auction House: every tab\'s data source carries releaseDate and sorts by i
   const mybids = read('server/api/auction/mybids.get.js')
   assert.match(mybids, /validSorts\s*=\s*\[[^\]]*'releaseDateOldest'[^\]]*'releaseDateNewest'/)
 })
+
+test('Hide duplicates: filter key, checkbox, sidebar wiring and earliest-mint branch', () => {
+  assert.match(read('composables/useNewSiteCtoonFilter.js'), /hideDuplicates:\s*false/)
+  const cf = read('components/newsite/CtoonFilter.vue')
+  assert.match(cf, /showHideDuplicates:\s*\{\s*type:\s*Boolean/)
+  assert.match(cf, /v-model="filter\.hideDuplicates"/)
+  assert.match(read('components/newsite/MyCollectionSidebar.vue'), /show-hide-duplicates="true"/)
+  assert.match(read('components/newsite/MyCollection.vue'), /f\.hideDuplicates[\s\S]{0,60}earliestIds\.value\.has\(c\.id\)/)
+})

@@ -100,7 +100,7 @@
       </div>
     </template>
 
-    <template v-if="showHideUnavailable || showExcludeSecondEditions || showDuplicatesOnly || showHideLocked || showRecycleEligibleOnly">
+    <template v-if="showHideUnavailable || showExcludeSecondEditions || showDuplicatesOnly || showHideDuplicates || showHideLocked || showRecycleEligibleOnly">
       <hr class="cf-divider" />
       <div class="cf-page-filters">
         <label v-if="showHideUnavailable" class="cf-checkbox-row">
@@ -118,6 +118,14 @@
         >
           <input type="checkbox" v-model="filter.duplicatesOnly" />
           <span>Duplicates only</span>
+        </label>
+        <label
+          v-if="showHideDuplicates"
+          class="cf-checkbox-row"
+          title="Show only one copy of each cToon: your earliest (lowest) mint number."
+        >
+          <input type="checkbox" v-model="filter.hideDuplicates" />
+          <span>Hide duplicates</span>
         </label>
         <label
           v-if="showHideLocked"
@@ -151,6 +159,7 @@ const props = defineProps({
   showHideUnavailable: { type: Boolean, default: false },
   showExcludeSecondEditions: { type: Boolean, default: false },
   showDuplicatesOnly:  { type: Boolean, default: false },
+  showHideDuplicates:  { type: Boolean, default: false },
   showHideLocked:      { type: Boolean, default: false },
   showRecycleEligibleOnly: { type: Boolean, default: false },
   showSortDir:         { type: Boolean, default: true  },

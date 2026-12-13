@@ -31,3 +31,28 @@ export function groupByCtoonId(list, key = 'ctoonId') {
   }
   return [...groups.values()].flat()
 }
+
+// The "original" copy of each cToon: the one with the lowest mint number.
+// Missing mint numbers sort last; ties fall back to earliest acquisition, then
+// id, so the pick is deterministic. Returns a Set of the winning item ids.
+export function earliestMintIds(items, key = 'ctoonId') {
+  const best = new Map()
+  const rank = (c) => [
+    c.mintNumber ?? Infinity,
+    c.acquiredAt ? new Date(c.acquiredAt).getTime() : Infinity,
+  ]
+  const isBetter = (a, b) => {
+    const [am, at] = rank(a)
+    const [bm, bt] = rank(b)
+    if (am !== bm) return am < bm
+    if (at !== bt) return at < bt
+    return String(a.id) < String(b.id)
+  }
+  for (const item of items) {
+    const id = item?.[key]
+    if (id === null || id === undefined) continue
+    const cur = best.get(id)
+    if (!cur || isBetter(item, cur)) best.set(id, item)
+  }
+  return new Set([...best.values()].map(c => c.id))
+}
