@@ -17,7 +17,7 @@
 // notifications.js's own header comment explains, and the same reason achievements.js (reused
 // here for grantRewardInTx) is itself already written this way.
 import { prisma as db } from '../prisma.js'
-import { getChicagoDailyBoundary, getChicagoMorningWindowStart } from './dailyTaskWindows.js'
+import { getChicagoDailyBoundary, getChicagoMorningWindowStart, addOneChicagoDay } from './dailyTaskWindows.js'
 import { computeBatchDailyTaskCompleteness, computeBatchMorningCompleteness, fetchTaskConfig } from './dailyTaskStatus.js'
 import { resolveDailyStreakEffectiveDay } from './dailyStreakCycle.js'
 import { grantRewardInTx, enqueueCtoonJobs } from './achievements.js'
@@ -206,6 +206,49 @@ export async function processDailyStreaks(asOf = new Date()) {
     )
     if (!toEvaluate.length) continue
 
+    // A pending flag for an OLDER boundary means resolvePendingDailyStreaks hasn't settled this
+    // user for that night yet — anywhere from a brief scheduling delay to that job's run having
+    // failed outright with no automatic retry until its next scheduled slot 24h later (BullMQ
+    // `attempts: 1`, see server/cron/scheduler.js). WheelSpinLog/LottoLog are immutable, so that
+    // night's verdict is still genuinely re-checkable from the real data — resolve it for real
+    // here, the exact same way resolvePendingDailyStreaks itself would (computeBatchMorningCompleteness
+    // against that older boundary's own closed morning window), rather than assuming it was a miss.
+    // A player who actually finished their Winwheel/Lotto task that stale morning is credited
+    // correctly instead of having their streak wiped just because that routine job hiccuped once.
+    const priorCountByUser = new Map(toEvaluate.map(u => [u.id, u.dailyStreakCount]))
+    const staleByBoundary = new Map()
+    for (const user of toEvaluate) {
+      if (!user.dailyStreakPendingBoundary) continue
+      const key = user.dailyStreakPendingBoundary.getTime()
+      if (!staleByBoundary.has(key)) staleByBoundary.set(key, [])
+      staleByBoundary.get(key).push(user)
+    }
+    for (const [staleBoundaryMs, staleUsers] of staleByBoundary) {
+      const staleBoundary = new Date(staleBoundaryMs)
+      const staleMorningWindowStart = getChicagoMorningWindowStart(new Date(staleBoundary.getTime() - 1))
+      const staleMorningWindowEnd = addOneChicagoDay(staleMorningWindowStart)
+      const staleMorningCompleteness = await computeBatchMorningCompleteness(db, staleUsers.map(u => u.id), {
+        morningWindowStart: staleMorningWindowStart, morningWindowEnd: staleMorningWindowEnd, config: taskConfig
+      })
+
+      const staleResetIds = []
+      for (const user of staleUsers) {
+        if (staleMorningCompleteness.get(user.id)) {
+          const streakDay = user.dailyStreakCount + 1
+          const effectiveDay = resolveDailyStreakEffectiveDay(streakDay, maxDay, repeatEnabled)
+          const { cmoonPointsGranted } = await advanceOneUserStreak({ userId: user.id, cMoonId: user.cMoonId, streakDay, effectiveDay, boundary: staleBoundary })
+          if (cmoonPointsGranted) cmoonRecomputeUserIds.push(user.id)
+          priorCountByUser.set(user.id, streakDay)
+        } else {
+          staleResetIds.push(user.id)
+          priorCountByUser.set(user.id, 0)
+        }
+      }
+      if (staleResetIds.length) {
+        await db.user.updateMany({ where: { id: { in: staleResetIds } }, data: { dailyStreakCount: 0, dailyStreakLastBoundary: staleBoundary, dailyStreakPendingBoundary: null } })
+      }
+    }
+
     // ONE set-based query covering every user in this batch, mirroring server/utils/cmoon.js's
     // own daily-task cron (recordDailyTaskCompletions) — never a per-user round trip to decide
     // who qualifies. See computeBatchDailyTaskCompleteness's own header comment.
@@ -215,19 +258,11 @@ export async function processDailyStreaks(asOf = new Date()) {
     processed += toEvaluate.length
 
     const resetIds = []
-    const deferIds = [] // normal defer: dailyStreakCount already holds the right value, untouched
-    const staleDeferIds = [] // stale pending from an earlier, never-resolved night: reset to 0 too
+    const deferIds = []
     const advanceCandidates = []
 
     for (const user of toEvaluate) {
-      // A pending flag for an OLDER boundary means resolvePendingDailyStreaks never got to finish
-      // THAT day's verdict (its own lease/catch-up missed it entirely, well past its own recovery
-      // window). There's no way to re-check a Winwheel/Lotto window that's long since rolled past,
-      // and silently evaluating tonight fresh off the still-unadvanced counter would hand that
-      // never-verified day a free pass. Treat it conservatively as a miss instead - exactly like
-      // any other reset - before tonight's own evaluation proceeds from a clean 0.
-      const isStalePending = !!user.dailyStreakPendingBoundary
-      const priorStreakCount = isStalePending ? 0 : user.dailyStreakCount
+      const priorStreakCount = priorCountByUser.get(user.id)
       const { eveningComplete, morningComplete } = completeness.get(user.id) || { eveningComplete: false, morningComplete: false }
 
       if (!eveningComplete) {
@@ -238,7 +273,7 @@ export async function processDailyStreaks(asOf = new Date()) {
         // Evening tasks are all in, but an enabled Winwheel/Lotto task isn't done yet and its
         // window doesn't close until 8am tomorrow - defer rather than resetting a player who
         // still has time left on the live checklist's own terms.
-        ;(isStalePending ? staleDeferIds : deferIds).push(user.id)
+        deferIds.push(user.id)
         continue
       }
       advanceCandidates.push({ userId: user.id, cMoonId: user.cMoonId, priorStreakCount })
@@ -254,10 +289,6 @@ export async function processDailyStreaks(asOf = new Date()) {
     if (deferIds.length) {
       await db.user.updateMany({ where: { id: { in: deferIds } }, data: { dailyStreakPendingBoundary: boundary } })
       deferred += deferIds.length
-    }
-    if (staleDeferIds.length) {
-      await db.user.updateMany({ where: { id: { in: staleDeferIds } }, data: { dailyStreakCount: 0, dailyStreakPendingBoundary: boundary } })
-      deferred += staleDeferIds.length
     }
 
     // The reward grant itself is inherently per-user (different reward types, a mint-queue side
