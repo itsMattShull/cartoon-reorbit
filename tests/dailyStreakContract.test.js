@@ -45,18 +45,31 @@ test('dailyStreak.js checks completeness via ONE set-based query per batch (comp
 test('an evening-complete-but-morning-incomplete player is deferred (dailyStreakPendingBoundary), never reset early', () => {
   const dailyStreak = read('server/utils/dailyStreak.js')
   assert.match(dailyStreak, /if \(!eveningComplete\) \{\s*\n\s*resetIds\.push/)
-  assert.match(dailyStreak, /if \(!morningComplete\) \{[\s\S]*?\(isStalePending \? staleDeferIds : deferIds\)\.push/)
+  assert.match(dailyStreak, /if \(!morningComplete\) \{[\s\S]*?deferIds\.push/)
   assert.match(dailyStreak, /dailyStreakPendingBoundary: boundary \} \}\)/) // the deferIds bulk update
-  // Every path that finally decides a streakDay (advance OR reset) must clear the flag again.
+  // Every path that finally decides a streakDay (advance OR reset, including the stale-boundary
+  // self-healing path below) must clear the flag again.
   const clears = (dailyStreak.match(/dailyStreakPendingBoundary: null/g) || []).length
   assert.ok(clears >= 3, `expected the pending flag to be cleared on every resolving path (found ${clears})`)
 })
 
-test('reset and defer outcomes are bulk updateMany calls, not one UPDATE per user — only the reward grant itself loops per user', () => {
+test('a stale pending boundary (an older night resolvePendingDailyStreaks never reached) is resolved from the real immutable logs via computeBatchMorningCompleteness, never assumed as a miss', () => {
+  const dailyStreak = read('server/utils/dailyStreak.js')
+  // Grouped by the user's own stale boundary, not tonight's — a backlog of more than one
+  // unresolved night must still be settled correctly, not lumped into tonight's boundary.
+  assert.match(dailyStreak, /computeBatchMorningCompleteness\(db, staleUsers\.map\(u => u\.id\), \{/)
+  assert.match(dailyStreak, /addOneChicagoDay\(staleMorningWindowStart\)/)
+  // advanceOneUserStreak is called with that OLDER boundary, not tonight's `boundary` — the
+  // credited night is stamped as the night it was actually earned.
+  assert.match(dailyStreak, /boundary: staleBoundary/)
+  assert.match(dailyStreak, /db\.user\.updateMany\(\{ where: \{ id: \{ in: staleResetIds \} \}/)
+})
+
+test('reset and defer outcomes are bulk updateMany calls, not one UPDATE per user — only the reward grant and the stale-boundary resolution loop per user', () => {
   const dailyStreak = read('server/utils/dailyStreak.js')
   assert.match(dailyStreak, /db\.user\.updateMany\(\{ where: \{ id: \{ in: resetIds \} \}/)
   assert.match(dailyStreak, /db\.user\.updateMany\(\{ where: \{ id: \{ in: deferIds \} \}/)
-  assert.match(dailyStreak, /db\.user\.updateMany\(\{ where: \{ id: \{ in: staleDeferIds \} \}/)
+  assert.match(dailyStreak, /db\.user\.updateMany\(\{ where: \{ id: \{ in: staleResetIds \} \}/)
   assert.match(dailyStreak, /for \(const \{ userId, cMoonId, priorStreakCount \} of advanceCandidates\)/)
 })
 

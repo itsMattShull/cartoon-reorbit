@@ -2,6 +2,7 @@
 import { defineEventHandler, getRequestHeader, createError } from 'h3'
 import { prisma as db } from '@/server/prisma'
 import { createHash } from 'crypto'
+import { getChicagoMorningWindowStart } from '@/server/utils/dailyTaskWindows'
 
 export default defineEventHandler(async (event) => {
   // require auth
@@ -30,13 +31,10 @@ export default defineEventHandler(async (event) => {
   // fetch or create user's lotto state
   let u = await db.lottoUser.findUnique({ where: { userId: me.id } })
   const now = new Date()
-  // Compute Chicago 8:00 AM window start (matches Winwheel logic)
-  const chicagoNow = new Date(now.toLocaleString('en-US', { timeZone: 'America/Chicago' }))
-  const offsetMs = now.getTime() - chicagoNow.getTime()
-  const y = chicagoNow.getFullYear(), m = chicagoNow.getMonth(), d = chicagoNow.getDate()
-  let resetUtcMs = new Date(y, m, d, 8, 0, 0).getTime() + offsetMs
-  if (now.getTime() < resetUtcMs) resetUtcMs -= 24 * 60 * 60 * 1000
-  const windowStart = new Date(resetUtcMs)
+  // Chicago 8:00 AM window start — same helper Winwheel and the daily-streak completeness checks
+  // use, so this never drifts out of sync with them (see dailyTaskWindows.js's own header comment
+  // on why the old toLocaleString round-trip here was unstable by up to ~1s between calls).
+  const windowStart = getChicagoMorningWindowStart(now)
 
   if (!u) {
     u = await db.lottoUser.create({ data: { userId: me.id, odds: Math.max(0, settings.baseOdds), lastReset: now } })
