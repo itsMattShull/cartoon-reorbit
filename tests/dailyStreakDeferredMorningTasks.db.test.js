@@ -218,21 +218,45 @@ run('a Winwheel spin made AFTER the window closes does not spuriously resolve th
   assert.equal(user.dailyStreakCount, 0)
 })
 
-run('a STALE pending boundary (resolvePendingDailyStreaks never resolved an earlier night) is treated as a conservative miss, not a free pass for tonight', async () => {
-  await disableLotto()
+run('a STALE pending boundary (resolvePendingDailyStreaks never resolved an earlier night) whose morning task genuinely happened is resolved from the real logs and credited, not discarded', async () => {
+  await enableLotto(1)
   await disableWinwheel()
   const userId = await mkStreakUser(7)
-  // Simulate last night's resolution job never having run at all: a pending flag left over from
-  // a DIFFERENT (older) evening boundary, not tonight's.
+  // Simulate the morning resolution job having missed (or failed on) this user entirely: a
+  // pending flag left over from a DIFFERENT (older) evening boundary, not tonight's.
   await prisma.user.update({ where: { id: userId }, data: { dailyStreakPendingBoundary: windowStart } })
+  // The Lotto purchase that would have resolved it that morning genuinely happened, inside that
+  // stale night's own closed morning window [yesterday 8am, today 8am) -- WheelSpinLog/LottoLog
+  // are immutable, so this is still checkable no matter how late processDailyStreaks gets to it.
+  await prisma.lottoLog.create({
+    data: { userId, outcome: 'NOTHING', oddsBefore: 1, oddsAfter: 1, createdAt: new Date(windowStart.getTime() + 2 * 3600 * 1000) }
+  })
   await completeEveningTasksOnly(userId)
 
   await processDailyStreaks(eveningCallNow)
 
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { dailyStreakCount: true, dailyStreakLastBoundary: true, dailyStreakPendingBoundary: true } })
-  // 1, not 8 -- the orphaned night's never-verified count is discarded rather than carried
-  // forward, and tonight's own completion starts a fresh streak from 0.
-  assert.equal(user.dailyStreakCount, 1)
+  // 8, not reset -- the stale night is resolved from the immutable LottoLog exactly like
+  // resolvePendingDailyStreaks would, crediting the real completion instead of discarding it.
+  // Tonight's own Lotto purchase hasn't happened yet, so tonight itself is deferred, not advanced.
+  assert.equal(user.dailyStreakCount, 8)
+  assert.equal(user.dailyStreakLastBoundary?.getTime(), windowStart.getTime())
+  assert.equal(user.dailyStreakPendingBoundary?.getTime(), boundary.getTime())
+})
+
+run('a STALE pending boundary whose morning task was genuinely never completed is still reset, same as a timely resolution would have done', async () => {
+  await enableLotto(1)
+  await disableWinwheel()
+  const userId = await mkStreakUser(7)
+  await prisma.user.update({ where: { id: userId }, data: { dailyStreakPendingBoundary: windowStart } })
+  // No LottoLog row for that stale window -- the task genuinely wasn't completed. Also skip
+  // tonight's own Daily Login, so tonight's own verdict is an unambiguous miss and doesn't
+  // entangle with the stale-boundary resolution this test is actually asserting.
+
+  await processDailyStreaks(eveningCallNow)
+
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { dailyStreakCount: true, dailyStreakLastBoundary: true, dailyStreakPendingBoundary: true } })
+  assert.equal(user.dailyStreakCount, 0)
   assert.equal(user.dailyStreakLastBoundary?.getTime(), boundary.getTime())
   assert.equal(user.dailyStreakPendingBoundary, null)
 })
