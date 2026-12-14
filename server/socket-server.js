@@ -1423,6 +1423,7 @@ async function resolveSocketUser(socket) {
   const secret = process.env.JWT_SECRET
   const token = parseSessionCookie(socket.handshake?.headers?.cookie)
   if (!secret || !token) {
+    console.warn(`[socket-auth] ${socket.id} rejected: ${!secret ? 'no JWT_SECRET configured' : 'no session cookie on handshake'}`)
     socket.data.authUser = null
     return null
   }
@@ -1430,13 +1431,15 @@ async function resolveSocketUser(socket) {
   let payload
   try {
     payload = jwt.verify(token, secret)
-  } catch {
+  } catch (err) {
+    console.warn(`[socket-auth] ${socket.id} rejected: jwt.verify failed (${err?.name}: ${err?.message})`)
     socket.data.authUser = null
     return null
   }
 
   const userId = payload?.sub
   if (!userId) {
+    console.warn(`[socket-auth] ${socket.id} rejected: token payload has no sub`)
     socket.data.authUser = null
     return null
   }
@@ -1447,12 +1450,14 @@ async function resolveSocketUser(socket) {
       select: { id: true, username: true, banned: true, suspendedUntil: true }
     })
     if (!user || user.banned || !user.username || (user.suspendedUntil && user.suspendedUntil > new Date())) {
+      console.warn(`[socket-auth] ${socket.id} rejected: user ${userId} ${!user ? 'not found' : user.banned ? 'banned' : !user.username ? 'missing username' : 'suspended'}`)
       socket.data.authUser = null
       return null
     }
     socket.data.authUser = { id: user.id, username: user.username }
     return socket.data.authUser
-  } catch {
+  } catch (err) {
+    console.error(`[socket-auth] ${socket.id} rejected: user lookup threw (${err?.message})`)
     socket.data.authUser = null
     return null
   }
