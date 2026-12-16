@@ -248,7 +248,7 @@ const REWARD_METHOD = 'CMOON_ENEMY_RAID_WIN'
  *                         // some participant) can change hands; this cannot. Exists specifically
  *                         // so the pre-raid-popup-cooldown restore (initiatorPreviousPopupCooldownAt
  *                         // below) is only ever applied to the ONE user it was actually snapshotted
- *                         // from — a promoted successor's lastCMoonBattlePopupAt was never stamped
+ *                         // from — a promoted successor's lastCMoonRaidPopupAt was never stamped
  *                         // by this raid at all, so restoring to the original starter's snapshot
  *                         // for THEM would silently corrupt their own, unrelated cooldown.
  *   leaderKeepOpen,       // the initiator has paused sweep()'s join-window auto-start.
@@ -1855,7 +1855,7 @@ export async function restoreCMoonRaids() {
     raid.cMoonIsPrestige ??= false
     // Predates the leave-cooldown-restore feature -> null is the correct backfill (nothing to
     // restore to; the initiator leaving a raid restored from one of these old snapshots simply
-    // keeps whatever lastCMoonBattlePopupAt they already have, same as if this feature never
+    // keeps whatever lastCMoonRaidPopupAt they already have, same as if this feature never
     // shipped).
     raid.initiatorPreviousPopupCooldownAt ??= null
     // Predates the per-successor-leader-promotion fix -> fall back to whoever currently holds
@@ -1975,18 +1975,22 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
         return socket.emit(EV('error'), { message: 'cMoon Enemy Battles is currently disabled' })
       }
 
-      // Authoritative backstop for consider.post.js's own popup cooldown gate — same bypass this
-      // closes in server/api/cmoon/battle/start.post.js (see its own comment): a player can hold
-      // an offer open in one tab, roll fresh offers in others while the cooldown check there still
-      // reads the OLD stamp, then start each one in turn. Scoped to lastCMoonBattlePopupAt, which
-      // only the raid INITIATOR stamps (cmoonraid:join never touches it) — joining someone else's
+      // Authoritative backstop for consider.post.js's own RAID popup cooldown gate — same bypass
+      // this closes in server/api/cmoon/battle/start.post.js for the SOLO cooldown (see its own
+      // comment): a player can hold an offer open in one tab, roll fresh offers in others while
+      // the cooldown check there still reads the OLD stamp, then start each one in turn. Scoped
+      // to lastCMoonRaidPopupAt/cMoonRaidBattlePopupCooldownMinutes specifically — a separate
+      // field/setting from the solo cooldown (see that field's own schema comment for why: a
+      // shared cooldown meant fighting solo and starting a raid throttled each other, which
+      // players reported as being "locked out" of one by playing the other). Only the raid
+      // INITIATOR stamps this (cmoonraid:join never touches it) — joining someone else's
       // already-FORMING raid was never "engaging an offer" in the first place.
-      const { lastCMoonBattlePopupAt } = await db.user.findUnique({ where: { id: me.id }, select: { lastCMoonBattlePopupAt: true } })
-      const popupCooldownMinutes = config?.cMoonBattlePopupCooldownMinutes ?? 0
-      if (popupCooldownMinutes > 0 && lastCMoonBattlePopupAt) {
-        const nextAllowed = new Date(lastCMoonBattlePopupAt.getTime() + popupCooldownMinutes * 60 * 1000)
+      const { lastCMoonRaidPopupAt } = await db.user.findUnique({ where: { id: me.id }, select: { lastCMoonRaidPopupAt: true } })
+      const raidPopupCooldownMinutes = config?.cMoonRaidBattlePopupCooldownMinutes ?? 0
+      if (raidPopupCooldownMinutes > 0 && lastCMoonRaidPopupAt) {
+        const nextAllowed = new Date(lastCMoonRaidPopupAt.getTime() + raidPopupCooldownMinutes * 60 * 1000)
         if (nextAllowed > new Date()) {
-          return socket.emit(EV('error'), { message: "You've just fought — try again in a bit." })
+          return socket.emit(EV('error'), { message: "You've just started a raid — try again in a bit." })
         }
       }
 
@@ -2053,12 +2057,12 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
       if (!initiatorProfile) return socket.emit(EV('error'), { message: 'Your cMoon could not be found' })
 
       const initiatorMaxHp = await getPlayerCombatMaxHp(me.id, config)
-      // Snapshotted BEFORE the transaction below stamps a fresh lastCMoonBattlePopupAt — see
+      // Snapshotted BEFORE the transaction below stamps a fresh lastCMoonRaidPopupAt — see
       // cmoonraid:leave's own comment on why the initiator leaving their OWN still-FORMING raid
       // restores this instead of leaving them newly cooled-down for a raid that never happened.
       // Reuses the value the cooldown backstop above already read rather than querying it twice —
       // nothing between that read and here writes this field for this same user.
-      const initiatorPreviousPopupCooldownAt = lastCMoonBattlePopupAt || null
+      const initiatorPreviousPopupCooldownAt = lastCMoonRaidPopupAt || null
       // Always the single shared raid-boss channel (GlobalGameConfig.cMoonRaidBossDiscordChannelId,
       // env fallback) — passing null rather than a cMoon's own discordChannelId is what keeps every
       // raid's announcement/round-feed/recap out of individual cMoon team channels, see this
@@ -2148,7 +2152,7 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
         // The boss's own shared poison status (see POISON_OPPONENT's own schema comment),
         // inflicted by a player's own cast — nobody's poisoned at creation.
         enemyPoisonAmount: 0, enemyPoisonTurnsRemaining: 0,
-        // The initiator's OWN lastCMoonBattlePopupAt immediately before this raid stamped a fresh
+        // The initiator's OWN lastCMoonRaidPopupAt immediately before this raid stamped a fresh
         // one (see the read just above) — restored verbatim if THEY leave their own still-FORMING
         // raid (see cmoonraid:leave), so abandoning a lobby that never even started combat doesn't
         // cost them their next popup's worth of cooldown. Never touched again once combat starts:
@@ -2275,14 +2279,15 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
           db.cMoonEnemyRaidParticipant.create({
             data: { raidId, userId: me.id, hpRemaining: initiatorMaxHp, isInitiator: true, activeUserId: me.id },
           }),
-          // Engagement signal for the INITIATOR's own popup cooldown — see
-          // User.lastCMoonBattlePopupAt's own schema comment on why this only stamps on an actual
-          // "Start Raid!", never on a merely-offered-then-declined popup. Never written to
-          // CMoonEnemyPopupLog (the spawn-CAP counter): raid bosses have always been exempt from
-          // that cap, only solo offers count against it — this is the cooldown timestamp alone.
-          // A later JOINER's own cooldown is untouched here — they never saw this particular
-          // offer; only the player who actually rolled and acted on it gets stamped.
-          db.user.update({ where: { id: me.id }, data: { lastCMoonBattlePopupAt: new Date() } }),
+          // Engagement signal for the INITIATOR's own RAID popup cooldown — see
+          // User.lastCMoonRaidPopupAt's own schema comment on why this only stamps on an actual
+          // "Start Raid!", never on a merely-offered-then-declined popup, and why it's a separate
+          // field/cooldown from the solo one. Never written to CMoonEnemyPopupLog (the spawn-CAP
+          // counter): raid bosses have always been exempt from that cap, only solo offers count
+          // against it — this is the cooldown timestamp alone. A later JOINER's own cooldown is
+          // untouched here — they never saw this particular offer; only the player who actually
+          // rolled and acted on it gets stamped.
+          db.user.update({ where: { id: me.id }, data: { lastCMoonRaidPopupAt: new Date() } }),
         ])
       } catch (err) {
         // Roll back the in-memory registration too — otherwise this raid lives on with no
@@ -2444,19 +2449,19 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
     // this raid's own id with a dead row for no reason.
     await db.cMoonEnemyRaidParticipant.deleteMany({ where: { raidId, userId: me.id } }).catch(() => {})
     // The ORIGINAL raid starter leaving their OWN still-FORMING raid (the status check above
-    // already guarantees combat never started) gets their pre-raid lastCMoonBattlePopupAt
+    // already guarantees combat never started) gets their pre-raid lastCMoonRaidPopupAt
     // restored — see raid.initiatorPreviousPopupCooldownAt's own comment at creation. A lobby
     // that took too long and never started shouldn't cost them their next popup's worth of
     // cooldown just for bailing out. Gated on originalInitiatorUserId, NOT leavingParticipant's
     // current isInitiator flag: a successor promoted below by an earlier leave never had their
-    // own lastCMoonBattlePopupAt touched by this raid at all (only cmoonraid:start stamps it), so
+    // own lastCMoonRaidPopupAt touched by this raid at all (only cmoonraid:start stamps it), so
     // restoring them to the ORIGINAL starter's unrelated snapshot would corrupt their own cooldown
     // instead of leaving it alone. Fire-and-forget, same stance every other non-critical write in
     // this handler takes — worst case the restore is lost on a crash, never the leave itself. A
     // later JOINER leaving has no such restore either way: this is specifically "undo MY OWN stamp
     // from starting this", not something every participant's leave triggers.
     if (me.id === raid.originalInitiatorUserId) {
-      db.user.update({ where: { id: me.id }, data: { lastCMoonBattlePopupAt: raid.initiatorPreviousPopupCooldownAt } }).catch(() => {})
+      db.user.update({ where: { id: me.id }, data: { lastCMoonRaidPopupAt: raid.initiatorPreviousPopupCooldownAt } }).catch(() => {})
     }
     if (!raid.participants.size) { destroyRaid(raidId); return }
     // The CURRENT leader leaving (now possible via the UI, not just by never having started one)
@@ -2565,9 +2570,9 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
     // you your next popup's worth of cooldown either. Gated the same way: the caller here is
     // definitionally the CURRENT leader (the isInitiator check above), but a promoted successor
     // calling this is not the same person this snapshot was ever taken from, and their own
-    // lastCMoonBattlePopupAt was never touched by this raid at all.
+    // lastCMoonRaidPopupAt was never touched by this raid at all.
     if (me.id === raid.originalInitiatorUserId) {
-      db.user.update({ where: { id: me.id }, data: { lastCMoonBattlePopupAt: raid.initiatorPreviousPopupCooldownAt } }).catch(() => {})
+      db.user.update({ where: { id: me.id }, data: { lastCMoonRaidPopupAt: raid.initiatorPreviousPopupCooldownAt } }).catch(() => {})
     }
     destroyRaid(raidId)
   })

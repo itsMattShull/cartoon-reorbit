@@ -81,9 +81,18 @@ export default defineEventHandler(async (event) => {
   if (body?.cMoonBattlePopupCooldownMinutes !== undefined) {
     const minutes = Number(body.cMoonBattlePopupCooldownMinutes)
     if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440) {
-      throw createError({ statusCode: 400, statusMessage: 'Battle popup cooldown must be a whole number of minutes between 0 and 1440' })
+      throw createError({ statusCode: 400, statusMessage: 'Solo battle popup cooldown must be a whole number of minutes between 0 and 1440' })
     }
     data.cMoonBattlePopupCooldownMinutes = minutes
+  }
+  // Separate from the solo cooldown above — see GlobalGameConfig.cMoonRaidBattlePopupCooldownMinutes's
+  // own schema comment for why these are two independent settings now.
+  if (body?.cMoonRaidBattlePopupCooldownMinutes !== undefined) {
+    const minutes = Number(body.cMoonRaidBattlePopupCooldownMinutes)
+    if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440) {
+      throw createError({ statusCode: 400, statusMessage: 'Raid boss popup cooldown must be a whole number of minutes between 0 and 1440' })
+    }
+    data.cMoonRaidBattlePopupCooldownMinutes = minutes
   }
 
   // Caps how many NON-raid-boss enemies a single player can be offered within a rolling window —
@@ -358,6 +367,7 @@ export default defineEventHandler(async (event) => {
       cMoonEnemyBattlesEnabled: existing?.cMoonEnemyBattlesEnabled,
       cMoonBattlePopupChancePercent: existing?.cMoonBattlePopupChancePercent,
       cMoonBattlePopupCooldownMinutes: existing?.cMoonBattlePopupCooldownMinutes,
+      cMoonRaidBattlePopupCooldownMinutes: existing?.cMoonRaidBattlePopupCooldownMinutes,
       cMoonEnemySpawnCapCount: existing?.cMoonEnemySpawnCapCount,
       cMoonEnemySpawnCapWindowHours: existing?.cMoonEnemySpawnCapWindowHours,
       cMoonRaidBossDiscordChannelId: existing?.cMoonRaidBossDiscordChannelId,
@@ -400,6 +410,7 @@ export default defineEventHandler(async (event) => {
       cMoonEnemyBattlesEnabled: updated.cMoonEnemyBattlesEnabled,
       cMoonBattlePopupChancePercent: updated.cMoonBattlePopupChancePercent,
       cMoonBattlePopupCooldownMinutes: updated.cMoonBattlePopupCooldownMinutes,
+      cMoonRaidBattlePopupCooldownMinutes: updated.cMoonRaidBattlePopupCooldownMinutes,
       cMoonEnemySpawnCapCount: updated.cMoonEnemySpawnCapCount,
       cMoonEnemySpawnCapWindowHours: updated.cMoonEnemySpawnCapWindowHours,
       cMoonRaidBossDiscordChannelId: updated.cMoonRaidBossDiscordChannelId,
@@ -445,6 +456,7 @@ export default defineEventHandler(async (event) => {
     cMoonEnemyBattlesEnabled: updated.cMoonEnemyBattlesEnabled,
     cMoonBattlePopupChancePercent: updated.cMoonBattlePopupChancePercent,
     cMoonBattlePopupCooldownMinutes: updated.cMoonBattlePopupCooldownMinutes,
+    cMoonRaidBattlePopupCooldownMinutes: updated.cMoonRaidBattlePopupCooldownMinutes,
     cMoonEnemySpawnCapCount: updated.cMoonEnemySpawnCapCount,
     cMoonEnemySpawnCapWindowHours: updated.cMoonEnemySpawnCapWindowHours,
     cMoonRaidBossDiscordChannelId: updated.cMoonRaidBossDiscordChannelId,
