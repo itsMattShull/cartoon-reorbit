@@ -214,8 +214,18 @@
                 <span v-if="raid.enrageActive" class="cr-epicfeel-badge cr-epicfeel-enrage">😡 ENRAGED</span>
               </div>
 
+              <!-- Collapse the ally roster to just my own row — a full 8-player party pushes this
+                   page past the phone viewport's height even with mainContentScrollY's internal
+                   scrollbar (see that flag's own comment above), so this lets a player shrink the
+                   fight down to "my HP + the boss's HP" without losing anything they need to act
+                   each round. Only shown once there's actually more than one row to hide. -->
+              <label v-if="raid.participants.length > 1" class="cr-hide-allies-toggle">
+                <input type="checkbox" v-model="hideAllies" />
+                Hide allies
+              </label>
+
               <ul class="space-y-2">
-                <li v-for="p in raid.participants" :key="p.userId" class="cr-fighter-row text-xs relative">
+                <li v-for="p in visibleParticipants" :key="p.userId" class="cr-fighter-row text-xs relative">
                   <!-- Line 1: who (team colors + rank), their special charge, and their round status. -->
                   <div class="cr-fighter-line">
                     <CMoonRaidFighter :participant="p" variant="compact" :is-me="p.userId === user?.id" :knocked-out="p.knockedOut" class="cr-fighter-badge" />
@@ -476,6 +486,25 @@ function leaveRaidAndGoHome() {
 
 const hasJoined = computed(() => !!raid.value?.participants.some(p => p.userId === user.value?.id))
 const myself = computed(() => raid.value?.participants.find(p => p.userId === user.value?.id) || null)
+
+// "Hide allies" — collapses the combat roster down to just my own row (see the toggle's own
+// template comment). A device preference, not an account one — same localStorage-backed shape as
+// useHapticSoundsPref, just page-local since nothing outside this screen cares about it. Default
+// off so nobody's view changes unless they ask; corrected from localStorage on mount rather than
+// before (unlike useHapticSoundsPref, there's no pre-mount flash to avoid — this only ever
+// matters once IN_PROGRESS combat is already rendering).
+const HIDE_ALLIES_STORAGE_KEY = 'cr_hide_allies_v1'
+const hideAllies = ref(false)
+onMounted(() => {
+  try { hideAllies.value = localStorage.getItem(HIDE_ALLIES_STORAGE_KEY) === '1' } catch {}
+})
+watch(hideAllies, (val) => {
+  try { localStorage.setItem(HIDE_ALLIES_STORAGE_KEY, val ? '1' : '0') } catch {}
+})
+const visibleParticipants = computed(() => {
+  if (!hideAllies.value) return raid.value?.participants || []
+  return (raid.value?.participants || []).filter(p => p.userId === user.value?.id)
+})
 // Each distinct cMoon in the party with how many members it brought, in join order.
 const teams = computed(() => {
   const byId = new Map()
@@ -1020,7 +1049,12 @@ onUnmounted(() => {
    Android feels bad" cost pages/blackjack.vue's own .bj-sheet-overlay comment already
    avoids for a scrim that merely re-appears often, let alone one that's never off screen. */
 .cr-card {
-  background: rgba(255, 255, 255, 0.86);
+  /* Raised from 0.86 — a vivid/animated map color (CMoonEnemyMapBackground, behind this card at
+     up to 0.5 opacity for GLITTER) bleeding through a more translucent card tinted the lighter
+     gray text (timers, status lines, HP labels) hard to read on some admin-picked map colors.
+     0.95 keeps a hint of the map's color/motion visible at the card's edges without washing out
+     text — reported: "text in raid battles needs to be more visible for colored backgrounds". */
+  background: rgba(255, 255, 255, 0.95);
 }
 
 /* Result-screen flash — mirrors components/CMoonBattlePopupHost.vue's cbp-result-flash, applied
@@ -1348,6 +1382,9 @@ onUnmounted(() => {
 
 .cr-lobby-controls { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .cr-keepopen-toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #374151; cursor: pointer; }
+
+/* ── "Hide allies" roster collapse (see visibleParticipants' own comment) ───────────────── */
+.cr-hide-allies-toggle { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #374151; cursor: pointer; margin-bottom: 4px; }
 
 /* ── Wind-up telegraph (see raid.currentWindUp) ──────────────────────────────────────────── */
 .cr-windup-banner {

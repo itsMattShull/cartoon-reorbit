@@ -38,7 +38,7 @@ export default defineEventHandler(async (event) => {
 
   const user = await db.user.findUnique({
     where: { id: userId },
-    select: { cMoonId: true, banned: true, active: true, cMoonStaminaAdjustment: true },
+    select: { cMoonId: true, banned: true, active: true, cMoonStaminaAdjustment: true, lastCMoonBattlePopupAt: true },
   })
   if (!user || user.banned || !user.active) throw createError({ statusCode: 403, statusMessage: 'Not eligible to battle' })
   // No cMoon membership required to fight — a player with no cMoon just can't earn cMoon points
@@ -71,6 +71,20 @@ export default defineEventHandler(async (event) => {
   const config = await getGlobalConfig()
   if (!config?.cMoonEnemyBattlesEnabled) {
     throw createError({ statusCode: 403, statusMessage: 'cMoon Enemy Battles is currently disabled' })
+  }
+
+  // Authoritative backstop for consider.post.js's own cooldown gate — that endpoint never stamps
+  // lastCMoonBattlePopupAt on a mere offer (declining costs nothing), so a player can hold an
+  // offer open in one tab, roll fresh offers in others while the cooldown gate there still reads
+  // the OLD stamp, then call this endpoint from each tab in turn. Without re-checking here too,
+  // every one of those stale offers would start a battle regardless of how recently the player
+  // last actually fought — the exact bypass this closes. Mirrors consider.post.js's own check.
+  const cooldownMinutes = config?.cMoonBattlePopupCooldownMinutes ?? 0
+  if (cooldownMinutes > 0 && user.lastCMoonBattlePopupAt) {
+    const nextAllowed = new Date(user.lastCMoonBattlePopupAt.getTime() + cooldownMinutes * 60 * 1000)
+    if (nextAllowed > new Date()) {
+      throw createError({ statusCode: 429, statusMessage: "You've just fought — try again in a bit." })
+    }
   }
 
   const enemyMember = await db.cMoonEnemyMember.findUnique({

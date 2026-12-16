@@ -820,6 +820,15 @@ model User {
   // GlobalGameConfig.cMoonBattlePopupCooldownMinutes) only ever throttles how often a player can
   // actually FIGHT, not how often the popup can appear in front of them.
   lastCMoonBattlePopupAt DateTime?
+  // cMoon raids specifically: when this user's raid participation last actually CONCLUDED — the
+  // raid they fought in resolved (WIN/LOSS/ABANDONED, every still-active participant stamped
+  // together in resolveCMoonRaidOutcome), or they were AFK-kicked mid-combat (applyAfkKicks).
+  // Never stamped by leaving/cancelling a still-FORMING raid (no combat happened, nothing to
+  // cool down from) — same stance lastCMoonBattlePopupAt's own restore-on-leave already takes.
+  // Drives GlobalGameConfig.cMoonRaidRejoinCooldownEnabled/cMoonRaidRejoinCooldownSeconds via
+  // loadEligibility in server/utils/cmoonRaidSocket.js — gates starting OR joining another raid,
+  // never a solo battle.
+  lastCMoonRaidEndedAt   DateTime?
   // Full opt-out of the cMoon Enemy Battles popup — same "allow*" positive-boolean convention as
   // allowAuctionNotifications below (default true, so existing players keep today's behavior).
   // Checked in consider.post.js right alongside the master GlobalGameConfig.cMoonEnemyBattlesEnabled
@@ -2659,6 +2668,16 @@ model GlobalGameConfig {
   // silently forces isPrivate to false rather than erroring, so a stale client doesn't need special
   // handling) — every already-private raid already in flight keeps working exactly as before.
   cMoonRaidPrivateLobbiesEnabled       Boolean   @default(true)
+  // Separate from cMoonBattlePopupCooldownMinutes above (which only throttles FIGHTING again) —
+  // this throttles RAIDS specifically: how long a player must wait, after a raid they actually
+  // fought in resolves (or they're AFK-kicked mid-combat), before starting or joining ANOTHER
+  // raid. Off by default (preserves existing behavior); a still-FORMING raid the player merely
+  // left or cancelled before combat started never counts, same "no cost for not actually
+  // fighting" stance cmoonraid:leave's own lastCMoonBattlePopupAt restore already takes. See
+  // User.lastCMoonRaidEndedAt and loadEligibility in server/utils/cmoonRaidSocket.js.
+  cMoonRaidRejoinCooldownEnabled        Boolean   @default(false)
+  // 0-10000 seconds; only meaningful while the toggle above is on.
+  cMoonRaidRejoinCooldownSeconds        Int       @default(0)
   // Every player's starting/max HP for a cMoon Enemy Battle (solo or raid), before any per-rank
   // bonus below — admin-editable here (Manage cMoons) instead of the server/utils/cmoonEnemyBattle.js
   // PLAYER_MAX_HP constant it replaces as the live source of truth; that constant now only serves
