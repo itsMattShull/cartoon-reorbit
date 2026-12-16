@@ -606,6 +606,15 @@ function participantHpFillClass(p) {
   background: rgba(255, 255, 255, 0.86);
 }
 
+/* Same fix as pages/cmoon-raid/[id].vue's own extra .cr-card rule — see that file's comment.
+   --text-color is #ffffff site-wide; text left unstyled here (e.g. the HP counters below) was
+   inheriting that straight onto this near-white card and going effectively invisible. The
+   text-shadow is the separate fix for dark text against a vivid/animated map color instead. */
+.cr-card {
+  color: #111827;
+  text-shadow: 0 0 3px rgba(255, 255, 255, 0.9), 0 0 1px rgba(255, 255, 255, 0.9);
+}
+
 .cr-result-flash-win, .cr-result-flash-loss { position: relative; }
 .cr-result-flash-win::after, .cr-result-flash-loss::after {
   content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;

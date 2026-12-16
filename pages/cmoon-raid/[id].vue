@@ -1060,11 +1060,19 @@ onUnmounted(() => {
 /* tests/cmoonMapBackgroundVisibility.test.js pins .cr-card's own background at exactly 0.86 so
    CMoonEnemyMapBackground stays visible through the card (see the comment above) — so fix
    "text in raid battles needs to be more visible for colored backgrounds" without touching that
-   opacity. A soft white halo, inherited by every descendant, keeps timers/status/HP text legible
-   against a vivid/animated map color (up to 0.5 opacity for GLITTER) without washing the map back
-   out. Elements with their own text-shadow (.cr-element-badge, .cr-charge-ready, the charged
-   .cr-special-icon) already override this inherited value with their own, so are unaffected. */
+   opacity, in this separate rule instead.
+   --text-color is #ffffff site-wide (layouts/newsite-template.vue), for the dark classic-Orbit
+   chrome everywhere else — every other element directly in this card was already hand-recolored
+   for sitting on near-white ("re-colored for the light card", see .cr-taunt etc. below), but any
+   text left unstyled (e.g. the enemy HP counter) still inherits that global white straight onto
+   this near-white card and goes effectively invisible. A dark baseline here is the actual fix for
+   that, inherited by every descendant that doesn't set its own color (everything that already
+   does, timer/badge/rank colors included, is unaffected — an element's own color always wins over
+   one it inherits). The text-shadow on top is the separate, previously-attempted fix for the
+   opposite case: dark text against a vivid/animated map color (up to 0.5 opacity for GLITTER)
+   bleeding through — a soft white halo keeps it legible without washing the map back out. */
 .cr-card {
+  color: #111827;
   text-shadow: 0 0 3px rgba(255, 255, 255, 0.9), 0 0 1px rgba(255, 255, 255, 0.9);
 }
 
