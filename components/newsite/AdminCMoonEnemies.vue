@@ -432,36 +432,118 @@
 
       <!-- ── Factions ─────────────────────────────────────────────── -->
       <section class="space-y-2">
-        <h2 class="font-semibold text-sm">Factions</h2>
+        <div class="flex items-center justify-between flex-wrap gap-2">
+          <h2 class="font-semibold text-sm">Factions</h2>
+          <button
+            type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700"
+            @click="startNewFaction"
+          >+ Add faction</button>
+        </div>
+        <p class="text-[11px] text-gray-500">Click a faction to see and manage its enemies.</p>
         <div class="space-y-2">
-          <div v-for="f in factions" :key="f.id" class="bg-white rounded border p-3 flex items-center gap-3 flex-wrap">
-            <div class="w-20 h-14 rounded border flex-shrink-0 overflow-hidden bg-gray-100 flex items-center justify-center">
-              <img v-if="f.bannerImagePath" :src="f.bannerImagePath" alt="" class="w-full h-full object-cover" />
-              <span v-else class="text-gray-400 text-[10px]">No banner</span>
-            </div>
-            <div class="min-w-0 flex-1">
-              <div class="font-semibold break-words">{{ f.name }}<span v-if="!f.active" class="ml-2 text-[10px] font-normal text-gray-500">(inactive)</span></div>
-              <div v-if="f.description" class="text-[11px] text-gray-600 break-words">{{ f.description }}</div>
-              <div class="text-[11px] text-gray-600">
-                {{ f.memberCount }} member{{ f.memberCount === 1 ? '' : 's' }}
-                <span v-if="f.appearEffect"> · Appear effect: {{ f.appearEffect.name }}</span>
+          <div v-for="f in factions" :key="f.id" class="bg-white rounded border overflow-hidden">
+            <div class="p-3 flex items-center gap-3 flex-wrap cursor-pointer" @click="toggleFactionExpanded(f.id)">
+              <span
+                class="text-gray-400 transition-transform flex-shrink-0 inline-block"
+                :class="expandedFactionId === f.id ? 'rotate-90' : ''"
+              >▸</span>
+              <div class="w-20 h-14 rounded border flex-shrink-0 overflow-hidden bg-gray-100 flex items-center justify-center">
+                <img v-if="f.bannerImagePath" :src="f.bannerImagePath" alt="" class="w-full h-full object-cover" />
+                <span v-else class="text-gray-400 text-[10px]">No banner</span>
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="font-semibold break-words">{{ f.name }}<span v-if="!f.active" class="ml-2 text-[10px] font-normal text-gray-500">(inactive)</span></div>
+                <div v-if="f.description" class="text-[11px] text-gray-600 break-words">{{ f.description }}</div>
+                <div class="text-[11px] text-gray-600">
+                  {{ f.memberCount }} member{{ f.memberCount === 1 ? '' : 's' }}
+                  <span v-if="f.appearEffect"> · Appear effect: {{ f.appearEffect.name }}</span>
+                </div>
+              </div>
+              <div class="flex items-center gap-3 flex-shrink-0" @click.stop>
+                <button type="button" class="text-indigo-600 hover:underline" @click="startEditFaction(f)">Edit</button>
+                <button
+                  type="button" class="text-red-600 hover:underline disabled:opacity-40 disabled:cursor-not-allowed"
+                  :disabled="f.memberCount > 0 || deletingFactionId === f.id"
+                  :title="f.memberCount > 0 ? 'Delete or move its members first' : ''"
+                  @click="removeFaction(f)"
+                >{{ deletingFactionId === f.id ? 'Deleting…' : 'Delete' }}</button>
               </div>
             </div>
-            <div class="flex items-center gap-3 flex-shrink-0">
-              <button type="button" class="text-indigo-600 hover:underline" @click="startEditFaction(f)">Edit</button>
-              <button
-                type="button" class="text-red-600 hover:underline disabled:opacity-40 disabled:cursor-not-allowed"
-                :disabled="f.memberCount > 0 || deletingFactionId === f.id"
-                :title="f.memberCount > 0 ? 'Delete or move its members first' : ''"
-                @click="removeFaction(f)"
-              >{{ deletingFactionId === f.id ? 'Deleting…' : 'Delete' }}</button>
+
+            <div v-if="expandedFactionId === f.id" class="border-t bg-gray-50 p-3 space-y-2">
+              <div class="flex items-center justify-between flex-wrap gap-2">
+                <h3 class="font-semibold text-xs">Enemies in {{ f.name }}</h3>
+                <button
+                  type="button" class="px-2 py-1 text-[11px] font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700"
+                  @click="startNewMember(f.id)"
+                >+ Add enemy</button>
+              </div>
+              <div class="space-y-2">
+              <div v-for="m in membersInFaction(f.id)" :key="m.id" class="bg-white rounded border p-3 space-y-2">
+                <div class="flex items-center gap-3 flex-wrap">
+                  <div class="w-14 h-14 rounded border flex-shrink-0 overflow-hidden bg-gray-100 flex items-center justify-center">
+                    <img v-if="m.imagePath" :src="m.imagePath" alt="" class="max-w-full max-h-full object-contain" />
+                    <span v-else class="text-gray-400 text-[10px]">No art</span>
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="font-semibold break-words">
+                      {{ m.name }}
+                      <span v-if="!m.active" class="ml-1 text-[10px] font-normal text-gray-500">(inactive)</span>
+                      <span v-if="m.defeatedAt" class="ml-1 text-[10px] font-normal text-red-600">(defeated)</span>
+                      <span v-if="raidBossStatus(m)" class="ml-1 text-[10px] font-normal text-red-600">({{ raidBossStatus(m) }})</span>
+                    </div>
+                    <div class="text-[11px] text-gray-600 break-words">
+                      <span class="inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold" :class="RANK_BADGE_CLASS[m.rank]">{{ RANK_LABELS[m.rank] }}</span>
+                      <span v-if="m.isRaidBoss" class="inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold bg-red-600 text-white ml-1">🐲 Raid Boss</span> ·
+                      {{ m.faction?.name }} · {{ m.battleMode === 'SHARED_POOL' ? 'Shared pool' : 'Per player' }} ·
+                      HP {{ m.battleMode === 'SHARED_POOL' ? `${m.currentHp}/${m.maxHp}` : m.maxHp }} ·
+                      {{ m.cMoonPointsReward }} cMoon pts · {{ m.rewardCount }} prize row{{ m.rewardCount === 1 ? '' : 's' }} ·
+                      {{ m.battleCount }} battle{{ m.battleCount === 1 ? '' : 's' }} fought
+                      <span v-if="m.minPriorDefeats > 0"> · requires {{ m.minPriorDefeats }} prior win{{ m.minPriorDefeats === 1 ? '' : 's' }}</span>
+                      <span v-if="m.isRaidBoss && m.raidOneTime"> · one-time raid boss</span>
+                      <span v-else-if="m.isRaidBoss && m.raidCooldownMinutes > 0"> · {{ formatCooldown(m.raidCooldownMinutes) }} raid cooldown</span>
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-3 flex-shrink-0">
+                    <button
+                      v-if="(m.battleMode === 'SHARED_POOL' && m.defeatedAt) || !!raidBossStatus(m)"
+                      type="button" class="text-indigo-600 hover:underline disabled:opacity-40"
+                      :disabled="resettingId === m.id" @click="resetMember(m)"
+                    >{{ resettingId === m.id ? 'Reviving…' : 'Revive' }}</button>
+                    <button type="button" class="text-purple-600 hover:underline" @click="previewMemberId = m.id">Preview</button>
+                    <button
+                      v-if="m.isRaidBoss" type="button" class="text-purple-600 hover:underline disabled:opacity-40"
+                      :disabled="startingRaidPreviewId === m.id" @click="startRaidPreview(m)"
+                      title="Live-test the co-op raid flow — other admins get notified and can join, nothing is real"
+                    >{{ startingRaidPreviewId === m.id ? 'Starting…' : 'Preview Raid' }}</button>
+                    <button type="button" class="text-indigo-600 hover:underline" @click="startEditMember(m)">Edit</button>
+                    <button
+                      type="button" class="text-red-600 hover:underline disabled:opacity-40 disabled:cursor-not-allowed"
+                      :disabled="m.hasBattles || deletingMemberId === m.id"
+                      :title="m.hasBattles ? 'Has battle history — deactivate instead of deleting' : ''"
+                      @click="removeMember(m)"
+                    >{{ deletingMemberId === m.id ? 'Deleting…' : 'Delete' }}</button>
+                  </div>
+                </div>
+              </div>
+                <p v-if="!loading && !membersInFaction(f.id).length" class="text-gray-500 text-[11px]">No enemies in this faction yet.</p>
+              </div>
             </div>
           </div>
           <p v-if="!loading && !factions.length" class="text-gray-500">No enemy factions yet.</p>
         </div>
+      </section>
+    </div>
 
-        <div class="bg-white border rounded p-3 space-y-3">
-          <h3 class="font-semibold text-sm">{{ factionForm.id ? 'Edit faction' : 'New faction' }}</h3>
+    <!-- ── Edit/create faction modal ───────────────────────────────── -->
+    <div v-if="showFactionModal" class="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" :aria-label="factionForm.id ? 'Edit faction' : 'New faction'">
+      <div class="absolute inset-0 bg-black/50" @click="resetFactionForm"></div>
+      <div class="relative bg-white w-full h-full sm:h-auto sm:max-h-[90vh] sm:max-w-2xl sm:rounded-lg shadow-lg flex flex-col overflow-hidden text-xs">
+        <div class="flex items-start gap-3 px-4 pt-4 pb-3 border-b flex-shrink-0">
+          <h3 class="text-sm font-semibold">{{ factionForm.id ? 'Edit faction' : 'New faction' }}</h3>
+          <button type="button" class="ml-auto h-7 w-7 shrink-0 grid place-items-center rounded text-gray-500 hover:bg-gray-100" aria-label="Close" @click="resetFactionForm">✕</button>
+        </div>
+        <div class="flex-1 overflow-y-auto px-4 py-3 space-y-3">
           <p v-if="factionFormError" class="text-red-600">{{ factionFormError }}</p>
 
           <div>
@@ -668,71 +750,18 @@
             </div>
           </div>
         </div>
-      </section>
+      </div>
+    </div>
 
-      <!-- ── Members ──────────────────────────────────────────────── -->
-      <section class="space-y-2 pt-2 border-t">
-        <div class="flex items-center justify-between flex-wrap gap-2">
-          <h2 class="font-semibold text-sm">Enemy Members</h2>
-          <select v-model="memberFactionFilter" class="border rounded px-2 py-1">
-            <option value="">All factions</option>
-            <option v-for="f in factions" :key="f.id" :value="f.id">{{ f.name }}</option>
-          </select>
+    <!-- ── Edit/create enemy member modal ──────────────────────────── -->
+    <div v-if="showMemberModal" class="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" :aria-label="memberForm.id ? 'Edit member' : 'New member'">
+      <div class="absolute inset-0 bg-black/50" @click="resetMemberForm"></div>
+      <div class="relative bg-white w-full h-full sm:h-auto sm:max-h-[90vh] sm:max-w-3xl sm:rounded-lg shadow-lg flex flex-col overflow-hidden text-xs">
+        <div class="flex items-start gap-3 px-4 pt-4 pb-3 border-b flex-shrink-0">
+          <h3 class="text-sm font-semibold">{{ memberForm.id ? 'Edit member' : 'New member' }}</h3>
+          <button type="button" class="ml-auto h-7 w-7 shrink-0 grid place-items-center rounded text-gray-500 hover:bg-gray-100" aria-label="Close" @click="resetMemberForm">✕</button>
         </div>
-
-        <div class="space-y-2">
-          <div v-for="m in filteredMembers" :key="m.id" class="bg-white rounded border p-3 space-y-2">
-            <div class="flex items-center gap-3 flex-wrap">
-              <div class="w-14 h-14 rounded border flex-shrink-0 overflow-hidden bg-gray-100 flex items-center justify-center">
-                <img v-if="m.imagePath" :src="m.imagePath" alt="" class="max-w-full max-h-full object-contain" />
-                <span v-else class="text-gray-400 text-[10px]">No art</span>
-              </div>
-              <div class="min-w-0 flex-1">
-                <div class="font-semibold break-words">
-                  {{ m.name }}
-                  <span v-if="!m.active" class="ml-1 text-[10px] font-normal text-gray-500">(inactive)</span>
-                  <span v-if="m.defeatedAt" class="ml-1 text-[10px] font-normal text-red-600">(defeated)</span>
-                  <span v-if="raidBossStatus(m)" class="ml-1 text-[10px] font-normal text-red-600">({{ raidBossStatus(m) }})</span>
-                </div>
-                <div class="text-[11px] text-gray-600 break-words">
-                  <span class="inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold" :class="RANK_BADGE_CLASS[m.rank]">{{ RANK_LABELS[m.rank] }}</span>
-                  <span v-if="m.isRaidBoss" class="inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold bg-red-600 text-white ml-1">🐲 Raid Boss</span> ·
-                  {{ m.faction?.name }} · {{ m.battleMode === 'SHARED_POOL' ? 'Shared pool' : 'Per player' }} ·
-                  HP {{ m.battleMode === 'SHARED_POOL' ? `${m.currentHp}/${m.maxHp}` : m.maxHp }} ·
-                  {{ m.cMoonPointsReward }} cMoon pts · {{ m.rewardCount }} prize row{{ m.rewardCount === 1 ? '' : 's' }} ·
-                  {{ m.battleCount }} battle{{ m.battleCount === 1 ? '' : 's' }} fought
-                  <span v-if="m.minPriorDefeats > 0"> · requires {{ m.minPriorDefeats }} prior win{{ m.minPriorDefeats === 1 ? '' : 's' }}</span>
-                  <span v-if="m.isRaidBoss && m.raidOneTime"> · one-time raid boss</span>
-                  <span v-else-if="m.isRaidBoss && m.raidCooldownMinutes > 0"> · {{ formatCooldown(m.raidCooldownMinutes) }} raid cooldown</span>
-                </div>
-              </div>
-              <div class="flex items-center gap-3 flex-shrink-0">
-                <button
-                  v-if="(m.battleMode === 'SHARED_POOL' && m.defeatedAt) || !!raidBossStatus(m)"
-                  type="button" class="text-indigo-600 hover:underline disabled:opacity-40"
-                  :disabled="resettingId === m.id" @click="resetMember(m)"
-                >{{ resettingId === m.id ? 'Reviving…' : 'Revive' }}</button>
-                <button type="button" class="text-purple-600 hover:underline" @click="previewMemberId = m.id">Preview</button>
-                <button
-                  v-if="m.isRaidBoss" type="button" class="text-purple-600 hover:underline disabled:opacity-40"
-                  :disabled="startingRaidPreviewId === m.id" @click="startRaidPreview(m)"
-                  title="Live-test the co-op raid flow — other admins get notified and can join, nothing is real"
-                >{{ startingRaidPreviewId === m.id ? 'Starting…' : 'Preview Raid' }}</button>
-                <button type="button" class="text-indigo-600 hover:underline" @click="startEditMember(m)">Edit</button>
-                <button
-                  type="button" class="text-red-600 hover:underline disabled:opacity-40 disabled:cursor-not-allowed"
-                  :disabled="m.hasBattles || deletingMemberId === m.id"
-                  :title="m.hasBattles ? 'Has battle history — deactivate instead of deleting' : ''"
-                  @click="removeMember(m)"
-                >{{ deletingMemberId === m.id ? 'Deleting…' : 'Delete' }}</button>
-              </div>
-            </div>
-          </div>
-          <p v-if="!loading && !filteredMembers.length" class="text-gray-500">No enemy members yet.</p>
-        </div>
-
-        <div class="bg-white border rounded p-3 space-y-3">
-          <h3 class="font-semibold text-sm">{{ memberForm.id ? 'Edit member' : 'New member' }}</h3>
+        <div class="flex-1 overflow-y-auto px-4 py-3 space-y-3">
           <p v-if="memberFormError" class="text-red-600">{{ memberFormError }}</p>
 
           <div>
@@ -1508,7 +1537,7 @@
             </div>
           </div>
         </div>
-      </section>
+      </div>
     </div>
 
     <CMoonEnemyPreviewModal v-if="previewMemberId" :member-id="previewMemberId" @close="previewMemberId = null" />
@@ -1566,11 +1595,34 @@ const SPECIAL_ATTACK_EFFECT_HELP = {
   CATCH_ATTEMPT: "Deals no damage. Gives a chance to CAPTURE the target enemy instead of fighting it — only works in a SOLO battle, and only against an enemy toggled \"Catchable\" with a nonzero catch rate (set on that enemy's own member page, not here). Amount and Accuracy percent are both ignored — the only roll that matters is the target's own catch rate. Fires and announces with no effect in a raid or PvP, same as the raid-only effects above do in solo.",
 }
 
-const memberFactionFilter = ref('')
-const filteredMembers = computed(() => {
-  if (!memberFactionFilter.value) return members.value
-  return members.value.filter(m => m.factionId === memberFactionFilter.value)
-})
+// ── Faction accordion + faction/member edit modals ──────────────────────────────────────
+// Enemies are listed/edited per faction (expand a faction row to see and manage its own
+// members) rather than in one flat cross-faction list, and both the faction and member forms
+// now live in a modal instead of being permanently rendered inline — see showFactionModal/
+// showMemberModal below, toggled from resetFactionForm/resetMemberForm (close) and
+// startNewFaction/startEditFaction/startNewMember/startEditMember (open), so every existing
+// open/close code path (Cancel buttons, successful saves, deleting the row you're editing)
+// keeps working exactly as it did when the forms were always visible.
+const expandedFactionId = ref('')
+function toggleFactionExpanded(id) {
+  expandedFactionId.value = expandedFactionId.value === id ? '' : id
+}
+function membersInFaction(factionId) {
+  return members.value.filter(m => m.factionId === factionId)
+}
+
+const showFactionModal = ref(false)
+function startNewFaction() {
+  resetFactionForm()
+  showFactionModal.value = true
+}
+
+const showMemberModal = ref(false)
+function startNewMember(factionId) {
+  resetMemberForm()
+  memberForm.factionId = factionId
+  showMemberModal.value = true
+}
 
 // ── Global spawn behavior ─────────────────────────────────────────
 // GlobalGameConfig.cMoonEnemyHigherTierFirst — lives on the same row as every other cMoon Enemy
@@ -2136,6 +2188,7 @@ function resetFactionForm() {
   factionSavedMusicPath.value = ''
   resetFactionSoundState()
   Object.assign(factionForm, emptyFactionForm())
+  showFactionModal.value = false
 }
 
 function startEditFaction(f) {
@@ -2151,6 +2204,7 @@ function startEditFaction(f) {
   factionSavedImagePath.value = f.bannerImagePath || ''
   factionSavedMusicPath.value = f.battleMusicPath || ''
   for (const s of FACTION_SOUND_SLOTS) factionSoundState[s.key].savedPath = f[s.field] || ''
+  showFactionModal.value = true
 }
 
 function onFactionMusicFile(ev) {
@@ -2563,7 +2617,7 @@ function resetMemberForm() {
   autoBalanceResult.value = null
   autoBalanceError.value = ''
   Object.assign(memberForm, emptyMemberForm())
-  if (memberFactionFilter.value) memberForm.factionId = memberFactionFilter.value
+  showMemberModal.value = false
 }
 
 // Ticked every 30s purely to force raidBossStatus()/the Revive button's re-evaluation as a
@@ -2632,6 +2686,7 @@ function startEditMember(m) {
   editingMemberWindUpMoves.value = m.windUpMoves || []
   editingMemberSpecialAttacks.value = m.specialAttacks || []
   editingMemberElementShifts.value = m.elementShifts || []
+  showMemberModal.value = true
 }
 
 function onMemberFile(ev) {
