@@ -502,8 +502,13 @@ watch(hideAllies, (val) => {
   try { localStorage.setItem(HIDE_ALLIES_STORAGE_KEY, val ? '1' : '0') } catch {}
 })
 const visibleParticipants = computed(() => {
-  if (!hideAllies.value) return raid.value?.participants || []
-  return (raid.value?.participants || []).filter(p => p.userId === user.value?.id)
+  const all = raid.value?.participants || []
+  if (!hideAllies.value) return all
+  const mine = all.filter(p => p.userId === user.value?.id)
+  // A viewer who isn't actually in this raid (no row matches their own id — e.g. they opened the
+  // link without having joined) has nothing to collapse down TO; show the full roster rather than
+  // an empty, unexplained list.
+  return mine.length ? mine : all
 })
 // Each distinct cMoon in the party with how many members it brought, in join order.
 const teams = computed(() => {
