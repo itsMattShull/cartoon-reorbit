@@ -78,7 +78,7 @@ export default defineEventHandler(async (event) => {
     getGlobalConfig(),
     db.user.findUnique({
       where: { id: userId },
-      select: { cMoonId: true, lastCMoonBattlePopupAt: true, allowCMoonEnemyPopups: true }
+      select: { cMoonId: true, lastCMoonBattlePopupAt: true, lastCMoonRaidPopupAt: true, allowCMoonEnemyPopups: true }
     })
   ])
 
@@ -117,13 +117,16 @@ export default defineEventHandler(async (event) => {
   }
 
   // Raid bosses are offered through the exact same popup roll as a solo enemy (see
-  // consider.post.js) — same master switch/opt-out, same shared popup cooldown — but each raid
-  // boss ALSO has its own independent availability gate (CMoonEnemyMember.raidOneTime/
-  // raidCooldownMinutes/raidDefeatedAt, plus an optional BOSS_LORE riddle lock), reused here via
-  // checkRaidBossAvailability (the same function cmoonraid:start/consider.post.js use) so this can
-  // never drift from the real gate. Raid bosses need a cMoon to engage at all (no solo-queue-of-
-  // one workaround removes that requirement — see consider.post.js's own isRaidBoss:false filter
-  // for a cMoon-less player) and are exempt from the solo spawn cap.
+  // consider.post.js) — same master switch/opt-out, but its OWN independent popup cooldown
+  // (GlobalGameConfig.cMoonRaidBattlePopupCooldownMinutes/User.lastCMoonRaidPopupAt — see those
+  // fields' own schema comments for why this is no longer the same cooldown as the solo one
+  // above) — plus each raid boss ALSO has its own independent availability gate
+  // (CMoonEnemyMember.raidOneTime/raidCooldownMinutes/raidDefeatedAt, plus an optional BOSS_LORE
+  // riddle lock), reused here via checkRaidBossAvailability (the same function
+  // cmoonraid:start/consider.post.js use) so this can never drift from the real gate. Raid bosses
+  // need a cMoon to engage at all (no solo-queue-of-one workaround removes that requirement — see
+  // consider.post.js's own isRaidBoss:false filter for a cMoon-less player) and are exempt from
+  // the solo spawn cap.
   let cMoonRaidCountdown = null
   if (config?.cMoonEnemyBattlesEnabled) {
     if (!cmoonUser?.allowCMoonEnemyPopups) {
@@ -132,9 +135,9 @@ export default defineEventHandler(async (event) => {
       cMoonRaidCountdown = { enabled: true, optedOut: false, needsCMoon: true, noneAvailable: false, nextAvailableAt: null }
     } else {
       let nextAvailableAt = null
-      const cooldownMinutes = config?.cMoonBattlePopupCooldownMinutes ?? 0
-      if (cooldownMinutes > 0 && cmoonUser?.lastCMoonBattlePopupAt) {
-        const nextAllowed = new Date(cmoonUser.lastCMoonBattlePopupAt.getTime() + cooldownMinutes * 60 * 1000)
+      const cooldownMinutes = config?.cMoonRaidBattlePopupCooldownMinutes ?? 0
+      if (cooldownMinutes > 0 && cmoonUser?.lastCMoonRaidPopupAt) {
+        const nextAllowed = new Date(cmoonUser.lastCMoonRaidPopupAt.getTime() + cooldownMinutes * 60 * 1000)
         if (nextAllowed > now) nextAvailableAt = nextAllowed
       }
 
