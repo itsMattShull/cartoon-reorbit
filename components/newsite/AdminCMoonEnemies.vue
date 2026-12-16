@@ -971,20 +971,35 @@
           </div>
 
           <div v-if="memberForm.isRaidBoss" class="pt-1">
-            <button
-              type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-50"
-              :disabled="!memberForm.maxHp || autoBalancing" @click="autoBalanceFor7hp"
-            >{{ autoBalancing ? 'Calculating…' : 'Automate stats for 7hp players' }}</button>
+            <div class="flex items-center gap-2 mb-2">
+              <label class="text-[11px] font-medium">Party size for both buttons below</label>
+              <input
+                v-model.number="autoBalanceTeamSize" type="number" min="4" max="8"
+                class="w-16 border rounded px-2 py-1 text-xs"
+              />
+              <span class="text-[10px] text-gray-500">4-8 players</span>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button
+                type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-50"
+                :disabled="!memberForm.maxHp || autoBalancing" @click="autoBalanceFor7hp"
+              >{{ autoBalancing === '7hp' ? 'Calculating…' : 'Automate stats for 7hp players' }}</button>
+              <button
+                type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-50"
+                :disabled="!memberForm.maxHp || autoBalancing" @click="autoBalanceFor27hp"
+              >{{ autoBalancing === '27hp' ? 'Calculating…' : 'Automate stats for 27hp players' }}</button>
+            </div>
             <p class="text-[10px] text-gray-500 mt-1">
               Keeps Max HP as entered above and sets attack chance / crit chance against / crit chance from (and
-              resets accuracy to 100%, base damage to 1) so a 4-player party of all-7hp players has roughly a 25%
-              chance of winning. Simulated against a generic "decent" comp (one player using a stun-type special,
-              three using a flat-damage special) plus whatever wind-up moves are already saved below — not this
-              specific boss's own special attack, which is open-ended admin content outside what a generic
-              estimate can account for. Fills the fields below for you to review; doesn't save by itself.
+              resets accuracy to 100%, base damage to 1) so a party of the size chosen above, all at the button's
+              HP (7 or 27), has roughly a 25% chance of winning. Simulated against a generic "decent" comp drawn
+              from this game's real special-attack shapes (a stun-type, a flat-damage-type, and — at party sizes
+              5+ and 6+ — a sustain-type and a support-type) plus whatever wind-up moves are already saved below
+              — not this specific boss's own special attack, which is open-ended admin content outside what a
+              generic estimate can account for. Fills the fields below for you to review; doesn't save by itself.
             </p>
             <p v-if="autoBalanceResult" class="text-[10px] mt-1" :class="autoBalanceResult.targetReached ? 'text-green-700' : 'text-amber-600'">
-              {{ autoBalanceResult.targetReached ? 'Tuned for' : 'Closest reachable:' }} ~{{ autoBalanceResult.achievedWinRatePercent }}% win rate vs. 4× 7hp players.
+              {{ autoBalanceResult.targetReached ? 'Tuned for' : 'Closest reachable:' }} ~{{ autoBalanceResult.achievedWinRatePercent }}% win rate vs. {{ autoBalanceTeamSize }}× {{ autoBalanceResult.playerHp }}hp players.
               <span v-if="!autoBalanceResult.targetReached">Couldn't reach exactly 25% at this HP even at the most lenient/hardest bounds.</span>
             </p>
             <p v-if="autoBalanceError" class="text-[10px] text-red-600 mt-1">{{ autoBalanceError }}</p>
@@ -2841,21 +2856,25 @@ async function saveMember() {
   }
 }
 
-// ── Automate stats for 7hp players (see server/utils/cmoonRaidBalance.js for the solver) ──────
+// ── Automate stats for 7hp/27hp players (see server/utils/cmoonRaidBalance.js for the solver) ──
+// `autoBalancing` is false, or whichever button is running ('7hp'|'27hp') — both buttons share
+// this one piece of state so they can't be fired concurrently against the same form.
 const autoBalancing = ref(false)
 const autoBalanceError = ref('')
 const autoBalanceResult = ref(null)
+const autoBalanceTeamSize = ref(4)
 
-async function autoBalanceFor7hp() {
+async function runAutoBalance(kind, endpoint) {
   if (!memberForm.maxHp || autoBalancing.value) return
-  autoBalancing.value = true
+  autoBalancing.value = kind
   autoBalanceError.value = ''
   autoBalanceResult.value = null
   try {
-    const result = await $fetch('/api/admin/cmoon-enemy-members/auto-balance-7hp', {
+    const result = await $fetch(`/api/admin/cmoon-enemy-members/${endpoint}`, {
       method: 'POST',
       body: {
         maxHp: memberForm.maxHp,
+        teamSize: autoBalanceTeamSize.value,
         windUpEnabled: memberForm.windUpEnabled,
         // Whatever wind-up moves are already saved for this member — a brand-new member has none
         // yet, which the solver treats the same as the feature being off.
@@ -2881,6 +2900,9 @@ async function autoBalanceFor7hp() {
     autoBalancing.value = false
   }
 }
+
+function autoBalanceFor7hp() { return runAutoBalance('7hp', 'auto-balance-7hp') }
+function autoBalanceFor27hp() { return runAutoBalance('27hp', 'auto-balance-27hp') }
 
 async function removeMember(m) {
   if (m.hasBattles) return
