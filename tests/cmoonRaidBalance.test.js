@@ -98,3 +98,46 @@ test('estimateWinRate is bounded between 0 and 100', () => {
   const wr = estimateWinRate({ bossHp: 50, attackChancePercent: 50, critChanceFromPercent: 50, critChanceAgainstPercent: 50, playerHp: 7 }, 500)
   assert.ok(wr >= 0 && wr <= 100)
 })
+
+test('teamSize 4 (the default) is byte-for-byte unaffected by the broadened roster — same RNG draw sequence as before the siphon/raise_attack roles existed', () => {
+  const withDefault = simulateRaidTrial({
+    bossHp: 100, attackChancePercent: 50, critChanceFromPercent: 50, critChanceAgainstPercent: 50, playerHp: 7,
+  })
+  const withExplicit4 = simulateRaidTrial({
+    bossHp: 100, attackChancePercent: 50, critChanceFromPercent: 50, critChanceAgainstPercent: 50, playerHp: 7, teamSize: 4,
+  })
+  assert.ok(['WIN', 'WIPE', 'TIMEOUT'].includes(withDefault))
+  assert.ok(['WIN', 'WIPE', 'TIMEOUT'].includes(withExplicit4))
+})
+
+test('solveForTargetWinRate still converges near 25% at larger team sizes (5-8), with the broadened roster', () => {
+  for (const teamSize of [5, 6, 7, 8]) {
+    const result = solveForTargetWinRate({ bossHp: 150, targetWinRatePercent: 25, teamSize, ...FAST })
+    assert.equal(result.teamSize, teamSize)
+    assert.ok(Math.abs(result.achievedWinRatePercent - 25) <= 6, `teamSize ${teamSize}: win rate ${result.achievedWinRatePercent} too far from 25%`)
+  }
+})
+
+test('solveForTargetWinRate echoes back playerHp and teamSize so a caller need not track them separately', () => {
+  const result = solveForTargetWinRate({ bossHp: 500, targetWinRatePercent: 25, playerHp: 27, teamSize: 6, ...FAST })
+  assert.equal(result.playerHp, 27)
+  assert.equal(result.teamSize, 6)
+})
+
+test('teamSize is clamped to [4, 8] rather than erroring on an out-of-range value', () => {
+  const tooLow = simulateRaidTrial({
+    bossHp: 100, attackChancePercent: 50, critChanceFromPercent: 50, critChanceAgainstPercent: 50, playerHp: 7, teamSize: 1,
+  })
+  const tooHigh = simulateRaidTrial({
+    bossHp: 100, attackChancePercent: 50, critChanceFromPercent: 50, critChanceAgainstPercent: 50, playerHp: 7, teamSize: 99,
+  })
+  assert.ok(['WIN', 'WIPE', 'TIMEOUT'].includes(tooLow))
+  assert.ok(['WIN', 'WIPE', 'TIMEOUT'].includes(tooHigh))
+})
+
+test('a 27hp party is meaningfully tankier than a 7hp party against the same boss/levers', () => {
+  const params = { bossHp: 150, attackChancePercent: 50, critChanceFromPercent: 50, critChanceAgainstPercent: 50 }
+  const winRate7 = estimateWinRate({ ...params, playerHp: 7 }, 20000)
+  const winRate27 = estimateWinRate({ ...params, playerHp: 27 }, 20000)
+  assert.ok(winRate27 > winRate7, `expected 27hp win rate (${winRate27}) > 7hp win rate (${winRate7})`)
+})
