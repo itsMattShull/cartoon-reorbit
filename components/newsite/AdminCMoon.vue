@@ -237,6 +237,29 @@
           </p>
           <p v-if="raidJoinWindowError" class="text-[11px] text-red-600 mt-1">{{ raidJoinWindowError }}</p>
 
+          <label class="flex items-center gap-2 mt-3">
+            <input type="checkbox" v-model="raidRejoinCooldownEnabled" />
+            <span class="font-medium">Raid rejoin cooldown</span>
+          </label>
+          <div class="flex items-center gap-2 mt-1">
+            <label class="block text-xs font-medium">Cooldown (seconds, 0-10000)</label>
+            <input
+              v-model.number="raidRejoinCooldownSeconds" type="number" min="0" max="10000" inputmode="numeric"
+              class="cm-field w-24 border rounded px-2 py-1" style="font-size:16px"
+            />
+            <button
+              class="cm-tap px-3 text-xs font-semibold rounded-md border bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              :disabled="raidRejoinCooldownSaving" @click="saveRaidRejoinCooldown"
+            >{{ raidRejoinCooldownSaving ? 'Saving…' : 'Save' }}</button>
+          </div>
+          <p class="text-[11px] text-gray-600 mt-1">
+            Off by default. When on, a player who actually fought in a raid (win, loss, or an AFK
+            kick mid-combat) must wait this many seconds before starting or joining another raid —
+            stops someone cycling straight from one raid into the next and clogging the lobby.
+            Leaving or cancelling a raid that never started combat never costs this cooldown.
+          </p>
+          <p v-if="raidRejoinCooldownError" class="text-[11px] text-red-600 mt-1">{{ raidRejoinCooldownError }}</p>
+
           <label class="block text-xs font-medium mb-1 mt-3">Solo raid reward multiplier, % (100-500)</label>
           <div class="flex items-center gap-2">
             <input
@@ -1934,6 +1957,10 @@ const raidBossChannelError = ref('')
 const raidJoinWindowSeconds = ref(60)
 const raidJoinWindowSaving = ref(false)
 const raidJoinWindowError = ref('')
+const raidRejoinCooldownEnabled = ref(false)
+const raidRejoinCooldownSeconds = ref(0)
+const raidRejoinCooldownSaving = ref(false)
+const raidRejoinCooldownError = ref('')
 const raidSoloRewardMultiplierPercent = ref(100)
 const raidSoloRewardSaving = ref(false)
 const raidSoloRewardError = ref('')
@@ -3255,6 +3282,8 @@ async function load() {
     spawnCapWindowHours.value = Number.isInteger(data.cMoonEnemySpawnCapWindowHours) ? data.cMoonEnemySpawnCapWindowHours : 4
     raidBossDiscordChannelId.value = data.cMoonRaidBossDiscordChannelId || ''
     raidJoinWindowSeconds.value = data.cMoonRaidJoinWindowSeconds ?? 60
+    raidRejoinCooldownEnabled.value = !!data.cMoonRaidRejoinCooldownEnabled
+    raidRejoinCooldownSeconds.value = Number.isInteger(data.cMoonRaidRejoinCooldownSeconds) ? data.cMoonRaidRejoinCooldownSeconds : 0
     raidSoloRewardMultiplierPercent.value = data.cMoonRaidSoloRewardMultiplierPercent ?? 100
     enemyBattleDefaultHp.value = Number.isInteger(data.cMoonEnemyBattleDefaultHp) ? data.cMoonEnemyBattleDefaultHp : 5
     enemyBattleStartingStamina.value = Number.isInteger(data.cMoonEnemyBattleStartingStamina) ? data.cMoonEnemyBattleStartingStamina : 3
@@ -3617,6 +3646,26 @@ async function saveRaidJoinWindow() {
     raidJoinWindowError.value = e?.data?.statusMessage || 'Failed to save raid join window'
   } finally {
     raidJoinWindowSaving.value = false
+  }
+}
+
+async function saveRaidRejoinCooldown() {
+  raidRejoinCooldownSaving.value = true
+  raidRejoinCooldownError.value = ''
+  try {
+    const res = await $fetch('/api/admin/cmoon-settings', {
+      method: 'POST',
+      body: {
+        cMoonRaidRejoinCooldownEnabled: raidRejoinCooldownEnabled.value,
+        cMoonRaidRejoinCooldownSeconds: raidRejoinCooldownSeconds.value,
+      },
+    })
+    raidRejoinCooldownEnabled.value = !!res.cMoonRaidRejoinCooldownEnabled
+    raidRejoinCooldownSeconds.value = res.cMoonRaidRejoinCooldownSeconds
+  } catch (e) {
+    raidRejoinCooldownError.value = e?.data?.statusMessage || 'Failed to save raid rejoin cooldown'
+  } finally {
+    raidRejoinCooldownSaving.value = false
   }
 }
 

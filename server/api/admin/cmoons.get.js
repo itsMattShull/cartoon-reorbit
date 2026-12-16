@@ -54,6 +54,7 @@ export default defineEventHandler(async (event) => {
         cMoonEnemyBattleStartingStamina: true, cMoonEnemyBattleBlockCounterDamage: true,
         cMoonEnemyHigherTierFirst: true, cMoonCaptainBoostEnabled: true,
         cMoonRaidSoloQueueEnabled: true, cMoonRaidPrivateLobbiesEnabled: true,
+        cMoonRaidRejoinCooldownEnabled: true, cMoonRaidRejoinCooldownSeconds: true,
         cMoonTeamMilestoneEnabled: true, cMoonTeamMilestoneEnemiesInterval: true, cMoonTeamMilestonePointsInterval: true,
         cMoonRankUpAnnounceEnabled: true, cMoonRankUpAnnounceMinSortOrder: true,
         cMoonFinalBossPingEnabled: true, cMoonFinalBossPingCooldownMinutes: true,
@@ -89,6 +90,8 @@ export default defineEventHandler(async (event) => {
     // top10PointsBoardEnabled/top10CtoonsBoardEnabled checks.
     cMoonRaidSoloQueueEnabled: config?.cMoonRaidSoloQueueEnabled !== false,
     cMoonRaidPrivateLobbiesEnabled: config?.cMoonRaidPrivateLobbiesEnabled !== false,
+    cMoonRaidRejoinCooldownEnabled: !!config?.cMoonRaidRejoinCooldownEnabled,
+    cMoonRaidRejoinCooldownSeconds: config?.cMoonRaidRejoinCooldownSeconds ?? 0,
     cMoonTeamMilestoneEnabled: !!config?.cMoonTeamMilestoneEnabled,
     cMoonTeamMilestoneEnemiesInterval: config?.cMoonTeamMilestoneEnemiesInterval ?? 100,
     cMoonTeamMilestonePointsInterval: config?.cMoonTeamMilestonePointsInterval ?? 1000,

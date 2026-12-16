@@ -190,6 +190,19 @@ export default defineEventHandler(async (event) => {
     data.cMoonRaidPrivateLobbiesEnabled = !!body.cMoonRaidPrivateLobbiesEnabled
   }
 
+  // Raid rejoin cooldown — see GlobalGameConfig.cMoonRaidRejoinCooldownEnabled/
+  // cMoonRaidRejoinCooldownSeconds' own schema comments. Off by default; 0-10000 seconds.
+  if (body?.cMoonRaidRejoinCooldownEnabled !== undefined) {
+    data.cMoonRaidRejoinCooldownEnabled = !!body.cMoonRaidRejoinCooldownEnabled
+  }
+  if (body?.cMoonRaidRejoinCooldownSeconds !== undefined) {
+    const seconds = Number(body.cMoonRaidRejoinCooldownSeconds)
+    if (!Number.isInteger(seconds) || seconds < 0 || seconds > 10000) {
+      throw createError({ statusCode: 400, statusMessage: 'Raid rejoin cooldown must be a whole number of seconds between 0 and 10000' })
+    }
+    data.cMoonRaidRejoinCooldownSeconds = seconds
+  }
+
   // cMoon points awarded for solving a riddle (either kind) — see claimCMoonRiddleSolve in
   // server/utils/cmoonRiddle.js, the only reader.
   if (body?.cMoonRiddlePoints !== undefined) {
@@ -357,6 +370,8 @@ export default defineEventHandler(async (event) => {
       cMoonCaptainBoostEnabled: existing?.cMoonCaptainBoostEnabled,
       cMoonRaidSoloQueueEnabled: existing?.cMoonRaidSoloQueueEnabled,
       cMoonRaidPrivateLobbiesEnabled: existing?.cMoonRaidPrivateLobbiesEnabled,
+      cMoonRaidRejoinCooldownEnabled: existing?.cMoonRaidRejoinCooldownEnabled,
+      cMoonRaidRejoinCooldownSeconds: existing?.cMoonRaidRejoinCooldownSeconds,
       cMoonRiddlePoints: existing?.cMoonRiddlePoints,
       cMoonRiddleRotationEnabled: existing?.cMoonRiddleRotationEnabled,
       cMoonRiddleRotationDayOfWeek: existing?.cMoonRiddleRotationDayOfWeek,
@@ -397,6 +412,8 @@ export default defineEventHandler(async (event) => {
       cMoonCaptainBoostEnabled: updated.cMoonCaptainBoostEnabled,
       cMoonRaidSoloQueueEnabled: updated.cMoonRaidSoloQueueEnabled,
       cMoonRaidPrivateLobbiesEnabled: updated.cMoonRaidPrivateLobbiesEnabled,
+      cMoonRaidRejoinCooldownEnabled: updated.cMoonRaidRejoinCooldownEnabled,
+      cMoonRaidRejoinCooldownSeconds: updated.cMoonRaidRejoinCooldownSeconds,
       cMoonRiddlePoints: updated.cMoonRiddlePoints,
       cMoonRiddleRotationEnabled: updated.cMoonRiddleRotationEnabled,
       cMoonRiddleRotationDayOfWeek: updated.cMoonRiddleRotationDayOfWeek,
@@ -440,6 +457,8 @@ export default defineEventHandler(async (event) => {
     cMoonCaptainBoostEnabled: updated.cMoonCaptainBoostEnabled,
     cMoonRaidSoloQueueEnabled: updated.cMoonRaidSoloQueueEnabled,
     cMoonRaidPrivateLobbiesEnabled: updated.cMoonRaidPrivateLobbiesEnabled,
+    cMoonRaidRejoinCooldownEnabled: updated.cMoonRaidRejoinCooldownEnabled,
+    cMoonRaidRejoinCooldownSeconds: updated.cMoonRaidRejoinCooldownSeconds,
     cMoonRiddlePoints: updated.cMoonRiddlePoints,
     cMoonRiddleRotationEnabled: updated.cMoonRiddleRotationEnabled,
     cMoonRiddleRotationDayOfWeek: updated.cMoonRiddleRotationDayOfWeek,
