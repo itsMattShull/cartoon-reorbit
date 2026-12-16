@@ -1054,12 +1054,18 @@ onUnmounted(() => {
    Android feels bad" cost pages/blackjack.vue's own .bj-sheet-overlay comment already
    avoids for a scrim that merely re-appears often, let alone one that's never off screen. */
 .cr-card {
-  /* Raised from 0.86 — a vivid/animated map color (CMoonEnemyMapBackground, behind this card at
-     up to 0.5 opacity for GLITTER) bleeding through a more translucent card tinted the lighter
-     gray text (timers, status lines, HP labels) hard to read on some admin-picked map colors.
-     0.95 keeps a hint of the map's color/motion visible at the card's edges without washing out
-     text — reported: "text in raid battles needs to be more visible for colored backgrounds". */
-  background: rgba(255, 255, 255, 0.95);
+  background: rgba(255, 255, 255, 0.86);
+}
+
+/* tests/cmoonMapBackgroundVisibility.test.js pins .cr-card's own background at exactly 0.86 so
+   CMoonEnemyMapBackground stays visible through the card (see the comment above) — so fix
+   "text in raid battles needs to be more visible for colored backgrounds" without touching that
+   opacity. A soft white halo, inherited by every descendant, keeps timers/status/HP text legible
+   against a vivid/animated map color (up to 0.5 opacity for GLITTER) without washing the map back
+   out. Elements with their own text-shadow (.cr-element-badge, .cr-charge-ready, the charged
+   .cr-special-icon) already override this inherited value with their own, so are unaffected. */
+.cr-card {
+  text-shadow: 0 0 3px rgba(255, 255, 255, 0.9), 0 0 1px rgba(255, 255, 255, 0.9);
 }
 
 /* Result-screen flash — mirrors components/CMoonBattlePopupHost.vue's cbp-result-flash, applied
