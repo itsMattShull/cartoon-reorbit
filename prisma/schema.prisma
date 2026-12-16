@@ -811,20 +811,32 @@ model User {
   cMoon                  CMoon?          @relation(fields: [cMoonId], references: [id], onDelete: SetNull)
   cMoonSelectedAt        DateTime?
   cMoonAutoAssigned      Boolean         @default(false)
-  // cMoon Enemy Battles: when this user last actually ENGAGED a battle popup offer — started a
-  // solo fight (server/api/cmoon/battle/start.post.js) or started a raid (the initiator only, in
-  // the 'cmoonraid:start' socket handler) — never merely shown one. Deliberately NOT stamped by
-  // consider.post.js's own offer roll: a player who declines ("Not now") costs nothing here, so
-  // the chance re-rolls fresh on their very next navigation rather than being penalized for
-  // skipping an encounter they didn't want. The cooldown this field drives (
-  // GlobalGameConfig.cMoonBattlePopupCooldownMinutes) only ever throttles how often a player can
-  // actually FIGHT, not how often the popup can appear in front of them.
+  // cMoon Enemy Battles, SOLO only: when this user last actually ENGAGED a solo battle popup
+  // offer — started a solo fight (server/api/cmoon/battle/start.post.js) — never merely shown
+  // one. Deliberately NOT stamped by consider.post.js's own offer roll: a player who declines
+  // ("Not now") costs nothing here, so the chance re-rolls fresh on their very next navigation
+  // rather than being penalized for skipping an encounter they didn't want. The cooldown this
+  // field drives (GlobalGameConfig.cMoonBattlePopupCooldownMinutes) only ever throttles how often
+  // a player can actually fight SOLO, not how often the popup can appear, and never raids — see
+  // lastCMoonRaidPopupAt below for that. Players reported being "locked out" of one mode by
+  // playing the other when a single shared field/cooldown covered both; keeping them on fully
+  // separate fields (and separate GlobalGameConfig cooldowns) is the fix.
   lastCMoonBattlePopupAt DateTime?
+  // cMoon Enemy Battles, RAID only: this user's own raid-starter counterpart of
+  // lastCMoonBattlePopupAt above — when THEY last actually started a raid (the initiator only, in
+  // the 'cmoonraid:start' socket handler), never merely joined one someone else started. Same
+  // "declining/offering costs nothing" stance: never touched by consider.post.js's offer roll, and
+  // restored to its PRE-raid value if the raid never actually starts combat (see
+  // cmoonraid:leave/cancelRaid's own restore comments in cmoonRaidSocket.js — mirrors
+  // lastCMoonBattlePopupAt's own restore-on-leave exactly). Drives
+  // GlobalGameConfig.cMoonRaidBattlePopupCooldownMinutes — throttles how often a player can START
+  // a raid, entirely independent of lastCMoonBattlePopupAt/cMoonBattlePopupCooldownMinutes above.
+  lastCMoonRaidPopupAt   DateTime?
   // cMoon raids specifically: when this user's raid participation last actually CONCLUDED — the
   // raid they fought in resolved (WIN/LOSS/ABANDONED, every still-active participant stamped
   // together in resolveCMoonRaidOutcome), or they were AFK-kicked mid-combat (applyAfkKicks).
   // Never stamped by leaving/cancelling a still-FORMING raid (no combat happened, nothing to
-  // cool down from) — same stance lastCMoonBattlePopupAt's own restore-on-leave already takes.
+  // cool down from) — same stance lastCMoonRaidPopupAt's own restore-on-leave already takes.
   // Drives GlobalGameConfig.cMoonRaidRejoinCooldownEnabled/cMoonRaidRejoinCooldownSeconds via
   // loadEligibility in server/utils/cmoonRaidSocket.js — gates starting OR joining another raid,
   // never a solo battle.
@@ -2617,10 +2629,22 @@ model GlobalGameConfig {
   // bypassed by a client that already has a stale "battle available" prompt on screen.
   cMoonEnemyBattlesEnabled             Boolean   @default(false)
   cMoonBattlePopupChancePercent        Int       @default(3) // 0-100; rolled on each route navigation; 0 disables
-  // Minimum time between a player actually ENGAGING a battle popup (fighting solo or starting a
-  // raid — see User.lastCMoonBattlePopupAt's own schema comment) and being offered another;
-  // declining ("Not now") is free and never starts this clock.
+  // SOLO only: minimum time between a player actually ENGAGING a solo battle popup (fighting
+  // solo — see User.lastCMoonBattlePopupAt's own schema comment) and being offered another solo
+  // fight; declining ("Not now") is free and never starts this clock. Entirely independent of
+  // cMoonRaidBattlePopupCooldownMinutes below — fighting solo never throttles raids and vice
+  // versa (see that field's own comment for why this used to be one shared setting).
   cMoonBattlePopupCooldownMinutes      Int       @default(20)
+  // RAID only: the raid counterpart of cMoonBattlePopupCooldownMinutes above — minimum time
+  // between a player actually STARTING a raid (see User.lastCMoonRaidPopupAt's own schema
+  // comment) and being offered/able to start another one; joining a raid someone else started
+  // never starts this clock, only starting one yourself does. Used to be the exact same setting
+  // as cMoonBattlePopupCooldownMinutes (one shared cooldown for "fighting solo or starting a
+  // raid"), which is what players were reporting as "I do one, I'm locked out of the other" —
+  // this field and lastCMoonRaidPopupAt split that into two fully independent timers. Same
+  // default as the solo cooldown purely to preserve existing throttling until an admin tunes it;
+  // not otherwise linked.
+  cMoonRaidBattlePopupCooldownMinutes  Int       @default(20)
   // Caps how many NON-raid-boss battles a single player can actually START within a rolling
   // window of cMoonEnemySpawnCapWindowHours — e.g. "4 per 4 hours" (declining an offer never
   // counts against this, same as the cooldown above). A raid boss is NEVER subject to this cap
@@ -2673,8 +2697,10 @@ model GlobalGameConfig {
   // fought in resolves (or they're AFK-kicked mid-combat), before starting or joining ANOTHER
   // raid. Off by default (preserves existing behavior); a still-FORMING raid the player merely
   // left or cancelled before combat started never counts, same "no cost for not actually
-  // fighting" stance cmoonraid:leave's own lastCMoonBattlePopupAt restore already takes. See
-  // User.lastCMoonRaidEndedAt and loadEligibility in server/utils/cmoonRaidSocket.js.
+  // fighting" stance cmoonraid:leave's own lastCMoonRaidPopupAt restore already takes. See
+  // User.lastCMoonRaidEndedAt and loadEligibility in server/utils/cmoonRaidSocket.js. A third,
+  // still-independent concept from both raid popup cooldowns above: this one throttles REJOINING
+  // after a raid already ENDED, not starting the next one from scratch.
   cMoonRaidRejoinCooldownEnabled        Boolean   @default(false)
   // 0-10000 seconds; only meaningful while the toggle above is on.
   cMoonRaidRejoinCooldownSeconds        Int       @default(0)

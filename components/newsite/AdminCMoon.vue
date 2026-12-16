@@ -105,14 +105,19 @@
           </p>
 
           <label class="block text-xs font-medium mb-1 mt-3">Enemy battle popup appearance rate (%)</label>
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-2 flex-wrap">
             <input
               v-model.number="battlePopupChancePercent" type="number" min="0" max="100" inputmode="numeric"
               class="cm-field w-24 border rounded px-2 py-1" style="font-size:16px"
             />
-            <label class="block text-xs font-medium ml-3">Cooldown (min)</label>
+            <label class="block text-xs font-medium ml-3">Solo enemy cooldown (min)</label>
             <input
               v-model.number="battlePopupCooldownMinutes" type="number" min="0" max="1440" inputmode="numeric"
+              class="cm-field w-24 border rounded px-2 py-1" style="font-size:16px"
+            />
+            <label class="block text-xs font-medium ml-3">Raid boss cooldown (min)</label>
+            <input
+              v-model.number="raidBattlePopupCooldownMinutes" type="number" min="0" max="1440" inputmode="numeric"
               class="cm-field w-24 border rounded px-2 py-1" style="font-size:16px"
             />
             <button
@@ -121,11 +126,15 @@
             >{{ battlePopupSaving ? 'Saving…' : 'Save' }}</button>
           </div>
           <p class="text-[11px] text-gray-600 mt-1">
-            Chance the cMoon Enemy Battles popup rolls on any page navigation (0 = never), and how
-            long after a player actually fights (solo or raid) before they can be offered another.
-            Clicking "Not now" costs nothing — it doesn't start this cooldown, so the next
-            navigation rolls fresh. Has no effect while Enemy Battles is disabled above. Manage the
-            enemies themselves on the
+            Chance the cMoon Enemy Battles popup rolls on any page navigation (0 = never). The two
+            cooldowns are fully independent thresholds: "Solo enemy cooldown" only throttles how
+            soon a player can fight another SOLO enemy after actually fighting one, and "Raid boss
+            cooldown" only throttles how soon they can START another raid after actually starting
+            one — fighting solo never delays a raid and starting a raid never delays a solo fight
+            (joining a raid someone else started never counts against either). Clicking "Not now"
+            costs nothing on either — it doesn't start that cooldown, so the next navigation rolls
+            fresh. Has no effect while Enemy Battles is disabled above. Manage the enemies
+            themselves on the
             <NuxtLink to="/admin/cMoonEnemies" class="text-indigo-600 hover:underline">Manage cMoon Enemies</NuxtLink> page.
           </p>
           <p v-if="battlePopupError" class="text-[11px] text-red-600 mt-1">{{ battlePopupError }}</p>
@@ -1945,6 +1954,7 @@ const enemyBattlesEnabled = ref(false)
 const enemyBattlesFlagSaving = ref(false)
 const battlePopupChancePercent = ref(3)
 const battlePopupCooldownMinutes = ref(20)
+const raidBattlePopupCooldownMinutes = ref(20)
 const battlePopupSaving = ref(false)
 const battlePopupError = ref('')
 const spawnCapCount = ref(0)
@@ -3278,6 +3288,7 @@ async function load() {
     enemyBattlesEnabled.value = !!data.cMoonEnemyBattlesEnabled
     battlePopupChancePercent.value = Number.isInteger(data.cMoonBattlePopupChancePercent) ? data.cMoonBattlePopupChancePercent : 3
     battlePopupCooldownMinutes.value = Number.isInteger(data.cMoonBattlePopupCooldownMinutes) ? data.cMoonBattlePopupCooldownMinutes : 20
+    raidBattlePopupCooldownMinutes.value = Number.isInteger(data.cMoonRaidBattlePopupCooldownMinutes) ? data.cMoonRaidBattlePopupCooldownMinutes : 20
     spawnCapCount.value = Number.isInteger(data.cMoonEnemySpawnCapCount) ? data.cMoonEnemySpawnCapCount : 0
     spawnCapWindowHours.value = Number.isInteger(data.cMoonEnemySpawnCapWindowHours) ? data.cMoonEnemySpawnCapWindowHours : 4
     raidBossDiscordChannelId.value = data.cMoonRaidBossDiscordChannelId || ''
@@ -3586,10 +3597,12 @@ async function saveBattlePopupSettings() {
       body: {
         cMoonBattlePopupChancePercent: battlePopupChancePercent.value,
         cMoonBattlePopupCooldownMinutes: battlePopupCooldownMinutes.value,
+        cMoonRaidBattlePopupCooldownMinutes: raidBattlePopupCooldownMinutes.value,
       },
     })
     battlePopupChancePercent.value = res.cMoonBattlePopupChancePercent
     battlePopupCooldownMinutes.value = res.cMoonBattlePopupCooldownMinutes
+    raidBattlePopupCooldownMinutes.value = res.cMoonRaidBattlePopupCooldownMinutes
   } catch (e) {
     battlePopupError.value = e?.data?.statusMessage || 'Failed to save battle popup settings'
   } finally {

@@ -22,7 +22,7 @@ export default defineEventHandler(async (event) => {
 
   const user = await db.user.findUnique({
     where: { id: userId },
-    select: { cMoonId: true, banned: true, active: true, lastCMoonBattlePopupAt: true, allowCMoonEnemyPopups: true },
+    select: { cMoonId: true, banned: true, active: true, lastCMoonBattlePopupAt: true, lastCMoonRaidPopupAt: true, allowCMoonEnemyPopups: true },
   })
   if (!user || user.banned || !user.active) return { offered: false }
 
@@ -73,11 +73,19 @@ export default defineEventHandler(async (event) => {
   const chancePercent = config?.cMoonBattlePopupChancePercent ?? 0
   if (chancePercent <= 0) return { offered: false }
 
-  const cooldownMinutes = config?.cMoonBattlePopupCooldownMinutes ?? 0
-  if (cooldownMinutes > 0 && user.lastCMoonBattlePopupAt) {
-    const nextAllowed = new Date(user.lastCMoonBattlePopupAt.getTime() + cooldownMinutes * 60 * 1000)
-    if (nextAllowed > new Date()) return { offered: false }
-  }
+  // Two fully independent cooldowns now (see User.lastCMoonBattlePopupAt/lastCMoonRaidPopupAt's
+  // own schema comments for why) — fighting solo never throttles raids and vice versa. Neither
+  // one aborts the whole popup here: a candidate pool still gets built below, then narrowed to
+  // whichever of solo/raid-boss is actually off cooldown right now, so e.g. a player whose solo
+  // cooldown is still running can still be offered a raid boss that's clear.
+  const now = new Date()
+  const soloCooldownMinutes = config?.cMoonBattlePopupCooldownMinutes ?? 0
+  const soloOnCooldown = !!(soloCooldownMinutes > 0 && user.lastCMoonBattlePopupAt &&
+    new Date(user.lastCMoonBattlePopupAt.getTime() + soloCooldownMinutes * 60 * 1000) > now)
+  const raidCooldownMinutes = config?.cMoonRaidBattlePopupCooldownMinutes ?? 0
+  const raidOnCooldown = !!(raidCooldownMinutes > 0 && user.lastCMoonRaidPopupAt &&
+    new Date(user.lastCMoonRaidPopupAt.getTime() + raidCooldownMinutes * 60 * 1000) > now)
+  if (soloOnCooldown && raidOnCooldown) return { offered: false }
 
   if (Math.random() * 100 >= chancePercent) return { offered: false }
 
@@ -130,6 +138,11 @@ export default defineEventHandler(async (event) => {
   const riddleSolvedByEnemyId = new Map(bossLoreRiddles.map(r => [r.enemyMemberId, !!r.solvedAt]))
   let candidates = rawCandidates.filter(m => !m.isRaidBoss
     || checkRaidBossAvailability({ ...m, riddleGateSolved: riddleSolvedByEnemyId.get(m.id) ?? true }).available)
+  // Apply the two independent cooldowns computed above, per candidate type — a raid-boss
+  // candidate drops out while raidOnCooldown, a non-raid one drops out while soloOnCooldown. The
+  // other type stays fully offerable regardless (this is exactly what keeps the two timers from
+  // blocking each other).
+  candidates = candidates.filter(m => (m.isRaidBoss ? !raidOnCooldown : !soloOnCooldown))
   if (!candidates.length) return { offered: false }
 
   // Non-raid-boss spawn cap (admin-configurable, 0 = disabled) — see
@@ -156,11 +169,11 @@ export default defineEventHandler(async (event) => {
   // offer.
   logEnemyOffer(db, { userId, enemyMemberId: chosen.id, isRaidBoss: chosen.isRaidBoss })
 
-  // Deliberately NOT stamping lastCMoonBattlePopupAt / logging to CMoonEnemyPopupLog here — see
-  // those columns' own schema comments. Both only record an ACTUAL engagement now (start.post.js
-  // for a solo fight, the raid-start socket handler for a raid boss), never a mere offer, so
-  // declining ("Not now") costs nothing: the very next navigation can roll and offer again. Only
-  // choosing to fight spends the cooldown/spawn-cap slot.
+  // Deliberately NOT stamping lastCMoonBattlePopupAt/lastCMoonRaidPopupAt / logging to
+  // CMoonEnemyPopupLog here — see those columns' own schema comments. All three only record an
+  // ACTUAL engagement now (start.post.js for a solo fight, the raid-start socket handler for a
+  // raid boss), never a mere offer, so declining ("Not now") costs nothing: the very next
+  // navigation can roll and offer again. Only choosing to fight spends the cooldown/spawn-cap slot.
 
   // A raid-boss FINAL_BOSS already gets its own announceCMoonRaidBoss ping once a raid actually
   // starts — this only ever fires for a SOLO Final Boss encounter, which otherwise has no

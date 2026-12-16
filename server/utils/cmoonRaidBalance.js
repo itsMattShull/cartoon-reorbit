@@ -1,10 +1,12 @@
 // server/utils/cmoonRaidBalance.js
 //
-// Monte Carlo balance solver behind the admin "Automate stats for 7hp players" button (see
-// server/api/admin/cmoon-enemy-members/auto-balance-7hp.post.js). Given an admin-chosen Max HP,
-// finds attack chance / crit-from / crit-against values such that a 4-player party, all at
-// exactly 7 HP, has roughly a 25% chance of beating the boss — both numbers are the literal
-// target the feature was asked for, not admin-adjustable.
+// Monte Carlo balance solver behind the admin "Automate stats for 7hp players" and
+// "Automate stats for 27hp players" buttons (see server/api/admin/cmoon-enemy-members/
+// auto-balance-7hp.post.js and auto-balance-27hp.post.js). Given an admin-chosen Max HP and team
+// size, finds attack chance / crit-from / crit-against values such that a party of that many
+// players, all at the tool's target HP, has roughly a 25% chance of beating the boss — both the
+// win-rate target and the two HP presets are the literal targets the feature was asked for, not
+// admin-adjustable; team size (4-8) is.
 //
 // This is the same simulation technique used to investigate Chief Justice/Big Wig's real win
 // rates earlier in this project's history, now turned into a reusable solver. Pure, DB-free
@@ -15,10 +17,26 @@
 // The party comp is a fixed stand-in ("a decent comp"), not read from this boss's actual
 // CMoonSpecialAttack catalog — that catalog is open-ended admin content (any effect type, any
 // numbers) and modeling it generically here would be both huge in scope and still only a guess at
-// what a real party would actually bring. Instead: 1 player runs a paralyze-type special (60%
-// accuracy, 2-round lockout, 4-hit-streak charge — the real shape of this game's "Pausing Punch"),
-// 3 players run a flat-damage special (+7 unblockable, 3-hit-streak charge — "Hearty Pie"'s
-// shape). The boss's own kit is likewise a generic stand-in: a 3-flat-damage unblockable AoE that
+// what a real party would actually bring. Instead, buildRoles() below picks from four archetypes
+// that mirror the shape (not the exact numbers) of four of this game's real
+// CMoonSpecialAttackEffectType mechanics — chosen as a representative, not exhaustive, slice of
+// "current meta" (see cmoonEnemyRaid.js's applyRaidSpecialAttack for the real mechanics these are
+// modeled after):
+//   - 'paralyze'     — PARALYZE_OPPONENT-shaped (60% accuracy, 2-round lockout, 4-hit-streak
+//                      charge — this game's "Pausing Punch"). Non-stacking, same as the real
+//                      effect: a cast while the boss is already paralyzed changes nothing.
+//   - 'flat_damage'  — DAMAGE_OPPONENT-shaped (+7 unblockable, 3-hit-streak charge — "Hearty
+//                      Pie"). The simplest, most common real special, so it fills the remaining
+//                      slots as team size grows.
+//   - 'siphon'       — SIPHON_HEALTH-shaped (deals flat damage to the boss AND heals the caster,
+//                      3-hit-streak charge) — a sustain pick real parties bring once they have the
+//                      roster room for it.
+//   - 'raise_attack' — RAISE_ALLY_ATTACK-shaped (a non-stacking, time-limited party-wide crit
+//                      boost against the boss, 3-hit-streak charge) — a support pick, same
+//                      "no-op while already active" non-stacking rule the real effect has.
+// At the default team size (4) buildRoles() returns the exact original 1-paralyze/3-flat_damage
+// comp, so the 7hp tool's existing calibration is unchanged unless the admin raises team size.
+// The boss's own kit is likewise a generic stand-in: a 3-flat-damage unblockable AoE that
 // auto-fires once the boss's shared hit-streak reaches 3 (the "Cog Anvil Drop" shape), not
 // whatever faction special this specific boss actually has assigned.
 //
@@ -40,23 +58,52 @@ const PARALYZE_ROUNDS = 2
 const PARALYZE_STREAK_THRESHOLD = 4
 const FLAT_DAMAGE_AMOUNT = 7
 const FLAT_DAMAGE_STREAK_THRESHOLD = 3
+const SIPHON_DAMAGE = 6
+const SIPHON_HEAL = 3
+const SIPHON_STREAK_THRESHOLD = 3
+const RAISE_DURATION_ROUNDS = 3
+const RAISE_CRIT_BONUS = 0.25
+const RAISE_STREAK_THRESHOLD = 3
 const BOSS_AOE_DAMAGE = 3
 const BOSS_AOE_STREAK_THRESHOLD = 3
 const ROUND_LIMIT = 300
-const ROLES = ['paralyze', 'flat_damage', 'flat_damage', 'flat_damage']
+
+const STREAK_THRESHOLD_BY_ROLE = {
+  paralyze: PARALYZE_STREAK_THRESHOLD,
+  flat_damage: FLAT_DAMAGE_STREAK_THRESHOLD,
+  siphon: SIPHON_STREAK_THRESHOLD,
+  raise_attack: RAISE_STREAK_THRESHOLD,
+}
+
+// Fixed per-size comps, not a generic generator — explicit so the exact comp at every team size
+// (4-8) is easy to read/audit here rather than derived by some splicing rule. Size 4 is byte-for-
+// byte the tool's original fixed roster.
+const ROLE_TEMPLATES = {
+  4: ['paralyze', 'flat_damage', 'flat_damage', 'flat_damage'],
+  5: ['paralyze', 'flat_damage', 'flat_damage', 'flat_damage', 'siphon'],
+  6: ['paralyze', 'flat_damage', 'flat_damage', 'flat_damage', 'siphon', 'raise_attack'],
+  7: ['paralyze', 'flat_damage', 'flat_damage', 'flat_damage', 'flat_damage', 'siphon', 'raise_attack'],
+  8: ['paralyze', 'flat_damage', 'flat_damage', 'flat_damage', 'flat_damage', 'flat_damage', 'siphon', 'raise_attack'],
+}
+
+function buildRoles(teamSize) {
+  const size = Math.max(4, Math.min(8, Math.round(Number(teamSize)) || 4))
+  return ROLE_TEMPLATES[size]
+}
 
 /**
  * One simulated raid. `windUpMoves`: [{ occurrencePercent, bonusType: 'HEAL_PARTY'|'DAMAGE_ENEMY',
  * bonusAmount }] — each checked independently per round (first match wins), same semantics as the
- * real engine. Returns 'WIN' | 'WIPE' | 'TIMEOUT'.
+ * real engine. `teamSize` (4-8, defaults to 4) picks the comp from ROLE_TEMPLATES above. Returns
+ * 'WIN' | 'WIPE' | 'TIMEOUT'.
  */
-export function simulateRaidTrial({ bossHp, attackChancePercent, critChanceFromPercent, critChanceAgainstPercent, playerHp, windUpMoves = [] }) {
+export function simulateRaidTrial({ bossHp, attackChancePercent, critChanceFromPercent, critChanceAgainstPercent, playerHp, windUpMoves = [], teamSize = 4 }) {
   const attackChance = attackChancePercent / 100
   const critFrom = critChanceFromPercent / 100
   const critAgainst = critChanceAgainstPercent / 100
 
-  const players = ROLES.map(role => ({ hp: playerHp, maxHp: playerHp, streak: 0, charged: false, alive: true, role }))
-  let boss = bossHp, bossStreak = 0, paralyzedRoundsLeft = 0, rounds = 0
+  const players = buildRoles(teamSize).map(role => ({ hp: playerHp, maxHp: playerHp, streak: 0, charged: false, alive: true, role }))
+  let boss = bossHp, bossStreak = 0, paralyzedRoundsLeft = 0, partyRaiseRoundsLeft = 0, rounds = 0
 
   while (boss > 0 && players.some(p => p.alive) && rounds < ROUND_LIMIT) {
     rounds++
@@ -99,11 +146,19 @@ export function simulateRaidTrial({ bossHp, attackChancePercent, critChanceFromP
         // immediately, instead of requiring a fresh run of hits. streak never exceeds threshold
         // here (charged forces a SPECIAL action before any more ATTACKs can accumulate it
         // further), so this always resets to exactly 0.
-        p.streak = Math.max(0, p.streak - (p.role === 'paralyze' ? PARALYZE_STREAK_THRESHOLD : FLAT_DAMAGE_STREAK_THRESHOLD))
+        p.streak = Math.max(0, p.streak - STREAK_THRESHOLD_BY_ROLE[p.role])
         if (p.role === 'paralyze') {
           if (rand() < PARALYZE_ACCURACY) paralyzeLandedThisRound = true
-        } else {
+        } else if (p.role === 'flat_damage') {
           boss -= FLAT_DAMAGE_AMOUNT
+        } else if (p.role === 'siphon') {
+          boss -= SIPHON_DAMAGE
+          p.hp = Math.min(p.maxHp, p.hp + SIPHON_HEAL)
+        } else if (p.role === 'raise_attack') {
+          // Non-stacking, same as the real RAISE_ALLY_ATTACK effect (see cmoonEnemyRaid.js): a
+          // cast while the buff is already active changes nothing — the streak cost above is
+          // still paid either way, same as every other role's cast.
+          if (partyRaiseRoundsLeft <= 0) partyRaiseRoundsLeft = RAISE_DURATION_ROUNDS
         }
         if (bossAction.type === 'ATTACK') {
           const isCrit = rand() < critFrom
@@ -115,10 +170,14 @@ export function simulateRaidTrial({ bossHp, attackChancePercent, critChanceFromP
         if (pIsAttack) {
           const blockedByBoss = bossAction.type === 'BLOCK' && bossAction.lane === action.lane
           if (!blockedByBoss) {
-            const isCrit = rand() < critAgainst
+            // While raise_attack's buff is active, every party member's plain attack (not just
+            // the caster's) gets the crit-against bonus — a party-wide buff, same as the real
+            // RAISE_ALLY_ATTACK effect's "for the whole side" scope.
+            const effectiveCritAgainst = partyRaiseRoundsLeft > 0 ? Math.min(1, critAgainst + RAISE_CRIT_BONUS) : critAgainst
+            const isCrit = rand() < effectiveCritAgainst
             boss -= isCrit ? 2 : 1
             p.streak++
-            const threshold = p.role === 'paralyze' ? PARALYZE_STREAK_THRESHOLD : FLAT_DAMAGE_STREAK_THRESHOLD
+            const threshold = STREAK_THRESHOLD_BY_ROLE[p.role]
             if (p.streak >= threshold) { p.charged = true; p.streak = threshold }
           }
         }
@@ -135,6 +194,10 @@ export function simulateRaidTrial({ bossHp, attackChancePercent, critChanceFromP
     }
 
     if (paralyzeLandedThisRound) paralyzedRoundsLeft = PARALYZE_ROUNDS
+    // Decays once per round regardless of whether anyone attacked — same "ticks down every round
+    // while active" shape paralyzedRoundsLeft already has. Never touched when no player has the
+    // raise_attack role (stays 0 forever), so team size 4's original RNG sequence is unaffected.
+    if (partyRaiseRoundsLeft > 0) partyRaiseRoundsLeft--
 
     if (isTelegraph) {
       // Every alive participant blocked the revealed lane above -> the party always "passes" a
@@ -195,13 +258,15 @@ const DEFAULT_CRIT_AGAINST = 10
 
 /**
  * Solves for attackChancePercent / critChanceFromPercent / critChanceAgainstPercent such that a
- * 4-player, all-7hp party (the "decent comp" above) hits ~targetWinRatePercent against `bossHp`.
- * windUpMoves reflects whatever the admin has currently entered for this boss (may be empty).
+ * `teamSize`-player, all-`playerHp`hp party (the "decent comp" above, from buildRoles) hits
+ * ~targetWinRatePercent against `bossHp`. windUpMoves reflects whatever the admin has currently
+ * entered for this boss (may be empty). `teamSize` is clamped to 4-8 by buildRoles.
  * Returns { attackChancePercent, critChanceFromPercent, critChanceAgainstPercent,
- * attackAccuracyPercent: 100, baseDamage: 1, achievedWinRatePercent, targetReached }.
+ * attackAccuracyPercent: 100, baseDamage: 1, playerHp, teamSize, achievedWinRatePercent,
+ * targetReached }.
  */
 export function solveForTargetWinRate({
-  bossHp, windUpMoves = [], targetWinRatePercent = 25, playerHp = 7,
+  bossHp, windUpMoves = [], targetWinRatePercent = 25, playerHp = 7, teamSize = 4,
   searchTrials = 6000, finalTrials = 30000, tolerancePercent = 1.5,
 }) {
   const hp = Math.max(1, Number(bossHp) || 1)
@@ -209,7 +274,7 @@ export function solveForTargetWinRate({
 
   const evalFor = (attackChancePercent, critChanceFromPercent, critChanceAgainstPercent) => (value, trials = searchTrials) =>
     estimateWinRate({
-      bossHp: hp, playerHp, windUpMoves: moves,
+      bossHp: hp, playerHp, teamSize, windUpMoves: moves,
       attackChancePercent: attackChancePercent === null ? value : attackChancePercent,
       critChanceFromPercent: critChanceFromPercent === null ? value : critChanceFromPercent,
       critChanceAgainstPercent: critChanceAgainstPercent === null ? value : critChanceAgainstPercent,
@@ -236,7 +301,7 @@ export function solveForTargetWinRate({
   }
 
   const finalWinRate = estimateWinRate({
-    bossHp: hp, playerHp, windUpMoves: moves,
+    bossHp: hp, playerHp, teamSize, windUpMoves: moves,
     attackChancePercent: attackChance, critChanceFromPercent: critFrom, critChanceAgainstPercent: critAgainst,
   }, finalTrials)
 
@@ -246,6 +311,10 @@ export function solveForTargetWinRate({
     critChanceAgainstPercent: Math.round(critAgainst * 10) / 10,
     attackAccuracyPercent: 100,
     baseDamage: 1,
+    // Echoed back (not derived from any solved lever) purely so a caller rendering this result
+    // doesn't need to separately remember which HP preset/team size it asked for.
+    playerHp,
+    teamSize: buildRoles(teamSize).length,
     achievedWinRatePercent: Math.round(finalWinRate * 10) / 10,
     // A little looser than the per-step tolerance: the final check re-samples at higher trial
     // count, so a config that converged during search can still land just outside the per-step

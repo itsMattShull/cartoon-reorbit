@@ -100,7 +100,7 @@ function serializeRaid(raid) {
     // cure the boss of an active poison mid-raid.
     enemyPoisonAmount: raid.enemyPoisonAmount,
     enemyPoisonTurnsRemaining: raid.enemyPoisonTurnsRemaining,
-    // The initiator's pre-raid lastCMoonBattlePopupAt (see cmoonraid:leave's own restore comment
+    // The initiator's pre-raid lastCMoonRaidPopupAt (see cmoonraid:leave's own restore comment
     // in cmoonRaidSocket.js) and whether the one-time "extend lobby" window-reset has already been
     // spent (see cmoonraid:toggleKeepOpen) — both raid-level, both silently reset to their
     // "nothing's happened yet" default on a restart if left out here, same trap as every field
