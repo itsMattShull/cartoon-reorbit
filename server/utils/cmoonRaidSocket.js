@@ -536,10 +536,24 @@ function broadcast(io, raid, event, extra) {
 async function loadEligibility({ userId, enemyMember, reservedForRaidId = null }) {
   const user = await db.user.findUnique({
     where: { id: userId },
-    select: { id: true, username: true, cMoonId: true, active: true, banned: true },
+    select: { id: true, username: true, cMoonId: true, active: true, banned: true, lastCMoonRaidEndedAt: true },
   })
   if (!user || !user.active || user.banned) return { ok: false, message: 'Not eligible to battle' }
   if (!user.cMoonId) return { ok: false, message: 'You must be in a cMoon to join a raid' }
+  // Admin-configurable, off by default (GlobalGameConfig.cMoonRaidRejoinCooldownEnabled/
+  // cMoonRaidRejoinCooldownSeconds) — distinct from the popup cooldown above (which only throttles
+  // the INITIATOR of a fresh raid): this throttles starting OR joining ANY raid, shared by both
+  // cmoonraid:start and cmoonraid:join, to stop a player cycling straight from one raid's end into
+  // another and clogging the lobby. See User.lastCMoonRaidEndedAt's own schema comment for exactly
+  // when it's stamped — never for a still-FORMING raid merely left or cancelled.
+  const raidConfig = await getGlobalConfig()
+  const rejoinCooldownSeconds = raidConfig?.cMoonRaidRejoinCooldownSeconds ?? 0
+  if (raidConfig?.cMoonRaidRejoinCooldownEnabled && rejoinCooldownSeconds > 0 && user.lastCMoonRaidEndedAt) {
+    const nextAllowed = new Date(user.lastCMoonRaidEndedAt.getTime() + rejoinCooldownSeconds * 1000)
+    if (nextAllowed > new Date()) {
+      return { ok: false, message: 'You must wait a bit before joining another raid' }
+    }
+  }
   const activeRaidId = raidByUser.get(userId)
   if (activeRaidId && activeRaidId !== reservedForRaidId) return { ok: false, message: 'You are already in a raid' }
   const activeSolo = await db.cMoonEnemyBattle.findFirst({ where: { userId, status: 'IN_PROGRESS' }, select: { id: true } })
@@ -881,6 +895,18 @@ async function applyAfkKicks(io, raid) {
     })
   } catch (err) {
     console.error('[cmoonRaidSocket] applyAfkKicks activeUserId release failed:', err)
+  }
+  // Separate try/catch from the activeUserId release above — a failure here is a DIFFERENT problem
+  // (the new raid-rejoin cooldown silently not applying to a kicked player) and must not be logged
+  // as, or mask, an activeUserId release failure. Same raid-rejoin cooldown stamp
+  // resolveCMoonRaidOutcome gives every participant on a normal resolution (see
+  // User.lastCMoonRaidEndedAt's own schema comment) — this fires mid-IN_PROGRESS combat (see this
+  // function's own header comment), always genuine participation, never a still-FORMING lobby
+  // someone merely sat idle in.
+  try {
+    await db.user.updateMany({ where: { id: { in: kickedIds } }, data: { lastCMoonRaidEndedAt: new Date() } })
+  } catch (err) {
+    console.error('[cmoonRaidSocket] applyAfkKicks raid-rejoin cooldown stamp failed:', err)
   }
 
   const kickedPayload = kicked.map(p => ({ userId: p.userId, username: p.username }))
@@ -1662,6 +1688,12 @@ async function resolveCMoonRaidOutcome(io, raid, outcome) {
         }
       }
 
+      // Stamps the NEW raid-rejoin cooldown (see User.lastCMoonRaidEndedAt's own schema comment)
+      // for every participant at once, WIN/LOSS/ABANDONED alike — this is "a raid they actually
+      // fought in just concluded," regardless of how it ended. Inside the transaction so a rolled-
+      // back resolution never stamps a cooldown for a raid that didn't actually resolve.
+      await tx.user.updateMany({ where: { id: { in: participantIds } }, data: { lastCMoonRaidEndedAt: new Date() } })
+
       return raidRow
     })
   } catch (err) {
@@ -1942,6 +1974,22 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
       if (!config?.cMoonEnemyBattlesEnabled) {
         return socket.emit(EV('error'), { message: 'cMoon Enemy Battles is currently disabled' })
       }
+
+      // Authoritative backstop for consider.post.js's own popup cooldown gate — same bypass this
+      // closes in server/api/cmoon/battle/start.post.js (see its own comment): a player can hold
+      // an offer open in one tab, roll fresh offers in others while the cooldown check there still
+      // reads the OLD stamp, then start each one in turn. Scoped to lastCMoonBattlePopupAt, which
+      // only the raid INITIATOR stamps (cmoonraid:join never touches it) — joining someone else's
+      // already-FORMING raid was never "engaging an offer" in the first place.
+      const { lastCMoonBattlePopupAt } = await db.user.findUnique({ where: { id: me.id }, select: { lastCMoonBattlePopupAt: true } })
+      const popupCooldownMinutes = config?.cMoonBattlePopupCooldownMinutes ?? 0
+      if (popupCooldownMinutes > 0 && lastCMoonBattlePopupAt) {
+        const nextAllowed = new Date(lastCMoonBattlePopupAt.getTime() + popupCooldownMinutes * 60 * 1000)
+        if (nextAllowed > new Date()) {
+          return socket.emit(EV('error'), { message: "You've just fought — try again in a bit." })
+        }
+      }
+
       const enemyMember = await db.cMoonEnemyMember.findUnique({
         where: { id: enemyMemberId },
         include: {
@@ -2008,9 +2056,9 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
       // Snapshotted BEFORE the transaction below stamps a fresh lastCMoonBattlePopupAt — see
       // cmoonraid:leave's own comment on why the initiator leaving their OWN still-FORMING raid
       // restores this instead of leaving them newly cooled-down for a raid that never happened.
-      const initiatorPreviousPopupCooldownAt = (
-        await db.user.findUnique({ where: { id: me.id }, select: { lastCMoonBattlePopupAt: true } })
-      )?.lastCMoonBattlePopupAt || null
+      // Reuses the value the cooldown backstop above already read rather than querying it twice —
+      // nothing between that read and here writes this field for this same user.
+      const initiatorPreviousPopupCooldownAt = lastCMoonBattlePopupAt || null
       // Always the single shared raid-boss channel (GlobalGameConfig.cMoonRaidBossDiscordChannelId,
       // env fallback) — passing null rather than a cMoon's own discordChannelId is what keeps every
       // raid's announcement/round-feed/recap out of individual cMoon team channels, see this
