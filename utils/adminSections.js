@@ -71,6 +71,7 @@ export const ADMIN_SECTIONS = [
   S('packs/new', 'New Pack', 'content', legacy('AdminLegacyPacksNew'), { hidden: true, perm: 'packs' }),
   S('packs/edit', 'Edit Pack', 'content', legacy('AdminLegacyPacksEdit'), { hidden: true, acceptsSubPath: true, perm: 'packs' }),
   S('backgrounds', 'Backgrounds', 'content', legacy('AdminLegacyBackgrounds')),
+  S('avatarCatalog', 'Upload Avatar', 'content', nu('AdminAvatarCatalog'), { desc: 'Manage the avatar catalog: public, prize-only, and code-only avatars' }),
   S('czoneSearch', 'cZone Search', 'content', legacy('AdminLegacyCzoneSearch'), { dense: true }),
   S('czoneContest', 'cZone Contests', 'content', nu('AdminCzoneContest')),
   S('czoneEdit', 'Edit a cZone', 'content', legacy('AdminLegacyCzoneEdit'), { hidden: true, acceptsSubPath: true, perm: 'czoneSearch' }),

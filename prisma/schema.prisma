@@ -5993,9 +5993,14 @@ model UserCMoonGlow {
   @@unique([userId, cMoonId])
 }
 
-// Unlike BackgroundVisibility, there is no PUBLIC tier here: every Avatar row already requires a
-// UserAvatar ownership row to equip (set-avatar.post.js), regardless of visibility — visibility
-// only controls which ADMIN PICKERS list a row, never whether a player needs to own it.
+// For NORMAL/CODE_ONLY/OFFICIAL_ONLY, every Avatar row still requires a UserAvatar ownership row
+// to equip (set-avatar.post.js) regardless of visibility — visibility only controls which ADMIN
+// PICKERS list a row, never whether a player needs to own it. PUBLIC is the one exception, mirroring
+// BackgroundVisibility.PUBLIC: no ownership row is required, and avatars.get.js / set-avatar.post.js
+// both treat a PUBLIC row as freely selectable by anyone, same as the free-for-all files in
+// public/avatars.
+//   PUBLIC        — selectable by any player with no UserAvatar row needed; managed from the
+//                   dedicated "Upload Avatar" catalog tool (server/api/admin/avatar-catalog/).
 //   NORMAL        — default; listed in every existing reward picker (cMoon affinity/PvP/enemy,
 //                   Recyclon donation rewards) exactly as before this enum existed.
 //   CODE_ONLY     — hidden from those other reward pickers (server/api/admin/avatars.get.js) so
@@ -6006,6 +6011,7 @@ model UserCMoonGlow {
 //                   reorbit-recyclon-official-avatar-upload.post.js), mirroring
 //                   BackgroundVisibility.OFFICIAL_ONLY exactly.
 enum AvatarVisibility {
+  PUBLIC
   NORMAL
   CODE_ONLY
   OFFICIAL_ONLY
