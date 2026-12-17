@@ -1082,6 +1082,29 @@ export async function resolveEffectiveSpecialAttack(userId, cMoonSpecialAttack) 
   return pickEffectiveSpecialAttack(user?.chosenSpecialAttack, cMoonSpecialAttack)
 }
 
+// Validates and persists a player's own special-attack choice (see User.chosenSpecialAttackId's
+// own schema comment) — shared by the REST endpoint (server/api/cmoon/choose-special-attack.post.js,
+// used by the Settings page and the solo/raid enemy OFFER popup) and the raid lobby's own
+// cmoonraid:setSpecialAttack socket handler (cmoonRaidSocket.js), so both entry points enforce the
+// same "must still have playerChoice: true" re-check rather than letting the logic drift between a
+// REST handler and a socket handler. Throws a plain Error (not an h3 one) on an invalid id — each
+// caller adapts it to its own transport (createError vs. socket.emit('cmoonraid:error', ...)).
+// Returns the resolved attack row (full SPECIAL_ATTACK_SELECT shape) or null when clearing the
+// choice — the raid socket handler uses this directly as pickEffectiveSpecialAttack's first
+// argument to re-snapshot an already-joined participant's in-memory special attack, with no second
+// lookup of the same row.
+export async function setChosenSpecialAttack(userId, specialAttackId) {
+  let attack = null
+  if (specialAttackId) {
+    attack = await prisma.cMoonSpecialAttack.findUnique({ where: { id: specialAttackId }, select: SPECIAL_ATTACK_SELECT })
+    if (!attack || !attack.playerChoice) {
+      throw new Error('That special attack is not available to choose')
+    }
+  }
+  await prisma.user.update({ where: { id: userId }, data: { chosenSpecialAttackId: specialAttackId } })
+  return attack
+}
+
 export const CMOON_SELECT_ERRORS = {
   DISABLED: 'CMOON_DISABLED',
   NOT_FOUND: 'CMOON_NOT_FOUND',

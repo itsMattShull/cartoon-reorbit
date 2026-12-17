@@ -32,10 +32,9 @@ export default defineEventHandler(async (event) => {
   const label = fieldText('label').slice(0, 100) || null
 
   const visibilityRaw = fieldText('visibility').toLowerCase() || 'public'
-  const visibility =
-    visibilityRaw === 'code-only' ? 'CODE_ONLY' :
-    visibilityRaw === 'prize-only' ? 'NORMAL' :
-    'PUBLIC'
+  const VISIBILITY_MAP = { 'public': 'PUBLIC', 'code-only': 'CODE_ONLY', 'prize-only': 'NORMAL' }
+  const visibility = VISIBILITY_MAP[visibilityRaw]
+  if (!visibility) throw createError({ statusCode: 400, statusMessage: 'Invalid visibility' })
 
   const { filename, imagePath, width, height, mimeType } = await processAvatarUpload(filePart, { filenamePrefix: 'catalog' })
 

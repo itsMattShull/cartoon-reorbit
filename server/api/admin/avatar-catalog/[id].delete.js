@@ -48,7 +48,10 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  await db.userAvatar.deleteMany({ where: { avatarId: id } })
+  // UserAvatar.avatar is onDelete: Cascade (see that model's own schema comment), so this one
+  // statement already removes every owner's row atomically — no separate deleteMany needed (and
+  // none wanted: a manual deleteMany followed by a separate delete call would leave a window where
+  // ownership rows are gone but the Avatar row isn't yet, if the second call ever failed).
   await db.avatar.delete({ where: { id } })
 
   try { await unlink(path.join(path.resolve('public/avatars'), avatar.filename)) } catch {}
