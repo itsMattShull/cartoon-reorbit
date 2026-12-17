@@ -149,6 +149,14 @@ export function useCMoonRaidSocket() {
     lastError.value = ''
     socket.emit('cmoonraid:voteSpeedUp', { raidId })
   }
+  // FORMING only (see cmoonraid:setSpecialAttack's own comment in cmoonRaidSocket.js) — any
+  // participant can change which special attack they'll fight THIS raid with while the lobby's
+  // still open; specialAttackId: null clears back to the cMoon's own default. Also persists as the
+  // player's account-wide Settings default, same as the plain REST choose-special-attack endpoint.
+  function setSpecialAttack(raidId, specialAttackId) {
+    lastError.value = ''
+    socket.emit('cmoonraid:setSpecialAttack', { raidId, specialAttackId })
+  }
   // Initiator-only: cancel the whole FORMING lobby, kicking out every other participant too —
   // see cmoonraid:cancelRaid's own comment in cmoonRaidSocket.js.
   function cancelRaid(raidId) {
@@ -176,6 +184,6 @@ export function useCMoonRaidSocket() {
     socket, raidState, lastRound, lastKicked, lastError, isConnected, currentRaidId,
     lobbyRaids, lobbyLoaded, lobbyViewer, lobbyClockOffsetMs, incomingInvite,
     startRaid, joinRaid, leaveRaid, getState, submitAction, subscribeLobby, unsubscribeLobby,
-    toggleKeepOpen, forceStartRaid, voteSpeedUp, cancelRaid, dismissInvite,
+    toggleKeepOpen, forceStartRaid, voteSpeedUp, cancelRaid, dismissInvite, setSpecialAttack,
   }
 }

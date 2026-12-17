@@ -14,8 +14,10 @@ export default defineEventHandler(async (event) => {
   const files = await fs.readdir(dir)
   const imageFiles = files.filter(f => /\.(png|jpe?g|gif)$/i.test(f))
 
-  const restricted = await prisma.avatar.findMany({ select: { filename: true } })
-  const restrictedSet = new Set(restricted.map(r => r.filename))
+  const restricted = await prisma.avatar.findMany({ select: { filename: true, visibility: true } })
+  // PUBLIC rows are selectable by anyone with no ownership row needed, so they stay out of the
+  // restricted set and fall straight into freeAvatars below, same as this file's own on-disk ones.
+  const restrictedSet = new Set(restricted.filter(r => r.visibility !== 'PUBLIC').map(r => r.filename))
   const freeAvatars = imageFiles.filter(f => !restrictedSet.has(f))
 
   const userId = event.context.userId
@@ -27,5 +29,5 @@ export default defineEventHandler(async (event) => {
   })
   const ownedFilenames = owned.map(o => o.avatar?.filename).filter(Boolean)
 
-  return [...freeAvatars, ...ownedFilenames]
+  return [...new Set([...freeAvatars, ...ownedFilenames])]
 })
