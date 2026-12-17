@@ -106,6 +106,34 @@
               — up to {{ raid.maxParticipants }} players from any cMoon can fight this boss together, each earning
               points for their own cMoon.
             </p>
+
+            <!-- Special attack picker — see cmoonraid:setSpecialAttack's own comment in
+                 cmoonRaidSocket.js for why this needs a dedicated raid-scoped socket event rather
+                 than just the plain Settings/OFFER-popup REST call: once joined, this raid's own
+                 in-memory copy of your special attack is otherwise frozen from the moment you
+                 joined, so changing only your global default here would silently not affect THIS
+                 fight. Available here specifically because FORMING is the one phase a change can
+                 still take effect — removed from the template entirely once combat starts (see
+                 the IN_PROGRESS branch below), which is what satisfies "only before, never during
+                 a battle" on the client side; the socket handler's own FORMING-only guard is what
+                 actually enforces it. -->
+            <div class="cr-special-attack-picker">
+              <label class="cr-special-attack-label" for="raid-special-attack">Special attack for this raid</label>
+              <select
+                id="raid-special-attack" class="cr-select"
+                :value="user?.chosenSpecialAttackId || ''"
+                @change="onChooseSpecialAttack($event.target.value || null)"
+              >
+                <option value="">Use my cMoon's default</option>
+                <option v-for="a in specialAttackOptions" :key="a.id" :value="a.id">{{ a.name }}</option>
+              </select>
+              <p v-if="selectedSpecialAttackDescription" class="cr-special-attack-desc">{{ selectedSpecialAttackDescription }}</p>
+              <p class="cr-special-attack-note">You can change this any time before the fight starts — it locks in once combat begins.</p>
+              <p v-if="pokeballEquippedWarning" class="cr-pokeball-warning">
+                ⚠️ Throw Pokeball can't capture a raid boss — it'll fire and do nothing in this raid. You may want to pick a different special attack above.
+              </p>
+            </div>
+
             <ul class="cr-roster">
               <li v-for="p in raid.participants" :key="p.userId">
                 <CMoonRaidFighter :participant="p" :is-me="p.userId === user?.id" />
@@ -486,6 +514,57 @@ function leaveRaidAndGoHome() {
 
 const hasJoined = computed(() => !!raid.value?.participants.some(p => p.userId === user.value?.id))
 const myself = computed(() => raid.value?.participants.find(p => p.userId === user.value?.id) || null)
+
+// Special attack picker (FORMING only — see the template's own comment just above this block's
+// roster) — same options list and effect-description copy the Settings page's own picker uses
+// (server/api/cmoon/special-attacks.get.js), fetched once since the admin-eligible list doesn't
+// change mid-session.
+const specialAttackOptions = ref([])
+onMounted(async () => {
+  try {
+    const data = await $fetch('/api/cmoon/special-attacks', { credentials: 'include' })
+    specialAttackOptions.value = Array.isArray(data?.attacks) ? data.attacks : []
+  } catch {}
+})
+const selectedSpecialAttackDescription = computed(() => {
+  const id = user.value?.chosenSpecialAttackId
+  if (!id) return ''
+  const attack = specialAttackOptions.value.find(a => a.id === id)
+  return attack ? specialEffectDescription(attack) : ''
+})
+// "Throw Pokeball" (CMoonSpecialAttackEffectType.CATCH_ATTEMPT) is SOLO BATTLES ONLY — see that
+// effectType's own schema comment: it "fires and announces with no effect in a raid," same as a
+// raid-only effect does in solo. Once joined, myself.specialAttack is this raid's own already-
+// resolved snapshot (covers both an explicit player choice and a cMoon's own default special), so
+// it's the most authoritative source; before joining there's no snapshot yet, so fall back to
+// matching the player's own global choice against specialAttackOptions (a cMoon-default pick that
+// happens to be Pokeball isn't caught pre-join, same as selectedSpecialAttackDescription above
+// only resolving an explicit choice — once they join, myself.specialAttack catches it either way).
+const effectiveSpecialAttackEffectType = computed(() => {
+  if (myself.value?.specialAttack) return myself.value.specialAttack.effectType
+  const id = user.value?.chosenSpecialAttackId
+  if (!id) return null
+  return specialAttackOptions.value.find(a => a.id === id)?.effectType || null
+})
+const pokeballEquippedWarning = computed(() => effectiveSpecialAttackEffectType.value === 'CATCH_ATTEMPT')
+// Emits the raid-scoped socket event (see its own comment in cmoonRaidSocket.js) rather than the
+// plain REST /api/cmoon/choose-special-attack, since that event is also this raid's one path for
+// re-snapshotting an already-joined participant's in-memory pick before combat starts. The server
+// persists this as the account-wide default either way, so updating `user.value` optimistically
+// here (same shape fetchSelf({ force: true }) would land, just without the round trip) keeps this
+// page and Settings/the OFFER popup in sync without needing an ack event the socket doesn't send.
+function onChooseSpecialAttack(specialAttackId) {
+  const previousChoice = user.value?.chosenSpecialAttackId ?? null
+  raidSocket.setSpecialAttack(raidId.value, specialAttackId)
+  if (user.value) user.value = { ...user.value, chosenSpecialAttackId: specialAttackId }
+  // Revert the optimistic update above if the server rejects THIS change (e.g. an admin flips the
+  // attack's playerChoice off in the instant between loading specialAttackOptions and picking it)
+  // — setSpecialAttack clears lastError right before emitting, so the next non-empty value here
+  // reliably belongs to this call rather than some earlier, already-handled error.
+  watch(() => raidSocket.lastError.value, (err) => {
+    if (err && user.value) user.value = { ...user.value, chosenSpecialAttackId: previousChoice }
+  }, { once: true })
+}
 
 // "Hide allies" — collapses the combat roster down to just my own row (see the toggle's own
 // template comment). A device preference, not an account one — same localStorage-backed shape as
@@ -1401,6 +1480,20 @@ onUnmounted(() => {
 
 .cr-lobby-controls { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .cr-keepopen-toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #374151; cursor: pointer; }
+
+/* ── Special attack picker (FORMING only) ────────────────────────────────────────────────── */
+.cr-special-attack-picker { display: flex; flex-direction: column; gap: 3px; }
+.cr-special-attack-label { font-size: 12px; font-weight: 600; color: #374151; }
+.cr-select {
+  font-size: 13px; color: #111827; background: #fff; border: 1px solid #d1d5db; border-radius: 6px;
+  padding: 5px 8px; max-width: 100%;
+}
+.cr-special-attack-desc { font-size: 11px; color: #4b5563; margin: 0; }
+.cr-special-attack-note { font-size: 11px; color: #6b7280; font-style: italic; margin: 0; }
+.cr-pokeball-warning {
+  font-size: 11.5px; font-weight: 600; color: #92400e; background: rgba(245, 158, 11, 0.15);
+  border: 1px solid rgba(245, 158, 11, 0.4); border-radius: 6px; padding: 6px 9px; margin: 2px 0 0;
+}
 
 /* ── "Hide allies" roster collapse (see visibleParticipants' own comment) ───────────────── */
 .cr-hide-allies-toggle { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #374151; cursor: pointer; margin-bottom: 4px; }

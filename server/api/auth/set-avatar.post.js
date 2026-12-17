@@ -21,9 +21,11 @@ export default defineEventHandler(async (event) => {
 
   // If this filename belongs to the restricted Avatar catalog, the caller must actually own it
   // (see UserAvatar) — existing on disk is not authorization. Free-for-all filesystem avatars
-  // (not in the Avatar table at all) stay selectable by anyone, unchanged.
-  const restricted = await prisma.avatar.findUnique({ where: { filename: avatar }, select: { id: true } })
-  if (restricted) {
+  // (not in the Avatar table at all) stay selectable by anyone, unchanged. A PUBLIC catalog row
+  // is the one exception: it's selectable by anyone with no ownership row needed, same as a free
+  // filesystem avatar (see server/api/avatars.get.js).
+  const restricted = await prisma.avatar.findUnique({ where: { filename: avatar }, select: { id: true, visibility: true } })
+  if (restricted && restricted.visibility !== 'PUBLIC') {
     const owned = await prisma.userAvatar.findUnique({
       where: { userId_avatarId: { userId, avatarId: restricted.id } }
     })

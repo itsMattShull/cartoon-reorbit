@@ -5,8 +5,8 @@
 // choice (falls back to the player's cMoon's own assigned special, same as before this feature
 // existed); a non-null id must point at an attack that currently has playerChoice: true.
 import { defineEventHandler, readBody, createError } from 'h3'
-import { prisma as db } from '@/server/prisma'
 import { assertSameOrigin } from '@/server/utils/requireAdmin'
+import { setChosenSpecialAttack } from '@/server/utils/cmoon'
 
 export default defineEventHandler(async (event) => {
   assertSameOrigin(event)
@@ -17,14 +17,11 @@ export default defineEventHandler(async (event) => {
   const body = await readBody(event)
   const specialAttackId = body?.specialAttackId ? String(body.specialAttackId) : null
 
-  if (specialAttackId) {
-    const attack = await db.cMoonSpecialAttack.findUnique({ where: { id: specialAttackId }, select: { playerChoice: true } })
-    if (!attack || !attack.playerChoice) {
-      throw createError({ statusCode: 403, statusMessage: 'That special attack is not available to choose' })
-    }
+  try {
+    await setChosenSpecialAttack(userId, specialAttackId)
+  } catch (err) {
+    throw createError({ statusCode: 403, statusMessage: err.message })
   }
-
-  await db.user.update({ where: { id: userId }, data: { chosenSpecialAttackId: specialAttackId } })
 
   return { success: true, chosenSpecialAttackId: specialAttackId }
 })

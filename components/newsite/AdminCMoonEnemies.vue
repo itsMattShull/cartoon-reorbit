@@ -96,7 +96,13 @@
 
       <!-- ── Special attacks ──────────────────────────────────────── -->
       <section class="space-y-2">
-        <h2 class="font-semibold text-sm">Manage Special Attacks</h2>
+        <div class="flex items-center justify-between flex-wrap gap-2">
+          <h2 class="font-semibold text-sm">Manage Special Attacks</h2>
+          <button
+            type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700"
+            @click="startNewSpecialAttack"
+          >+ Add special attack</button>
+        </div>
         <p class="text-gray-600">
           A reusable library — build attacks here, then assign one to any cMoon below (its own players can
           charge and fire it after 3 consecutive hits) and/or any enemy faction (its NPCs fire it back the
@@ -135,9 +141,213 @@
           </div>
           <p v-if="!loading && !specialAttacks.length" class="text-gray-500">No special attacks yet.</p>
         </div>
+      </section>
+      <!-- ── Elements ─────────────────────────────────────────────── -->
+      <section class="space-y-2">
+        <div class="flex items-center justify-between flex-wrap gap-2">
+          <h2 class="font-semibold text-sm">Manage Elements</h2>
+          <button
+            type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700"
+            @click="startNewElement"
+          >+ Add element</button>
+        </div>
+        <p class="text-gray-600">
+          A typing system (Fire/Water/Grass-style) for combat. Click an element to see and manage its
+          matchups — each can be configured as weak to and/or strong against any other element, each with
+          its own damage percent (100 = no change); set either side, both, or neither per pairing, both
+          stack together when both are set. Assign an element to an enemy below to show its badge on that
+          enemy's own ID card and give it real combat effect; toggle Player Choice on so players can pick
+          it for themselves in their own settings.
+        </p>
+        <div class="space-y-2">
+          <div v-for="el in elements" :key="el.id" class="bg-white rounded border overflow-hidden">
+            <div class="p-3 flex items-center gap-3 flex-wrap cursor-pointer" @click="toggleElementExpanded(el.id)">
+              <span
+                class="text-gray-400 transition-transform flex-shrink-0 inline-block"
+                :class="expandedElementId === el.id ? 'rotate-90' : ''"
+              >▸</span>
+              <span class="inline-block w-4 h-4 rounded-full border flex-shrink-0" :style="{ backgroundColor: el.color }"></span>
+              <div class="min-w-0 flex-1">
+                <div class="font-semibold break-words">{{ el.name }}</div>
+                <div class="text-[11px] text-gray-600">
+                  {{ el.color }}
+                  <span v-if="el.playerChoice"> · player choice</span>
+                  <span v-if="el.playerUsageCount || el.enemyMemberUsageCount">
+                    · used by {{ el.playerUsageCount }} player(s), {{ el.enemyMemberUsageCount }} enemy member(s)
+                  </span>
+                  <span> · {{ el.matchups.length }} matchup{{ el.matchups.length === 1 ? '' : 's' }}</span>
+                </div>
+              </div>
+              <div class="flex items-center gap-3 flex-shrink-0" @click.stop>
+                <button type="button" class="text-indigo-600 hover:underline" @click="startEditElement(el)">Edit</button>
+                <button
+                  type="button" class="text-red-600 hover:underline disabled:opacity-40 disabled:cursor-not-allowed"
+                  :disabled="deletingElementId === el.id" @click="removeElement(el)"
+                >{{ deletingElementId === el.id ? 'Deleting…' : 'Delete' }}</button>
+              </div>
+            </div>
 
-        <div class="bg-white border rounded p-3 space-y-3">
-          <h3 class="font-semibold text-sm">{{ specialAttackForm.id ? 'Edit special attack' : 'New special attack' }}</h3>
+            <div v-if="expandedElementId === el.id" class="border-t bg-gray-50 p-3 space-y-2">
+              <h3 class="font-semibold text-xs">Matchups for {{ el.name }}</h3>
+              <div v-if="el.matchups.length" class="text-[11px] text-gray-700 space-y-1">
+                <div v-for="m in el.matchups" :key="m.id" class="flex items-center gap-2">
+                  <span>{{ m.kind === 'WEAK_TO' ? 'Weak to' : 'Strong against' }}</span>
+                  <span class="inline-block w-2.5 h-2.5 rounded-full border flex-shrink-0" :style="{ backgroundColor: m.otherElementColor }"></span>
+                  <span class="font-medium">{{ m.otherElementName }}</span>
+                  <span>— {{ m.value }}%</span>
+                  <button
+                    type="button" class="text-red-600 hover:underline disabled:opacity-40"
+                    :disabled="deletingMatchupId === m.id" @click="removeMatchup(m.id)"
+                  >{{ deletingMatchupId === m.id ? 'Removing…' : 'Remove' }}</button>
+                </div>
+              </div>
+
+              <p v-else class="text-gray-500 text-[11px]">No matchups yet.</p>
+              <div class="flex items-end gap-2 flex-wrap">
+                <div class="w-36 flex-shrink-0">
+                  <label class="block text-[10px] font-medium mb-1">Kind</label>
+                  <select v-model="draftFor(el.id).kind" class="w-full border rounded px-2 py-1 text-xs">
+                    <option value="WEAK_TO">Weak to</option>
+                    <option value="STRONG_AGAINST">Strong against</option>
+                  </select>
+                </div>
+                <div class="flex-1 min-w-[140px]">
+                  <label class="block text-[10px] font-medium mb-1">Other element</label>
+                  <select v-model="draftFor(el.id).otherElementId" class="w-full border rounded px-2 py-1 text-xs">
+                    <option value="" disabled>Pick one…</option>
+                    <option v-for="other in elements.filter(o => o.id !== el.id)" :key="other.id" :value="other.id">{{ other.name }}</option>
+                  </select>
+                </div>
+                <div class="w-24 flex-shrink-0">
+                  <label class="block text-[10px] font-medium mb-1">Value %</label>
+                  <input v-model.number="draftFor(el.id).value" type="number" min="1" max="500" class="w-full border rounded px-2 py-1 text-xs" />
+                </div>
+                <button
+                  type="button" class="px-2 py-1 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+                  :disabled="matchupSavingByElement[el.id]" @click="addMatchup(el.id)"
+                >{{ matchupSavingByElement[el.id] ? 'Adding…' : 'Add matchup' }}</button>
+              </div>
+              <p v-if="matchupErrorByElement[el.id]" class="text-red-600 text-[11px]">{{ matchupErrorByElement[el.id] }}</p>
+            </div>
+          </div>
+          <p v-if="!loading && !elements.length" class="text-gray-500">No elements yet.</p>
+        </div>
+      </section>
+
+      <!-- ── Factions ─────────────────────────────────────────────── -->
+      <section class="space-y-2">
+        <div class="flex items-center justify-between flex-wrap gap-2">
+          <h2 class="font-semibold text-sm">Factions</h2>
+          <button
+            type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700"
+            @click="startNewFaction"
+          >+ Add faction</button>
+        </div>
+        <p class="text-[11px] text-gray-500">Click a faction to see and manage its enemies.</p>
+        <div class="space-y-2">
+          <div v-for="f in factions" :key="f.id" class="bg-white rounded border overflow-hidden">
+            <div class="p-3 flex items-center gap-3 flex-wrap cursor-pointer" @click="toggleFactionExpanded(f.id)">
+              <span
+                class="text-gray-400 transition-transform flex-shrink-0 inline-block"
+                :class="expandedFactionId === f.id ? 'rotate-90' : ''"
+              >▸</span>
+              <div class="w-20 h-14 rounded border flex-shrink-0 overflow-hidden bg-gray-100 flex items-center justify-center">
+                <img v-if="f.bannerImagePath" :src="f.bannerImagePath" alt="" class="w-full h-full object-cover" />
+                <span v-else class="text-gray-400 text-[10px]">No banner</span>
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="font-semibold break-words">{{ f.name }}<span v-if="!f.active" class="ml-2 text-[10px] font-normal text-gray-500">(inactive)</span></div>
+                <div v-if="f.description" class="text-[11px] text-gray-600 break-words">{{ f.description }}</div>
+                <div class="text-[11px] text-gray-600">
+                  {{ f.memberCount }} member{{ f.memberCount === 1 ? '' : 's' }}
+                  <span v-if="f.appearEffect"> · Appear effect: {{ f.appearEffect.name }}</span>
+                </div>
+              </div>
+              <div class="flex items-center gap-3 flex-shrink-0" @click.stop>
+                <button type="button" class="text-indigo-600 hover:underline" @click="startEditFaction(f)">Edit</button>
+                <button
+                  type="button" class="text-red-600 hover:underline disabled:opacity-40 disabled:cursor-not-allowed"
+                  :disabled="f.memberCount > 0 || deletingFactionId === f.id"
+                  :title="f.memberCount > 0 ? 'Delete or move its members first' : ''"
+                  @click="removeFaction(f)"
+                >{{ deletingFactionId === f.id ? 'Deleting…' : 'Delete' }}</button>
+              </div>
+            </div>
+
+            <div v-if="expandedFactionId === f.id" class="border-t bg-gray-50 p-3 space-y-2">
+              <div class="flex items-center justify-between flex-wrap gap-2">
+                <h3 class="font-semibold text-xs">Enemies in {{ f.name }}</h3>
+                <button
+                  type="button" class="px-2 py-1 text-[11px] font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700"
+                  @click="startNewMember(f.id)"
+                >+ Add enemy</button>
+              </div>
+              <div class="space-y-2">
+              <div v-for="m in membersInFaction(f.id)" :key="m.id" class="bg-white rounded border p-3 space-y-2">
+                <div class="flex items-center gap-3 flex-wrap">
+                  <div class="w-14 h-14 rounded border flex-shrink-0 overflow-hidden bg-gray-100 flex items-center justify-center">
+                    <img v-if="m.imagePath" :src="m.imagePath" alt="" class="max-w-full max-h-full object-contain" />
+                    <span v-else class="text-gray-400 text-[10px]">No art</span>
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="font-semibold break-words">
+                      {{ m.name }}
+                      <span v-if="!m.active" class="ml-1 text-[10px] font-normal text-gray-500">(inactive)</span>
+                      <span v-if="m.defeatedAt" class="ml-1 text-[10px] font-normal text-red-600">(defeated)</span>
+                      <span v-if="raidBossStatus(m)" class="ml-1 text-[10px] font-normal text-red-600">({{ raidBossStatus(m) }})</span>
+                    </div>
+                    <div class="text-[11px] text-gray-600 break-words">
+                      <span class="inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold" :class="RANK_BADGE_CLASS[m.rank]">{{ RANK_LABELS[m.rank] }}</span>
+                      <span v-if="m.isRaidBoss" class="inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold bg-red-600 text-white ml-1">🐲 Raid Boss</span> ·
+                      {{ m.faction?.name }} · {{ m.battleMode === 'SHARED_POOL' ? 'Shared pool' : 'Per player' }} ·
+                      HP {{ m.battleMode === 'SHARED_POOL' ? `${m.currentHp}/${m.maxHp}` : m.maxHp }} ·
+                      {{ m.cMoonPointsReward }} cMoon pts · {{ m.rewardCount }} prize row{{ m.rewardCount === 1 ? '' : 's' }} ·
+                      {{ m.battleCount }} battle{{ m.battleCount === 1 ? '' : 's' }} fought
+                      <span v-if="m.minPriorDefeats > 0"> · requires {{ m.minPriorDefeats }} prior win{{ m.minPriorDefeats === 1 ? '' : 's' }}</span>
+                      <span v-if="m.isRaidBoss && m.raidOneTime"> · one-time raid boss</span>
+                      <span v-else-if="m.isRaidBoss && m.raidCooldownMinutes > 0"> · {{ formatCooldown(m.raidCooldownMinutes) }} raid cooldown</span>
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-3 flex-shrink-0">
+                    <button
+                      v-if="(m.battleMode === 'SHARED_POOL' && m.defeatedAt) || !!raidBossStatus(m)"
+                      type="button" class="text-indigo-600 hover:underline disabled:opacity-40"
+                      :disabled="resettingId === m.id" @click="resetMember(m)"
+                    >{{ resettingId === m.id ? 'Reviving…' : 'Revive' }}</button>
+                    <button type="button" class="text-purple-600 hover:underline" @click="previewMemberId = m.id">Preview</button>
+                    <button
+                      v-if="m.isRaidBoss" type="button" class="text-purple-600 hover:underline disabled:opacity-40"
+                      :disabled="startingRaidPreviewId === m.id" @click="startRaidPreview(m)"
+                      title="Live-test the co-op raid flow — other admins get notified and can join, nothing is real"
+                    >{{ startingRaidPreviewId === m.id ? 'Starting…' : 'Preview Raid' }}</button>
+                    <button type="button" class="text-indigo-600 hover:underline" @click="startEditMember(m)">Edit</button>
+                    <button
+                      type="button" class="text-red-600 hover:underline disabled:opacity-40 disabled:cursor-not-allowed"
+                      :disabled="m.hasBattles || deletingMemberId === m.id"
+                      :title="m.hasBattles ? 'Has battle history — deactivate instead of deleting' : ''"
+                      @click="removeMember(m)"
+                    >{{ deletingMemberId === m.id ? 'Deleting…' : 'Delete' }}</button>
+                  </div>
+                </div>
+              </div>
+                <p v-if="!loading && !membersInFaction(f.id).length" class="text-gray-500 text-[11px]">No enemies in this faction yet.</p>
+              </div>
+            </div>
+          </div>
+          <p v-if="!loading && !factions.length" class="text-gray-500">No enemy factions yet.</p>
+        </div>
+      </section>
+    </div>
+
+    <!-- ── Edit/create special attack modal ────────────────────────── -->
+    <div v-if="showSpecialAttackModal" class="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" :aria-label="specialAttackForm.id ? 'Edit special attack' : 'New special attack'">
+      <div class="absolute inset-0 bg-black/50" @click="resetSpecialAttackForm"></div>
+      <div class="relative bg-white w-full h-full sm:h-auto sm:max-h-[90vh] sm:max-w-2xl sm:rounded-lg shadow-lg flex flex-col overflow-hidden text-xs">
+        <div class="flex items-start gap-3 px-4 pt-4 pb-3 border-b flex-shrink-0">
+          <h3 class="text-sm font-semibold">{{ specialAttackForm.id ? 'Edit special attack' : 'New special attack' }}</h3>
+          <button type="button" class="ml-auto h-7 w-7 shrink-0 grid place-items-center rounded text-gray-500 hover:bg-gray-100" aria-label="Close" @click="resetSpecialAttackForm">✕</button>
+        </div>
+        <div class="flex-1 overflow-y-auto px-4 py-3 space-y-3">
           <p v-if="specialAttackFormError" class="text-red-600">{{ specialAttackFormError }}</p>
 
           <div>
@@ -312,86 +522,17 @@
             <button type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md border hover:bg-gray-50" @click="resetSpecialAttackForm">Cancel</button>
           </div>
         </div>
-      </section>
-
-      <!-- ── Elements ─────────────────────────────────────────────── -->
-      <section class="space-y-2">
-        <h2 class="font-semibold text-sm">Manage Elements</h2>
-        <p class="text-gray-600">
-          A typing system (Fire/Water/Grass-style) for combat. Each element can be configured as
-          weak to and/or strong against any other element, each with its own damage percent
-          (100 = no change) — set either side, both, or neither per pairing; both stack together
-          when both are set. Assign an element to an enemy below to show its badge on that
-          enemy's own ID card and give it real combat effect; toggle Player Choice on so players
-          can pick it for themselves in their own settings.
-        </p>
-        <div class="space-y-2">
-          <div v-for="el in elements" :key="el.id" class="bg-white rounded border p-3 space-y-2">
-            <div class="flex items-center gap-3 flex-wrap">
-              <span class="inline-block w-4 h-4 rounded-full border flex-shrink-0" :style="{ backgroundColor: el.color }"></span>
-              <div class="min-w-0 flex-1">
-                <div class="font-semibold break-words">{{ el.name }}</div>
-                <div class="text-[11px] text-gray-600">
-                  {{ el.color }}
-                  <span v-if="el.playerChoice"> · player choice</span>
-                  <span v-if="el.playerUsageCount || el.enemyMemberUsageCount">
-                    · used by {{ el.playerUsageCount }} player(s), {{ el.enemyMemberUsageCount }} enemy member(s)
-                  </span>
-                </div>
-              </div>
-              <div class="flex items-center gap-3 flex-shrink-0">
-                <button type="button" class="text-indigo-600 hover:underline" @click="startEditElement(el)">Edit</button>
-                <button
-                  type="button" class="text-red-600 hover:underline disabled:opacity-40 disabled:cursor-not-allowed"
-                  :disabled="deletingElementId === el.id" @click="removeElement(el)"
-                >{{ deletingElementId === el.id ? 'Deleting…' : 'Delete' }}</button>
-              </div>
-            </div>
-
-            <div v-if="el.matchups.length" class="text-[11px] text-gray-700 space-y-1 pl-7">
-              <div v-for="m in el.matchups" :key="m.id" class="flex items-center gap-2">
-                <span>{{ m.kind === 'WEAK_TO' ? 'Weak to' : 'Strong against' }}</span>
-                <span class="inline-block w-2.5 h-2.5 rounded-full border flex-shrink-0" :style="{ backgroundColor: m.otherElementColor }"></span>
-                <span class="font-medium">{{ m.otherElementName }}</span>
-                <span>— {{ m.value }}%</span>
-                <button
-                  type="button" class="text-red-600 hover:underline disabled:opacity-40"
-                  :disabled="deletingMatchupId === m.id" @click="removeMatchup(m.id)"
-                >{{ deletingMatchupId === m.id ? 'Removing…' : 'Remove' }}</button>
-              </div>
-            </div>
-
-            <div class="flex items-end gap-2 flex-wrap pl-7">
-              <div class="w-36 flex-shrink-0">
-                <label class="block text-[10px] font-medium mb-1">Kind</label>
-                <select v-model="draftFor(el.id).kind" class="w-full border rounded px-2 py-1 text-xs">
-                  <option value="WEAK_TO">Weak to</option>
-                  <option value="STRONG_AGAINST">Strong against</option>
-                </select>
-              </div>
-              <div class="flex-1 min-w-[140px]">
-                <label class="block text-[10px] font-medium mb-1">Other element</label>
-                <select v-model="draftFor(el.id).otherElementId" class="w-full border rounded px-2 py-1 text-xs">
-                  <option value="" disabled>Pick one…</option>
-                  <option v-for="other in elements.filter(o => o.id !== el.id)" :key="other.id" :value="other.id">{{ other.name }}</option>
-                </select>
-              </div>
-              <div class="w-24 flex-shrink-0">
-                <label class="block text-[10px] font-medium mb-1">Value %</label>
-                <input v-model.number="draftFor(el.id).value" type="number" min="1" max="500" class="w-full border rounded px-2 py-1 text-xs" />
-              </div>
-              <button
-                type="button" class="px-2 py-1 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
-                :disabled="matchupSavingByElement[el.id]" @click="addMatchup(el.id)"
-              >{{ matchupSavingByElement[el.id] ? 'Adding…' : 'Add matchup' }}</button>
-            </div>
-            <p v-if="matchupErrorByElement[el.id]" class="text-red-600 text-[11px] pl-7">{{ matchupErrorByElement[el.id] }}</p>
-          </div>
-          <p v-if="!loading && !elements.length" class="text-gray-500">No elements yet.</p>
+      </div>
+    </div>
+    <!-- ── Edit/create element modal ────────────────────────────────── -->
+    <div v-if="showElementModal" class="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" :aria-label="elementForm.id ? 'Edit element' : 'New element'">
+      <div class="absolute inset-0 bg-black/50" @click="resetElementForm"></div>
+      <div class="relative bg-white w-full h-full sm:h-auto sm:max-h-[90vh] sm:max-w-md sm:rounded-lg shadow-lg flex flex-col overflow-hidden text-xs">
+        <div class="flex items-start gap-3 px-4 pt-4 pb-3 border-b flex-shrink-0">
+          <h3 class="text-sm font-semibold">{{ elementForm.id ? 'Edit element' : 'New element' }}</h3>
+          <button type="button" class="ml-auto h-7 w-7 shrink-0 grid place-items-center rounded text-gray-500 hover:bg-gray-100" aria-label="Close" @click="resetElementForm">✕</button>
         </div>
-
-        <div class="bg-white border rounded p-3 space-y-3">
-          <h3 class="font-semibold text-sm">{{ elementForm.id ? 'Edit element' : 'New element' }}</h3>
+        <div class="flex-1 overflow-y-auto px-4 py-3 space-y-3">
           <p v-if="elementFormError" class="text-red-600">{{ elementFormError }}</p>
 
           <div class="flex gap-2 flex-wrap">
@@ -428,113 +569,8 @@
             <button type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md border hover:bg-gray-50" @click="resetElementForm">Cancel</button>
           </div>
         </div>
-      </section>
-
-      <!-- ── Factions ─────────────────────────────────────────────── -->
-      <section class="space-y-2">
-        <div class="flex items-center justify-between flex-wrap gap-2">
-          <h2 class="font-semibold text-sm">Factions</h2>
-          <button
-            type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700"
-            @click="startNewFaction"
-          >+ Add faction</button>
-        </div>
-        <p class="text-[11px] text-gray-500">Click a faction to see and manage its enemies.</p>
-        <div class="space-y-2">
-          <div v-for="f in factions" :key="f.id" class="bg-white rounded border overflow-hidden">
-            <div class="p-3 flex items-center gap-3 flex-wrap cursor-pointer" @click="toggleFactionExpanded(f.id)">
-              <span
-                class="text-gray-400 transition-transform flex-shrink-0 inline-block"
-                :class="expandedFactionId === f.id ? 'rotate-90' : ''"
-              >▸</span>
-              <div class="w-20 h-14 rounded border flex-shrink-0 overflow-hidden bg-gray-100 flex items-center justify-center">
-                <img v-if="f.bannerImagePath" :src="f.bannerImagePath" alt="" class="w-full h-full object-cover" />
-                <span v-else class="text-gray-400 text-[10px]">No banner</span>
-              </div>
-              <div class="min-w-0 flex-1">
-                <div class="font-semibold break-words">{{ f.name }}<span v-if="!f.active" class="ml-2 text-[10px] font-normal text-gray-500">(inactive)</span></div>
-                <div v-if="f.description" class="text-[11px] text-gray-600 break-words">{{ f.description }}</div>
-                <div class="text-[11px] text-gray-600">
-                  {{ f.memberCount }} member{{ f.memberCount === 1 ? '' : 's' }}
-                  <span v-if="f.appearEffect"> · Appear effect: {{ f.appearEffect.name }}</span>
-                </div>
-              </div>
-              <div class="flex items-center gap-3 flex-shrink-0" @click.stop>
-                <button type="button" class="text-indigo-600 hover:underline" @click="startEditFaction(f)">Edit</button>
-                <button
-                  type="button" class="text-red-600 hover:underline disabled:opacity-40 disabled:cursor-not-allowed"
-                  :disabled="f.memberCount > 0 || deletingFactionId === f.id"
-                  :title="f.memberCount > 0 ? 'Delete or move its members first' : ''"
-                  @click="removeFaction(f)"
-                >{{ deletingFactionId === f.id ? 'Deleting…' : 'Delete' }}</button>
-              </div>
-            </div>
-
-            <div v-if="expandedFactionId === f.id" class="border-t bg-gray-50 p-3 space-y-2">
-              <div class="flex items-center justify-between flex-wrap gap-2">
-                <h3 class="font-semibold text-xs">Enemies in {{ f.name }}</h3>
-                <button
-                  type="button" class="px-2 py-1 text-[11px] font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700"
-                  @click="startNewMember(f.id)"
-                >+ Add enemy</button>
-              </div>
-              <div class="space-y-2">
-              <div v-for="m in membersInFaction(f.id)" :key="m.id" class="bg-white rounded border p-3 space-y-2">
-                <div class="flex items-center gap-3 flex-wrap">
-                  <div class="w-14 h-14 rounded border flex-shrink-0 overflow-hidden bg-gray-100 flex items-center justify-center">
-                    <img v-if="m.imagePath" :src="m.imagePath" alt="" class="max-w-full max-h-full object-contain" />
-                    <span v-else class="text-gray-400 text-[10px]">No art</span>
-                  </div>
-                  <div class="min-w-0 flex-1">
-                    <div class="font-semibold break-words">
-                      {{ m.name }}
-                      <span v-if="!m.active" class="ml-1 text-[10px] font-normal text-gray-500">(inactive)</span>
-                      <span v-if="m.defeatedAt" class="ml-1 text-[10px] font-normal text-red-600">(defeated)</span>
-                      <span v-if="raidBossStatus(m)" class="ml-1 text-[10px] font-normal text-red-600">({{ raidBossStatus(m) }})</span>
-                    </div>
-                    <div class="text-[11px] text-gray-600 break-words">
-                      <span class="inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold" :class="RANK_BADGE_CLASS[m.rank]">{{ RANK_LABELS[m.rank] }}</span>
-                      <span v-if="m.isRaidBoss" class="inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold bg-red-600 text-white ml-1">🐲 Raid Boss</span> ·
-                      {{ m.faction?.name }} · {{ m.battleMode === 'SHARED_POOL' ? 'Shared pool' : 'Per player' }} ·
-                      HP {{ m.battleMode === 'SHARED_POOL' ? `${m.currentHp}/${m.maxHp}` : m.maxHp }} ·
-                      {{ m.cMoonPointsReward }} cMoon pts · {{ m.rewardCount }} prize row{{ m.rewardCount === 1 ? '' : 's' }} ·
-                      {{ m.battleCount }} battle{{ m.battleCount === 1 ? '' : 's' }} fought
-                      <span v-if="m.minPriorDefeats > 0"> · requires {{ m.minPriorDefeats }} prior win{{ m.minPriorDefeats === 1 ? '' : 's' }}</span>
-                      <span v-if="m.isRaidBoss && m.raidOneTime"> · one-time raid boss</span>
-                      <span v-else-if="m.isRaidBoss && m.raidCooldownMinutes > 0"> · {{ formatCooldown(m.raidCooldownMinutes) }} raid cooldown</span>
-                    </div>
-                  </div>
-                  <div class="flex items-center gap-3 flex-shrink-0">
-                    <button
-                      v-if="(m.battleMode === 'SHARED_POOL' && m.defeatedAt) || !!raidBossStatus(m)"
-                      type="button" class="text-indigo-600 hover:underline disabled:opacity-40"
-                      :disabled="resettingId === m.id" @click="resetMember(m)"
-                    >{{ resettingId === m.id ? 'Reviving…' : 'Revive' }}</button>
-                    <button type="button" class="text-purple-600 hover:underline" @click="previewMemberId = m.id">Preview</button>
-                    <button
-                      v-if="m.isRaidBoss" type="button" class="text-purple-600 hover:underline disabled:opacity-40"
-                      :disabled="startingRaidPreviewId === m.id" @click="startRaidPreview(m)"
-                      title="Live-test the co-op raid flow — other admins get notified and can join, nothing is real"
-                    >{{ startingRaidPreviewId === m.id ? 'Starting…' : 'Preview Raid' }}</button>
-                    <button type="button" class="text-indigo-600 hover:underline" @click="startEditMember(m)">Edit</button>
-                    <button
-                      type="button" class="text-red-600 hover:underline disabled:opacity-40 disabled:cursor-not-allowed"
-                      :disabled="m.hasBattles || deletingMemberId === m.id"
-                      :title="m.hasBattles ? 'Has battle history — deactivate instead of deleting' : ''"
-                      @click="removeMember(m)"
-                    >{{ deletingMemberId === m.id ? 'Deleting…' : 'Delete' }}</button>
-                  </div>
-                </div>
-              </div>
-                <p v-if="!loading && !membersInFaction(f.id).length" class="text-gray-500 text-[11px]">No enemies in this faction yet.</p>
-              </div>
-            </div>
-          </div>
-          <p v-if="!loading && !factions.length" class="text-gray-500">No enemy factions yet.</p>
-        </div>
-      </section>
+      </div>
     </div>
-
     <!-- ── Edit/create faction modal ───────────────────────────────── -->
     <div v-if="showFactionModal" class="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" :aria-label="factionForm.id ? 'Edit faction' : 'New faction'">
       <div class="absolute inset-0 bg-black/50" @click="resetFactionForm"></div>
@@ -1595,6 +1631,14 @@ const SPECIAL_ATTACK_EFFECT_HELP = {
   CATCH_ATTEMPT: "Deals no damage. Gives a chance to CAPTURE the target enemy instead of fighting it — only works in a SOLO battle, and only against an enemy toggled \"Catchable\" with a nonzero catch rate (set on that enemy's own member page, not here). Amount and Accuracy percent are both ignored — the only roll that matters is the target's own catch rate. Fires and announces with no effect in a raid or PvP, same as the raid-only effects above do in solo.",
 }
 
+// ── Special attack edit modal (library list stays always visible; only the create/edit form
+// moved off the page into a modal) ───────────────────────────────────────────────────────
+const showSpecialAttackModal = ref(false)
+function startNewSpecialAttack() {
+  resetSpecialAttackForm()
+  showSpecialAttackModal.value = true
+}
+
 // ── Faction accordion + faction/member edit modals ──────────────────────────────────────
 // Enemies are listed/edited per faction (expand a faction row to see and manage its own
 // members) rather than in one flat cross-faction list, and both the faction and member forms
@@ -1820,6 +1864,7 @@ function resetSpecialAttackForm() {
   specialAttackSoundError.value = ''
   specialAttackSavedSoundPath.value = ''
   Object.assign(specialAttackForm, emptySpecialAttackForm())
+  showSpecialAttackModal.value = false
 }
 
 function startEditSpecialAttack(a) {
@@ -1840,6 +1885,7 @@ function startEditSpecialAttack(a) {
   specialAttackForm.requiredHitStreak = a.requiredHitStreak ?? 3
   specialAttackForm.accuracyPercent = a.accuracyPercent ?? 100
   specialAttackSavedSoundPath.value = a.soundPath || ''
+  showSpecialAttackModal.value = true
 }
 
 function onSpecialAttackSoundFile(ev) {
@@ -1999,9 +2045,23 @@ function draftFor(elementId) {
   return matchupDrafts[elementId]
 }
 
+// Elements expand (same accordion pattern as factions below) to show/manage their own
+// matchups; the element's own name/color/sort/player-choice fields moved into a modal.
+const expandedElementId = ref('')
+function toggleElementExpanded(id) {
+  expandedElementId.value = expandedElementId.value === id ? '' : id
+}
+
+const showElementModal = ref(false)
+function startNewElement() {
+  resetElementForm()
+  showElementModal.value = true
+}
+
 function resetElementForm() {
   elementFormError.value = ''
   Object.assign(elementForm, emptyElementForm())
+  showElementModal.value = false
 }
 
 function startEditElement(el) {
@@ -2011,6 +2071,7 @@ function startEditElement(el) {
   elementForm.color = el.color
   elementForm.playerChoice = !!el.playerChoice
   elementForm.sortOrder = el.sortOrder ?? 0
+  showElementModal.value = true
 }
 
 async function saveElement() {

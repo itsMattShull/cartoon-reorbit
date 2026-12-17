@@ -73,7 +73,7 @@
 
 import { randomUUID } from 'crypto'
 import { prisma as db } from '../prisma.js'
-import { getGlobalConfig, getPlayerCombatMaxHp, isCMoonCaptain, displayRankName } from './cmoon.js'
+import { getGlobalConfig, getPlayerCombatMaxHp, isCMoonCaptain, displayRankName, setChosenSpecialAttack } from './cmoon.js'
 import { grantRewardInTx, enqueueCtoonJobs, processAchievementsForUser } from './achievements.js'
 import { recomputeCMoonPointsForUsers } from '../cron/cmoon-points-aggregate.js'
 import { announceCMoonRaidBoss, resolveCMoonRaidDiscordChannelId, sendCMoonTeamUpdate, startThreadFromMessage } from './discord.js'
@@ -2602,6 +2602,44 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
     fireSync(raidId, raid)
     broadcast(io, raid, EV('state'))
     broadcastLobby()
+  })
+
+  // FORMING only, any participant — lets a player change (or set) which special attack they'll
+  // fight THIS raid with while the lobby's still open. This is the only place that can retouch an
+  // already-joined participant's p.specialAttack: loadParticipantProfile above only resolves it
+  // once, at this player's own join/start moment, and the FORMING → IN_PROGRESS transition
+  // (sweep/startCombat below) never re-snapshots it — so without this handler, a player who
+  // changes their mind after joining would see their global Settings preference update
+  // successfully (via setChosenSpecialAttack, same validation as choose-special-attack.post.js)
+  // while this raid silently kept firing their OLD pick. The raid.status === 'FORMING' guard below
+  // is what makes "only before, never during a battle" server-enforced rather than just a client-
+  // side UI choice — once sweep() flips a raid to IN_PROGRESS, this handler refuses every request
+  // for it, same as every other FORMING-only lobby control above.
+  socket.on(EV('setSpecialAttack'), async ({ raidId, specialAttackId } = {}) => {
+    const me = await resolveSocketUser(socket)
+    if (!me) return socket.emit(EV('error'), { message: 'Not authenticated' })
+    const id = specialAttackId ? String(specialAttackId) : null
+    let chosen
+    try {
+      chosen = await setChosenSpecialAttack(me.id, id)
+    } catch (err) {
+      return socket.emit(EV('error'), { message: err.message })
+    }
+    // The global User.chosenSpecialAttackId default above is saved either way (it sticks for this
+    // player's next fight even if this particular raid is gone/started) — only the in-memory
+    // re-snapshot below is conditional on the raid still being joinable.
+    const raid = raids.get(raidId)
+    if (!raid || raid.status !== 'FORMING') return
+    const p = raid.participants.get(me.id)
+    if (!p) return // not joined yet — they'll get this pick fresh via loadParticipantProfile on join
+    let fallback = null
+    if (p.cMoonId) {
+      const cMoon = await db.cMoon.findUnique({ where: { id: p.cMoonId }, select: { specialAttack: { select: SPECIAL_ATTACK_SELECT } } })
+      fallback = cMoon?.specialAttack || null
+    }
+    p.specialAttack = pickEffectiveSpecialAttack(chosen, fallback)
+    fireSync(raidId, raid)
+    broadcast(io, raid, EV('state'))
   })
 
   socket.on(EV('getState'), async ({ raidId }) => {

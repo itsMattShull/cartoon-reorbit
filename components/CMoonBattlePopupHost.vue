@@ -56,8 +56,30 @@
             <input type="checkbox" v-model="isPrivateRaid" />
             Make this a private, invite-only raid (not listed in the Raid Boss Lobby — share its link instead)
           </label>
+
+          <!-- Special attack picker — sets the same account-wide User.chosenSpecialAttackId as
+               Settings' own picker, just surfaced here right before the fight starts. Plain REST
+               call is sufficient on THIS screen (unlike the raid lobby's own picker, which needs a
+               raid-scoped socket event — see that one's comment in cmoonRaidSocket.js): no
+               battle/raid exists yet at this point, so whichever attack is saved here is exactly
+               what the upcoming startBattle()/startRaid() call will read fresh when it creates
+               the fight. Hidden while busy (starting) so a last-second change can't land after
+               the fight's already been created. -->
+          <div v-if="!busy" class="cbp-special-attack-picker">
+            <label class="cbp-special-attack-label" for="cbp-special-attack">Special attack for this fight</label>
+            <select
+              id="cbp-special-attack" class="cbp-select"
+              :value="user?.chosenSpecialAttackId || ''"
+              @change="onChooseSpecialAttack($event.target.value || null)"
+            >
+              <option value="">Use my cMoon's default</option>
+              <option v-for="a in specialAttackOptions" :key="a.id" :value="a.id">{{ a.name }}</option>
+            </select>
+            <p v-if="selectedSpecialAttackDescription" class="cbp-special-attack-desc">{{ selectedSpecialAttackDescription }}</p>
+          </div>
+
           <div class="cbp-actions">
-            <GreenButton type="button" class="cbp-btn-wide" :disabled="busy" @click="onFight">
+            <GreenButton type="button" class="cbp-btn-wide" :disabled="busy || savingSpecialAttack" @click="onFight">
               {{ busy ? 'Starting…' : (enemy?.isRaidBoss ? 'Start Raid!' : 'Fight!') }}
             </GreenButton>
             <button type="button" class="cbp-btn-secondary" :disabled="busy" @click="onClose">Not now</button>
@@ -192,8 +214,9 @@ const RANK_LABELS = { GOON: 'Goon', ENFORCER: 'Enforcer', UNDERBOSS: 'Underboss'
 
 const route = useRoute()
 const isAdminRoute = computed(() => route.path.startsWith('/admin'))
-// Only used for the player's own username in the CAPTURED result title ("{you} captured {enemy}!").
-const { user } = useAuth()
+// Also used for the special-attack picker below (user.chosenSpecialAttackId), besides the
+// player's own username in the CAPTURED result title ("{you} captured {enemy}!").
+const { user, fetchSelf } = useAuth()
 
 // Settings page's "Mute sounds" row (composables/useHapticSoundsPref.js) — shared `useState`,
 // same pattern pages/cmoon-raid/[id].vue already uses for its own battle music.
@@ -214,6 +237,43 @@ const {
 // over to this one.
 const isPrivateRaid = ref(false)
 watch(() => enemy.value?.id, () => { isPrivateRaid.value = false })
+
+// Special attack picker (OFFER screen only — see the template's own comment) — same options list
+// server/api/cmoon/special-attacks.get.js serves to the Settings page's own picker, fetched once
+// since this host is mounted for the whole app session and the admin-eligible list rarely changes.
+const specialAttackOptions = ref([])
+onMounted(async () => {
+  try {
+    const data = await $fetch('/api/cmoon/special-attacks', { credentials: 'include' })
+    specialAttackOptions.value = Array.isArray(data?.attacks) ? data.attacks : []
+  } catch {}
+})
+const selectedSpecialAttackDescription = computed(() => {
+  const id = user.value?.chosenSpecialAttackId
+  if (!id) return ''
+  const attack = specialAttackOptions.value.find(a => a.id === id)
+  return attack ? specialEffectDescription(attack) : ''
+})
+// Also gates the Fight!/Start Raid! button below (:disabled="busy || savingSpecialAttack") — without
+// this, clicking Fight the instant after changing the dropdown could create the battle/raid before
+// this POST actually commits, so it would read the player's OLD chosenSpecialAttackId instead of
+// the one just picked.
+const savingSpecialAttack = ref(false)
+async function onChooseSpecialAttack(specialAttackId) {
+  savingSpecialAttack.value = true
+  try {
+    await $fetch('/api/cmoon/choose-special-attack', {
+      method: 'POST', body: { specialAttackId }, credentials: 'include',
+    })
+    await fetchSelf({ force: true })
+  } catch {
+    // Same "fail quietly, leave the previous selection in place" stance as a dropped socket emit
+    // elsewhere in this feature — the dropdown just reverts to showing user.chosenSpecialAttackId
+    // unchanged next render, nothing to recover from a half-applied state here.
+  } finally {
+    savingSpecialAttack.value = false
+  }
+}
 
 const bannerStyle = computed(() => {
   const path = phase.value === 'OFFER' ? enemy.value?.faction?.bannerImagePath : battle.value?.enemy?.faction?.bannerImagePath
@@ -886,6 +946,13 @@ watch(() => route.path, maybeCheck)
   cursor: pointer;
 }
 .cbp-private-raid-check input { margin-top: 2px; flex-shrink: 0; }
+.cbp-special-attack-picker { display: flex; flex-direction: column; gap: 3px; margin-bottom: 12px; }
+.cbp-special-attack-label { font-size: 11.5px; font-weight: 600; color: rgba(255, 255, 255, 0.75); }
+.cbp-select {
+  font-size: 13px; color: #111827; background: #fff; border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 6px; padding: 5px 8px; max-width: 100%;
+}
+.cbp-special-attack-desc { font-size: 11px; color: rgba(255, 255, 255, 0.65); margin: 0; line-height: 1.3; }
 /* Reward-pity progress — a quiet gold-tinted aside on the OFFER screen only, same family as the
    result screen's own cbp-first-win/cbp-near-miss asides but intentionally less loud (this is a
    helpful hint, not a celebration). */
