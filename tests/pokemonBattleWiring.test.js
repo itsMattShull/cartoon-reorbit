@@ -10,7 +10,6 @@ import {
   lineBudgetMs, TIE_BREAK_MS, DECISIVE_BREAK_MS, intermissionMs,
   PALETTE, CONTRAST_PAIRS, HP_LUMINANCE_GAP, AI_TIERS
 } from '../lib/pokemonBattle.js'
-import { COMBAT_POOL_GAME_NAMES } from '../server/utils/gamePoints.js'
 import { DUEL_PAIR_SCOPE } from '../server/utils/duelPairScope.js'
 
 // Adding a game to this codebase means repeating a handful of strings across files that have no
@@ -267,12 +266,6 @@ test('the HP palette clears WCAG and survives with hue removed', () => {
 /* ── Wiring ────────────────────────────────────────────────────────────────────────────── */
 
 test('the gameName string agrees everywhere it is duplicated', () => {
-  // The points pool costs real money to get wrong: this constant is both the inclusion list for
-  // combat games and the exclusion list for the arcade pool, so omitting a game charges its
-  // wins to BOTH.
-  assert.ok(COMBAT_POOL_GAME_NAMES.includes(GAME_NAME),
-    `${GAME_NAME} must be in COMBAT_POOL_GAME_NAMES or its wins are charged to both daily pools`)
-
   for (const file of [
     'server/api/admin/game-config.get.js',
     'server/api/admin/game-config.post.js',
@@ -555,7 +548,7 @@ test('the public config endpoint exposes no farming intelligence', () => {
   const src = code('server/api/game/pokemonbattle/config.get.js')
   // This route is unauthenticated so single-player works logged out. None of these are needed
   // to draw a battle, and together they map where the farming limits sit.
-  for (const secret of ['pointsPerWin', 'pairDailyAwardLimit', 'dailyCap', 'tkoDailyPointLimit']) {
+  for (const secret of ['pointsPerWin', 'pairDailyAwardLimit', 'dailyCap', 'dailyPointLimit']) {
     assert.ok(!src.includes(secret), `the public config endpoint references ${secret}`)
   }
   // Allowlisted selects, never the whole row: GameConfig carries every other game's tuning.

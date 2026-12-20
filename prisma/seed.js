@@ -66,7 +66,7 @@ async function seedGameConfigs() {
     }
   })
 
-  // OG gToons PvP (points per natural-finish win, shared daily combat pool). Every other column
+  // OG gToons PvP (points per natural-finish win, shared daily games pool). Every other column
   // carries a schema default.
   await prisma.gameConfig.upsert({
     where: { gameName: 'OgGtoons' },

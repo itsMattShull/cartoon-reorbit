@@ -6,7 +6,6 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '../prisma.js'
 import { mintQueue } from './queues.js'
 import { getChicagoDailyBoundary, getChicagoMorningWindowStart, getChicagoCalendarDayStart, addOneChicagoDay } from './dailyTaskWindows.js'
-import { COMBAT_POOL_GAME_NAMES } from './gamePoints.js'
 import { EXCLUDED_SYSTEM_USER_ID } from './economyValuation.js'
 import { grantGuildRole, revokeGuildRole } from './discord.js'
 import { CMOON_EFFECT_TYPES } from '../../utils/cmoonEffectTypes.js'
@@ -407,7 +406,7 @@ export async function recordDailyTaskCompletions({
   const [globalConfig, winwheelConfig, lottoSettings] = await Promise.all([
     prisma.globalGameConfig.findUnique({
       where: { id: 'singleton' },
-      select: { dailyPointLimit: true, tkoDailyPointLimit: true, czoneVisitMaxPerDay: true }
+      select: { dailyPointLimit: true, czoneVisitMaxPerDay: true }
     }),
     prisma.gameConfig.findUnique({ where: { gameName: 'Winwheel' }, select: { maxDailySpins: true } }),
     prisma.lottoSettings.findUnique({ where: { id: 'lotto' }, select: { countPerDay: true } }),
@@ -415,7 +414,6 @@ export async function recordDailyTaskCompletions({
 
   const czoneVisitMaxPerDay = Number(globalConfig?.czoneVisitMaxPerDay ?? 10)
   const dailyPointLimit = Number(globalConfig?.dailyPointLimit ?? 250)
-  const tkoDailyPointLimit = Number(globalConfig?.tkoDailyPointLimit ?? 250)
   const winwheelMaxDailySpins = Number(winwheelConfig?.maxDailySpins ?? 0)
   const lottoCountPerDay = Number(lottoSettings?.countPerDay ?? 0)
 
@@ -437,7 +435,6 @@ export async function recordDailyTaskCompletions({
   const morningBoundaryEnd = addOneChicagoDay(morningBoundary)
   const { minAccountAgeDays, dailyTaskPoints } = resolveScoringConfig(config)
   const minAccountAgeCutoff = new Date(Date.now() - minAccountAgeDays * 24 * 60 * 60 * 1000)
-  const combatNames = Prisma.join(COMBAT_POOL_GAME_NAMES)
 
   // daily.get.js only ever treats a threshold-based task as completable when its configured
   // limit is > 0 (an admin-set 0 means "no cap configured", not "impossible to complete") —
@@ -454,17 +451,8 @@ export async function recordDailyTaskCompletions({
     ? Prisma.sql`
         SELECT "userId" FROM "GamePointLog"
         WHERE "createdAt" >= ${dailyBoundary} AND "createdAt" < ${dailyBoundaryEnd}
-          AND ("gameName" IS NULL OR "gameName" NOT IN (${combatNames}))
           AND "userId" IN (SELECT id FROM eligible)
         GROUP BY "userId" HAVING SUM("points") >= ${dailyPointLimit}`
-    : inert
-  const tkoptsBranch = tkoDailyPointLimit > 0
-    ? Prisma.sql`
-        SELECT "userId" FROM "GamePointLog"
-        WHERE "createdAt" >= ${dailyBoundary} AND "createdAt" < ${dailyBoundaryEnd}
-          AND "gameName" IN (${combatNames})
-          AND "userId" IN (SELECT id FROM eligible)
-        GROUP BY "userId" HAVING SUM("points") >= ${tkoDailyPointLimit}`
     : inert
   const wheelBranch = winwheelMaxDailySpins > 0
     ? Prisma.sql`
@@ -497,7 +485,7 @@ export async function recordDailyTaskCompletions({
   // timezone, matching how Prisma stores DateTime. See tests/cmoonDailyTaskSql.test.js.
   //
   // Two separate qualifying groups, each recorded under ITS OWN boundary as the completion
-  // "date" — login/czone/gamepts/tkopts reset at 8pm (dailyBoundary), wheel/lotto reset
+  // "date" — login/czone/gamepts reset at 8pm (dailyBoundary), wheel/lotto reset
   // at 8am (morningBoundary). Recording every group under one shared date used to let the two
   // clocks drift apart: a player who qualified via wheel/lotto earlier in the day was
   // still "qualifying" (their cumulative count doesn't disappear) once dailyBoundary rolled
@@ -522,14 +510,12 @@ export async function recordDailyTaskCompletions({
     ),
     czone AS (${czoneBranch}),
     gamepts AS (${gameptsBranch}),
-    tkopts AS (${tkoptsBranch}),
     wheel AS (${wheelBranch}),
     lotto AS (${lottoBranch}),
     eveningQualifying AS (
       SELECT "userId" FROM login
       UNION SELECT "userId" FROM czone
       UNION SELECT "userId" FROM gamepts
-      UNION SELECT "userId" FROM tkopts
     ),
     morningQualifying AS (
       SELECT "userId" FROM wheel

@@ -55,7 +55,7 @@ import { prisma as db } from '../prisma.js'
 import { getRedis } from './redis.js'
 import { encryptIp } from './ip-encrypt.js'
 import { getDailyWindowStart } from './centralTime.js'
-import { awardCappedGamePoints, COMBAT_POOL_GAME_NAMES } from './gamePoints.js'
+import { awardCappedGamePoints, matchAwardPoints, MATCH_AWARD_SHARE } from './gamePoints.js'
 
 /**
  * @param {object} spec
@@ -148,12 +148,12 @@ export function createDuelRuntime(spec) {
       }).catch(() => null),
       db.globalGameConfig.findUnique({
         where: { id: 'singleton' },
-        select: { tkoDailyPointLimit: true }
+        select: { dailyPointLimit: true }
       }).catch(() => null)
     ])
     configCache = {
       pointsPerWin: Math.max(0, Number(game?.pointsPerWin ?? 0)),
-      dailyCap: Math.max(0, Number(global?.tkoDailyPointLimit ?? 250)),
+      dailyCap: Math.max(0, Number(global?.dailyPointLimit ?? 250)),
       ...spec.clampConfig(spec.readConfig(game || {}))
     }
     configCachedAt = now
@@ -470,11 +470,13 @@ export function createDuelRuntime(spec) {
 
     const winnerUserId = winnerIdx === null ? null : match.players[winnerIdx]
     let awarded = 0
+    let awards = {}
     let suppressReason = null
 
     try {
       const result = await persistAndAward(match, { winnerUserId, endReason, whoLeftUserId })
       awarded = result.awarded
+      awards = result.awards || {}
       suppressReason = result.suppressReason
     } catch (err) {
       console.error(`[${spec.key}] failed to persist match:`, err)
@@ -487,7 +489,8 @@ export function createDuelRuntime(spec) {
         over: true,
         won,
         endReason,
-        pointsAwarded: won ? awarded : 0,
+        // spec.fullDailyAward pays both players; otherwise only the winner has an entry.
+        pointsAwarded: Number(awards[uid] ?? (won ? awarded : 0)),
         suppressReason: won ? suppressReason : null
       }
       for (const sid of match.sockets[i]) io.local.to(sid).emit(EV('matchEnd'), payload)
@@ -532,8 +535,12 @@ export function createDuelRuntime(spec) {
 
     // Decide suppression outside the transaction where we can, so the common "no award" case
     // never opens one.
+    // spec.fullDailyAward (Ed, Edd n Eddy RPS): a match played to the end pays BOTH players 100%
+    // of the daily games pool — win, lose or tie — instead of paying the winner pointsPerWin
+    // (MATCH_AWARD_SHARE in gamePoints.js). Every suppression below still applies to it.
+    const payBoth = !!spec.fullDailyAward && endReason === 'natural'
     let suppressReason = null
-    if (!winnerUserId || endReason === 'sweep') suppressReason = 'abandoned'
+    if (endReason === 'sweep' || (!winnerUserId && !payBoth)) suppressReason = 'abandoned'
     else if (endReason !== 'natural') suppressReason = 'forfeit'
     // A match against yourself pays nothing. The join handler already refuses your own room,
     // so this is unreachable today — it is here because it is the ONLY structural barrier if a
@@ -542,7 +549,7 @@ export function createDuelRuntime(spec) {
     // from not applying at all.
     else if (p1 === p2) suppressReason = 'self_match'
     else if (match.sameIp || match.sameVisitorId) suppressReason = 'same_device'
-    else if (cfg.pointsPerWin <= 0 || cfg.dailyCap <= 0) suppressReason = 'cap_exhausted'
+    else if ((!spec.fullDailyAward && cfg.pointsPerWin <= 0) || cfg.dailyCap <= 0) suppressReason = 'cap_exhausted'
 
     if (suppressReason) {
       await MATCH().create({ data: { ...row, pointsAwarded: 0, suppressReason } })
@@ -551,17 +558,24 @@ export function createDuelRuntime(spec) {
 
     const windowStart = getDailyWindowStart()
     let awarded = 0
+    const awards = {}
 
     await db.$transaction(async (tx) => {
       await MATCH(tx).create({ data: { ...row, pointsAwarded: 0 } })
 
       // resolveSocketUser caches the authenticated user for the socket's whole life and the
       // session JWT lives 30 days, so a ban landing mid-session is only visible here.
-      const winner = await tx.user.findUnique({
-        where: { id: winnerUserId },
-        select: { banned: true, active: true }
+      const payees = payBoth ? [p1, p2] : [winnerUserId]
+      const payeeRows = await tx.user.findMany({
+        where: { id: { in: payees } },
+        select: { id: true, banned: true, active: true }
       })
-      if (!winner || winner.banned || winner.active === false) {
+      // Sorted so the per-user award locks are always taken in the same order.
+      const eligible = payees.filter((id) => {
+        const u = payeeRows.find(r => r.id === id)
+        return u && !u.banned && u.active !== false
+      }).sort()
+      if (!eligible.length) {
         suppressReason = 'banned'
         await MATCH(tx).update({ where: { id: row.id }, data: { suppressReason } })
         return
@@ -623,17 +637,26 @@ export function createDuelRuntime(spec) {
       })
       if (claim.count !== 1) return
 
-      awarded = await awardCappedGamePoints(tx, {
-        userId: winnerUserId,
-        gameName: GAME_NAME,
-        poolGameNames: COMBAT_POOL_GAME_NAMES,
-        pointsPerWin: cfg.pointsPerWin,
-        cap: cfg.dailyCap,
-        method: POINTS_METHOD
-      })
+      const perPlayer = spec.fullDailyAward
+        ? matchAwardPoints(cfg.dailyCap, MATCH_AWARD_SHARE.PVP_FINISHED)
+        : cfg.pointsPerWin
+      let totalPaid = 0
+      for (const userId of eligible) {
+        awards[userId] = await awardCappedGamePoints(tx, {
+          userId,
+          gameName: GAME_NAME,
+          pointsPerWin: perPlayer,
+          cap: cfg.dailyCap,
+          method: POINTS_METHOD
+        })
+        totalPaid += awards[userId]
+      }
+      // The row has one pointsAwarded column: the winner's amount, or (a tie, or a winner whose
+      // pool was already full) the most either player was paid.
+      awarded = Number(awards[winnerUserId] || 0)
 
-      if (awarded > 0) {
-        await MATCH(tx).update({ where: { id: row.id }, data: { pointsAwarded: awarded } })
+      if (totalPaid > 0) {
+        await MATCH(tx).update({ where: { id: row.id }, data: { pointsAwarded: awarded || Math.max(...Object.values(awards)) } })
       } else {
         suppressReason = 'cap_exhausted'
         await MATCH(tx).update({
@@ -643,7 +666,7 @@ export function createDuelRuntime(spec) {
       }
     })
 
-    return { awarded, suppressReason }
+    return { awarded, awards, suppressReason }
   }
 
   /* ── Starting a match ───────────────────────────────────────────────────────────────── */
@@ -1046,10 +1069,5 @@ function assertSpec(spec) {
     if (typeof db[d]?.count !== 'function') {
       throw new Error(`[duelRuntime] pairScopeTables names an unknown table "${t}"`)
     }
-  }
-  if (!COMBAT_POOL_GAME_NAMES.includes(spec.gameName)) {
-    // Omitting a combat game from that constant charges its wins to BOTH daily pools: the full
-    // combat cap stays available AND the arcade games silently lose that much of their budget.
-    throw new Error(`[duelRuntime] ${spec.gameName} is missing from COMBAT_POOL_GAME_NAMES`)
   }
 }

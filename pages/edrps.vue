@@ -166,7 +166,7 @@
           <p v-else-if="endReason === 'forfeit'" class="rps-over-note">
             {{ won ? 'Your opponent left the match.' : 'You left the match.' }}
           </p>
-          <p v-else-if="won && pointsAwarded > 0" class="rps-over-note">
+          <p v-else-if="pointsAwarded > 0" class="rps-over-note">
             +{{ pointsAwarded }} points
           </p>
           <p v-else-if="won && suppressReason" class="rps-over-note">

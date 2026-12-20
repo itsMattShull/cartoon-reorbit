@@ -36,12 +36,8 @@
         <section v-if="activeTab === 'Global'" role="tabpanel" aria-label="Global Settings">
           <h2 class="text-sm font-semibold mb-3">Global Settings</h2>
           <div class="mb-6">
-            <label class="block text-xs font-medium text-gray-700">Daily Point Cap</label>
+            <label class="block text-xs font-medium text-gray-700">Daily Games Pool Cap (every game combined: arcade games + TKO + gToons Clash + OG gToons + Ed, Edd n Eddy RPS)</label>
             <input type="number" v-model.number="globalDailyPointLimit" class="border rounded-md px-2 py-1.5 text-sm w-full" />
-          </div>
-          <div class="mb-6">
-            <label class="block text-xs font-medium text-gray-700">Head-to-Head Daily Points Cap (TKO + gToons Clash + OG gToons + Ed, Edd n Eddy RPS)</label>
-            <input type="number" v-model.number="globalTkoDailyPointLimit" class="border rounded-md px-2 py-1.5 text-sm w-full" />
           </div>
           <button @click="saveGlobalConfig" :disabled="loadingGlobal" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50">
             <span v-if="!loadingGlobal">Save Global Settings</span>
@@ -589,8 +585,9 @@
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
             <div>
-              <label class="block text-xs font-medium text-gray-700">Points Per Win</label>
+              <label class="block text-xs font-medium text-gray-700">Points Per Win (not used)</label>
               <input type="number" v-model.number="clashPointsPerWin" class="border rounded-md px-2 py-1.5 text-sm w-full" />
+              <p class="text-xs text-gray-500 mt-1">Not used any more. A match played to the end pays a share of the Daily Games Pool Cap instead: 100% to both players against another player; against the computer, 100% for a win and 50% for a loss.</p>
             </div>
           </div>
           <button @click="saveClashConfig" :disabled="loadingClash" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50">
@@ -603,9 +600,9 @@
         <section v-if="activeTab === 'EdRps'" role="tabpanel" aria-label="Ed, Edd n Eddy RPS Settings">
           <h2 class="text-sm font-semibold mb-3">Ed, Edd n Eddy RPS Settings</h2>
           <p class="text-xs text-gray-500 mb-4">
-            Wins here draw from the same daily pool as TKO and gToons Clash, set on the Global
-            Settings tab. Only matches played to a natural finish pay out — forfeits, quits and
-            practice games against the Eds never do. Every value below is clamped again by the
+            Wins here draw from the daily games pool shared by every game, set on the Global
+            Settings tab. Only matches played to a natural finish pay out — forfeits and quits
+            never do. Every value below is clamped again by the
             game engine on read, so a bad number here cannot break a live match.
           </p>
 
@@ -621,9 +618,9 @@
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
             <div>
-              <label class="block text-xs font-medium text-gray-700">Points Per Win</label>
+              <label class="block text-xs font-medium text-gray-700">Points Per Win (not used)</label>
               <input type="number" v-model.number="edRpsPointsPerWin" class="border rounded-md px-2 py-1.5 text-sm w-full" />
-              <p class="text-xs text-gray-500 mt-1">Paid to the winner of a completed head-to-head match.</p>
+              <p class="text-xs text-gray-500 mt-1">Not used any more. A match played to the end pays a share of the Daily Games Pool Cap instead: 100% to both players against another player; against the computer, 100% for a win and 50% for a loss.</p>
             </div>
             <div>
               <label class="block text-xs font-medium text-gray-700">Round Timer (seconds)</label>
@@ -668,7 +665,7 @@
         <section v-if="activeTab === 'PokemonBattle'" role="tabpanel" aria-label="Pokemon Fire Water Grass Settings">
           <h2 class="text-base font-semibold mb-3">Pokemon: Fire, Water, Grass! Settings</h2>
           <p class="text-[11px] text-gray-500 mb-3">
-            Wins draw from the same daily pool as TKO, gToons Clash and Ed, Edd n Eddy RPS, set on
+            Wins draw from the daily games pool shared by every game, set on
             the Global Settings tab. Only head-to-head matches played to a natural finish pay out —
             forfeits, quits and single-player games never do. The per-pair daily limit is shared
             with Ed, Edd n Eddy RPS: two players cannot trade their quota in one game and then
@@ -820,11 +817,10 @@
           </div>
 
           <div class="mb-4 max-w-xs">
-            <label class="block text-xs font-medium text-gray-700">PvP Points Per Win</label>
+            <label class="block text-xs font-medium text-gray-700">PvP Points Per Win (not used)</label>
             <input type="number" min="0" v-model.number="ogGtoonsPointsPerWin" class="border rounded-md px-2 py-1.5 text-sm w-full" />
             <p class="text-[11px] text-gray-500 mt-1">
-              Paid to the winner of a PvP match played to a natural finish (not forfeits, ties, practice or tournament
-              games), from the same daily pool as TKO, gToons Clash and Ed, Edd n Eddy RPS.
+              Not used any more. A match played to the end pays a share of the Daily Games Pool Cap instead: 100% to both players against another player; against the computer, 100% for a win and 50% for a loss. Forfeits, timeouts and tournament games pay nothing.
             </p>
           </div>
 
@@ -2033,8 +2029,9 @@
             <h3 class="text-xs font-semibold mb-2">Settings</h3>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
               <div>
-                <label class="block text-xs font-medium text-gray-700">Points Per Win</label>
+                <label class="block text-xs font-medium text-gray-700">Points Per Win (not used)</label>
                 <input type="number" v-model.number="tkoPointsPerWin" min="0" class="border rounded-md px-2 py-1.5 text-sm w-full" />
+                <p class="text-xs text-gray-500 mt-1">Not used any more. A match played to the end pays a share of the Daily Games Pool Cap instead: 100% to both players against another player; against the computer, 100% for a win and 50% for a loss.</p>
               </div>
             </div>
             <button @click="saveTkoConfig" :disabled="loadingTkoConfig" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50">
@@ -2194,7 +2191,6 @@ function onTabsWheel(e) {
 
 // ── Settings state ────────────────────────────
 const globalDailyPointLimit = ref(100)
-const globalTkoDailyPointLimit = ref(250)
 const loadingGlobal         = ref(false)
 const leftCupPoints         = ref(0)
 const rightCupPoints        = ref(0)
@@ -2582,7 +2578,6 @@ function clearSelection() {
 async function loadSettings() {
   const g = await $fetch('/api/admin/global-config')
   globalDailyPointLimit.value = g.dailyPointLimit
-  globalTkoDailyPointLimit.value = g.tkoDailyPointLimit
   // Driven by gameTileSlots, so a game added there is loaded here automatically. The
   // hand-written version of this block is what silently broke blackjack, then fruitsamurai.
   for (const t of gameTileSlots) gameTileImages.value[t.slot] = g[t.column] || ''
@@ -3093,8 +3088,7 @@ async function saveGlobalConfig() {
     await $fetch('/api/admin/global-config', {
       method: 'POST',
       body: {
-        dailyPointLimit: globalDailyPointLimit.value,
-        tkoDailyPointLimit: globalTkoDailyPointLimit.value
+        dailyPointLimit: globalDailyPointLimit.value
       }
     })
     toastMessage.value = 'Global settings saved!'; toastType.value = 'success'

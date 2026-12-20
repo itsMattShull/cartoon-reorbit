@@ -4,7 +4,6 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
-import { COMBAT_POOL_GAME_NAMES } from '../server/utils/gamePoints.js'
 
 // "Play the Eds" — the server-authoritative bot opponent for Ed, Edd n Eddy RPS
 // (server/utils/edRpsAiMatch.js). These assertions exist because the design review that shaped
@@ -23,11 +22,12 @@ const code = (p) => read(p)
 
 const MODULE = 'server/utils/edRpsAiMatch.js'
 
-test('the AI match pays from the combat pool under the same gameName as PvP EdRps', () => {
-  assert.ok(COMBAT_POOL_GAME_NAMES.includes('EdRps'))
+test('the AI match pays from the daily games pool under the same gameName as PvP EdRps', () => {
   const src = code(MODULE)
   assert.ok(src.includes("gameName: 'EdRps'"), 'the AI award path names a different gameName than PvP EdRps')
-  assert.ok(src.includes('poolGameNames: COMBAT_POOL_GAME_NAMES'), 'the AI award path is not scoped to the combat pool')
+  // One daily games pool for every game (server/utils/gamePoints.js): no award path may scope the cap by game.
+  assert.ok(src.includes('awardMatchPoints(tx, {'), 'the AI award path does not go through the shared capped match award')
+  assert.ok(!src.includes('poolGameNames'), 'the AI award path scopes the daily cap to a subset of games')
   // Distinct from PvP's 'Game - Ed, Edd n Eddy RPS' so the admin points ledger can tell the two
   // apart, since this repo fully controls this award path (unlike TKO's).
   assert.ok(src.includes("method: 'Game - Ed, Edd n Eddy RPS (AI)'"), 'the AI award method label is missing or was renamed')
@@ -84,17 +84,18 @@ test('the bot never uses Math.random, and hands come from a CSPRNG', () => {
   assert.ok(src.includes('randomInt(3)'), 'the bot hand is no longer drawn with crypto.randomInt')
 })
 
-test('a loss, forfeit, or bot win is never a "won but suppressed" case', () => {
-  // Only a natural human win can end up with a non-null suppressReason. Anything else returns
-  // immediately with suppressReason: null — there was no win to suppress, so there is nothing
-  // for the client's SUPPRESS_COPY table to explain, and no path where a loss could accidentally
-  // fall through into the award transaction.
+test('a forfeit never reaches the award: only a win, or a loss played to the end, is paid', () => {
+  // Against the computer a win pays 100% of the daily games pool and a loss played to the end
+  // pays 50% (MATCH_AWARD_SHARE). A forfeit has no share, and returns before the award
+  // transaction with suppressReason: null — there is nothing for the client to explain.
   const src = code(MODULE)
-  const guardIdx = src.indexOf('if (!humanWon) {')
-  assert.notEqual(guardIdx, -1, 'the humanWon guard is gone')
+  assert.ok(src.includes('MATCH_AWARD_SHARE.BOT_WIN'), 'a win no longer pays the bot-win share')
+  assert.ok(src.includes("endReason === 'natural' ? MATCH_AWARD_SHARE.BOT_LOSS : 0"), 'a loss is no longer paid only when played to the end')
+  const guardIdx = src.indexOf('if (!(share > 0)) {')
+  assert.notEqual(guardIdx, -1, 'the no-share guard is gone')
   const claimIdx = src.indexOf('claim.count !== 1')
   assert.notEqual(claimIdx, -1, 'the award claim is gone')
-  assert.ok(guardIdx < claimIdx, 'the humanWon guard no longer runs before the award transaction')
+  assert.ok(guardIdx < claimIdx, 'the no-share guard no longer runs before the award transaction')
 })
 
 test('the award claim is a compare-and-set, same idempotency guard as PvP', () => {
@@ -105,8 +106,8 @@ test('the award claim is a compare-and-set, same idempotency guard as PvP', () =
 
 test('the AI award uses only the shared combat-pool cap, with no extra per-device clamp', () => {
   const src = code(MODULE)
-  assert.ok(src.includes('awardCappedGamePoints(tx'), 'the award call is gone')
-  assert.ok(src.includes('pointsPerWin: cfg.pointsPerWin'), 'the award no longer pays the configured pointsPerWin')
+  assert.ok(src.includes('awardMatchPoints(tx'), 'the award call is gone')
+  assert.ok(!src.includes('pointsPerWin: cfg.pointsPerWin'), 'the award pays a per-win amount again instead of a share of the daily games pool')
   assert.ok(src.includes('cap: cfg.dailyCap'), 'the award no longer uses the shared daily cap')
   assert.ok(!src.includes('clusterPointsUsed'), 'a per-IP/device cluster clamp crept back in; TKO and Clash have none')
 })
