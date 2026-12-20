@@ -1,17 +1,17 @@
 <template>
   <NuxtLayout name="newsite-template">
-    <div class="max-w-2xl mx-auto p-4 space-y-4">
+    <div class="max-w-3xl mx-auto p-3 space-y-3">
       <div v-if="!raid" class="bg-white rounded border p-4 text-sm text-gray-500">
         {{ raidSocket.lastError.value || 'Loading raid…' }}
       </div>
 
       <template v-else>
         <div
-          class="cr-card rounded border p-4 space-y-3"
+          class="cr-card rounded border p-2 space-y-1"
           :class="{ 'cr-result-flash-win': resultFlash === 'win', 'cr-result-flash-loss': resultFlash === 'loss' }"
         >
           <div class="flex items-center gap-3">
-            <div class="w-16 h-16 rounded border flex-shrink-0 overflow-hidden bg-gray-100 flex items-center justify-center">
+            <div class="w-10 h-10 rounded border flex-shrink-0 overflow-hidden bg-gray-100 flex items-center justify-center">
               <img v-if="raid.enemyImagePath" :src="raid.enemyImagePath" alt="" class="max-w-full max-h-full object-contain" />
               <span v-else class="text-gray-400 text-[10px]">No art</span>
             </div>
@@ -99,7 +99,7 @@
           </div>
 
           <!-- ── FORMING: roster + join countdown + lobby controls ───────────── -->
-          <div v-if="raid.status === 'FORMING'" class="space-y-3">
+          <div v-if="raid.status === 'FORMING'" class="space-y-2">
             <p class="text-sm text-gray-600">
               <template v-if="raid.leaderKeepOpen">The raid leader is keeping the lobby open.</template>
               <template v-else>Joining closes in <span class="font-semibold tabular-nums">{{ joinCountdown }}s</span></template>
@@ -199,7 +199,7 @@
           </div>
 
           <!-- ── IN_PROGRESS: live combat ─────────────────────────────────── -->
-          <div v-else-if="raid.status === 'IN_PROGRESS'" class="space-y-3">
+          <div v-else-if="raid.status === 'IN_PROGRESS'" class="space-y-2">
             <!-- ── Shake zone: everything that's allowed to jolt on a landed hit. The action
                  buttons below are rendered OUTSIDE this element (a sibling, not a descendant),
                  so the shake transform never moves them even by a few px. The round-reveal panel,
@@ -252,7 +252,7 @@
                 Hide allies
               </label>
 
-              <ul class="space-y-2">
+              <ul class="cr-fighter-grid">
                 <li v-for="p in visibleParticipants" :key="p.userId" class="cr-fighter-row text-xs relative">
                   <!-- Line 1: who (team colors + rank), their special charge, and their round status. -->
                   <div class="cr-fighter-line">
@@ -394,10 +394,10 @@
             <template v-if="myself && !myself.knockedOut">
               <p v-if="myself.hasActed" class="text-sm text-gray-500">Locked in — waiting on the rest of the party…</p>
               <div v-else class="grid grid-cols-2 gap-2">
-                <button type="button" class="px-2 py-2 text-xs font-semibold rounded-md bg-red-600 text-white hover:bg-red-700" @click="act('ATTACK_HIGH')">Attack High</button>
-                <button type="button" class="px-2 py-2 text-xs font-semibold rounded-md bg-red-600 text-white hover:bg-red-700" @click="act('ATTACK_LOW')">Attack Low</button>
-                <button type="button" class="px-2 py-2 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700" @click="act('BLOCK_HIGH')">Block High</button>
-                <button type="button" class="px-2 py-2 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700" @click="act('BLOCK_LOW')">Block Low</button>
+                <button type="button" class="px-2 py-1.5 text-xs font-semibold rounded-md bg-red-600 text-white hover:bg-red-700" @click="act('ATTACK_HIGH')">Attack High</button>
+                <button type="button" class="px-2 py-1.5 text-xs font-semibold rounded-md bg-red-600 text-white hover:bg-red-700" @click="act('ATTACK_LOW')">Attack Low</button>
+                <button type="button" class="px-2 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700" @click="act('BLOCK_HIGH')">Block High</button>
+                <button type="button" class="px-2 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700" @click="act('BLOCK_LOW')">Block Low</button>
               </div>
 
               <!-- ── My own special attack: dormant until charged, same button-stays-in-the-
@@ -1071,6 +1071,15 @@ onUnmounted(() => {
 .cr-team-chip { font-size: 11px; font-weight: 800; border-radius: 999px; padding: 2px 10px; }
 .cr-team-count { font-weight: 700; opacity: 0.85; }
 .cr-roster { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+/* Live-combat fighter list — same auto-fill grid shape as .cr-roster above (FORMING/RESOLVED's
+   roster), so an 8-player party wraps into multiple columns instead of stacking into one long
+   column. This is the single biggest contributor to IN_PROGRESS's height with a large party, since
+   .main-content is a fixed-height box on desktop (see layouts/newsite-template.vue) that this page
+   has to fit inside without scrolling. minmax(230px) keeps each row wide enough for the compact
+   fighter badge + charge/status text on line 1 and the HP bar + number on line 2 to never wrap
+   unpredictably (same concern .cr-hp-line's own comment already raises) — narrower viewports simply
+   fall back to a single column exactly like before this change. */
+.cr-fighter-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 4px 10px; }
 .cr-roster-open {
   display: flex; align-items: center; justify-content: center; min-height: 66px;
   border: 2px dashed #cbd5e1; border-radius: 10px; color: #94a3b8; font-size: 12px; font-weight: 700;
@@ -1084,7 +1093,7 @@ onUnmounted(() => {
 /* ── Shake zone (round counter, wind-up banner, roster, status badges) + its announcements
    overlay — see the template's own comment for why the action buttons are deliberately kept
    OUTSIDE this element, and why the overlay below is absolutely positioned rather than flowed. */
-.cr-shake-zone { position: relative; display: flex; flex-direction: column; gap: 12px; }
+.cr-shake-zone { position: relative; display: flex; flex-direction: column; gap: 5px; }
 .cr-announce-overlay {
   position: absolute;
   inset: 0;
@@ -1256,10 +1265,28 @@ onUnmounted(() => {
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
 }
-.cr-notice-zone { height: 56px; }
-.cr-windup-zone { height: 48px; }
-.cr-statusbadges-zone { height: 72px; display: flex; flex-direction: column; gap: 4px; }
-.cr-action-notice-zone { height: 44px; }
+.cr-notice-zone { height: 32px; }
+.cr-windup-zone { height: 54px; }
+/* Badges wrap into a row instead of stacking one-per-line (they're short pills, not sentences —
+   see .cr-status-badge below) so 1-2 badges costs one short row instead of a full column, with
+   room for a full 2nd row before the rare round all 4 fire at once needs its internal scroll
+   (same trade-off as this zone's own header comment). */
+.cr-statusbadges-zone { height: 56px; display: flex; flex-direction: row; flex-wrap: wrap; gap: 4px; align-content: flex-start; }
+.cr-action-notice-zone { height: 24px; }
+
+/* Below this, .main-content itself stops being the fixed-height box these heights are tuned
+   against (layouts/newsite-template.vue switches it to height:auto under its own matching
+   max-width:768px query, so the whole page scrolls normally instead) — there's no longer a fixed
+   ceiling these are fighting to stay under, so each zone can afford to be tall enough to show
+   every badge/line on its own row instead of relying on its internal scroll, which is easy to
+   miss on a touch screen. Still a fixed height (never `auto`) — the anti-shift guarantee these
+   zones exist for (see the comment above) matters just as much with a page that scrolls on its
+   own as with one that doesn't. */
+@media (max-width: 768px) {
+  .cr-notice-zone { height: 56px; }
+  .cr-windup-zone { height: 76px; }
+  .cr-statusbadges-zone { height: 116px; }
+}
 
 /* Taunt line — re-colored for the light card, same shape as components/CMoonBattlePopupHost.vue's
    cbp-taunt. */
@@ -1459,6 +1486,8 @@ onUnmounted(() => {
   padding: 4px 8px;
   border-radius: 6px;
   margin: 0;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .cr-status-good { background: #dcfce7; color: #166534; }
 .cr-status-bad { background: #fee2e2; color: #991b1b; }
@@ -1544,12 +1573,12 @@ onUnmounted(() => {
    comment for the fill/charge-latch rationale), re-colored for this page's light card UI rather
    than the solo popup's dark modal. --cr-special-fill (set inline via specialFillStyle) drives a
    bottom-up gradient fill so the meter visibly climbs with each consecutive hit. */
-.cr-special-wrap { position: relative; display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.cr-special-wrap { position: relative; display: flex; align-items: center; gap: 6px; margin-top: 4px; }
 .cr-special-btn {
   position: relative;
   flex: 1;
   overflow: hidden;
-  padding: 10px 12px;
+  padding: 8px 12px;
   border-radius: 8px;
   border: 2px solid #d4cfa0;
   background:
