@@ -19,7 +19,10 @@ for (const [label, path] of [
   test(`${label}: the battle card no longer uses an opaque bg-white, and is a translucent flat scrim instead (never backdrop-filter)`, () => {
     const src = read(path)
     assert.doesNotMatch(src, /class="cr-card bg-white/, `${label} should no longer pair cr-card with bg-white`)
-    assert.match(src, /class="cr-card rounded border p-4 space-y-3"/, `${label} should still carry cr-card plus its other utility classes`)
+    // The exact padding/gap utilities are allowed to drift (e.g. the raid page's own layout-density
+    // pass) — what this guards is that `cr-card` keeps pairing with `rounded border` and some
+    // padding/spacing utilities, never losing the class entirely.
+    assert.match(src, /class="cr-card rounded border p-\d+(?:\.\d+)? space-y-\d+(?:\.\d+)?"/, `${label} should still carry cr-card plus its other utility classes`)
     assert.match(src, /\.cr-card\s*\{\s*\n\s*background:\s*rgba\(255,\s*255,\s*255,\s*0\.86\);\s*\n\s*\}/, `${label} should define a translucent .cr-card background`)
     // backdrop-filter: blur() on an always-on-screen element behind a continuously-animating
     // backdrop recomposites every frame for the whole battle — see pages/blackjack.vue's

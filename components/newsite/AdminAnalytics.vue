@@ -59,7 +59,25 @@
 
       <!-- 3) Unique Logons -->
       <div>
-        <h2 class="text-sm font-semibold mb-1">Unique {{ groupLabel }} Logons</h2>
+        <h2 class="text-sm font-semibold mb-1 flex items-center gap-1">
+          {{ activeUsersTitle }}
+          <span class="relative inline-flex group">
+            <span
+              tabindex="0"
+              class="inline-flex items-center justify-center w-4 h-4 rounded-full border border-gray-500 text-gray-600 text-[10px] font-bold italic cursor-help select-none"
+              aria-label="How active users are counted"
+            >i</span>
+            <span
+              role="tooltip"
+              class="pointer-events-none absolute left-5 top-0 z-20 hidden group-hover:block group-focus-within:block w-64 rounded bg-gray-900 text-white text-[11px] font-normal not-italic leading-snug p-2 shadow-lg"
+            >
+              A user counts as active in a {{ groupUnit }} if they won points from any game
+              (point wins only, not stakes, buy-ins or refunds) or redeemed a code during
+              that {{ groupUnit }}. Each user is counted once per {{ groupUnit }}, no matter
+              how many times they played or redeemed.
+            </span>
+          </span>
+        </h2>
         <div class="chart-container"><canvas ref="uniqueCanvas"></canvas></div>
       </div>
 
@@ -354,6 +372,7 @@ const windowUnitPlurals = {
 const groupUnit = computed(() => groupUnits[groupBy.value] || 'day')
 const groupUnitLabel = computed(() => groupUnitLabels[groupBy.value] || 'Day')
 const groupLabel = computed(() => groupLabels[groupBy.value] || 'Daily')
+const activeUsersTitle = computed(() => `${groupLabel.value} Active Users`)
 const windowUnitPlural = computed(() => windowUnitPlurals[groupBy.value] || 'days')
 
 // Active Discord meta
@@ -593,7 +612,7 @@ const uniqueOptions = {
       ticks: { color: '#000' }
     },
     y: {
-      title: { color: '#000', display: true, text: 'Unique Logons' },
+      title: { color: '#000', display: true, text: 'Active Users' },
       min: 0,
       ticks: { color: '#000', callback: wholeTick },
       grace: '20%'

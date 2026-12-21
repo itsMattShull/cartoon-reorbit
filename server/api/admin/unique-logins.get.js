@@ -1,4 +1,6 @@
-// server/api/admin/activity-unique.get.js
+// server/api/admin/unique-logins.get.js
+// Active Users: distinct users per period who either won points from a game
+// (PointsLog increase with a "Game - ..." method) or redeemed a code (Claim).
 import { defineEventHandler, getRequestHeader, getQuery, createError } from 'h3'
 import { addDays, addWeeks, addMonths, subMonths, subYears, format, startOfWeek, startOfMonth } from 'date-fns'
 import { prisma } from '@/server/prisma'
@@ -35,7 +37,7 @@ export default defineEventHandler(async (event) => {
     : 'daily'
 
   // Cache check
-  const cacheKey = `admin:unique-logins:${timeframe}:${groupBy}`
+  const cacheKey = `admin:active-users:${timeframe}:${groupBy}`
   try {
     const hit = await redis.get(cacheKey)
     if (hit) return JSON.parse(hit)
@@ -46,25 +48,35 @@ export default defineEventHandler(async (event) => {
   const endDate = new Date(format(today, 'yyyy-MM-dd')) // strip time
   const endExclusive = addDays(endDate, 1) // [startDate, endExclusive)
 
-  // Fetch ONLY points logs in window
-  const pointsLogs = await prisma.pointsLog.findMany({
+  // Activity 1: points WON from any game (increases only; excludes stakes, buy-ins and refunds)
+  const gameWins = await prisma.pointsLog.findMany({
     where: {
       createdAt: { gte: startDate, lt: endExclusive },
-      OR: [
-        { method: null },
-        { method: { not: { startsWith: 'achievement:' } } }
-      ]
+      direction: 'increase',
+      points: { gt: 0 },
+      method: { startsWith: 'Game - ' },
+      NOT: { method: { endsWith: '(Refund)' } }
     },
-    select: { userId: true, createdAt: true },
-    orderBy: { createdAt: 'asc' }
+    select: { userId: true, createdAt: true }
   })
+
+  // Activity 2: code redemptions
+  const claims = await prisma.claim.findMany({
+    where: { claimedAt: { gte: startDate, lt: endExclusive } },
+    select: { userId: true, claimedAt: true }
+  })
+
+  const pointsLogs = [
+    ...gameWins,
+    ...claims.map(c => ({ userId: c.userId, createdAt: c.claimedAt }))
+  ]
 
   async function cacheAndReturn(result) {
     try { await redis.set(cacheKey, JSON.stringify(result), 'EX', CACHE_TTL_SECONDS) } catch {}
     return result
   }
 
-  // Per-period unique users with at least one pointsLog
+  // Per-period unique users with at least one qualifying activity
   if (groupBy === 'weekly') {
     const weekMap = new Map() // weekStart -> Set<userId>
     for (const r of pointsLogs) {
