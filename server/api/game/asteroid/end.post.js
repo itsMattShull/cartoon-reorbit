@@ -4,7 +4,6 @@ import { prisma } from '@/server/prisma'
 import { redis } from '@/server/utils/redis'
 import { replayAsteroidGame, MAX_INPUT_EVENTS } from '@/server/utils/asteroidEngine'
 import { seedFromHex } from '@/lib/asteroidSim'
-import { COMBAT_POOL_GAME_NAMES } from '@/server/utils/gamePoints'
 
 const LOCK_TTL_MS = 20_000
 
@@ -113,8 +112,7 @@ export default defineEventHandler(async (event) => {
           const agg = await tx.gamePointLog.aggregate({
             where: {
               userId,
-              createdAt: { gte: boundary },
-              OR: [{ gameName: null }, { gameName: { notIn: COMBAT_POOL_GAME_NAMES } }]
+              createdAt: { gte: boundary }
             },
             _sum: { points: true }
           })

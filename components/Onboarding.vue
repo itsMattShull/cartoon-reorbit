@@ -609,7 +609,6 @@ const items = computed(() => {
   const czonePoints = Number(cfg.czoneVisitPoints ?? 0)
   const czoneTotal = formatNumber(czoneVisits * czonePoints)
   const dailyPointLimit = formatNumber(cfg.dailyPointLimit)
-  const tkoDailyPointLimit = formatNumber(cfg.tkoDailyPointLimit)
   const winwheelMax = Number(cfg.winwheelMaxDailySpins ?? 0)
   const lottoCountRaw = Number(cfg.lottoCountPerDay ?? 0)
 
@@ -631,12 +630,7 @@ const items = computed(() => {
     {
       id: 'games',
       done: Boolean(st.gamePointsComplete),
-      text: `Play Winball or ReOrbit Memory to win up to ${dailyPointLimit} points.`
-    },
-    {
-      id: 'tko',
-      done: Boolean(st.tkoPointsComplete),
-      text: `Play TKO, OG gToons or Ed, Edd n Eddy RPS to win up to ${tkoDailyPointLimit} combined points.`
+      text: `Daily games pool: win up to ${dailyPointLimit} combined points. Finish one match of TKO, OG gToons or Ed, Edd n Eddy RPS against another player for all of it, or play Winball or ReOrbit Memory.`
     },
     {
       id: 'winwheel',

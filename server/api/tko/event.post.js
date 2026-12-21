@@ -2,7 +2,7 @@ import { defineEventHandler, readBody, createError } from 'h3'
 import { timingSafeEqual } from 'crypto'
 import { prisma } from '@/server/prisma'
 import { processAchievementsForUser } from '@/server/utils/achievements'
-import { awardCappedGamePoints, COMBAT_POOL_GAME_NAMES } from '@/server/utils/gamePoints'
+import { awardMatchPoints, MATCH_AWARD_SHARE } from '@/server/utils/gamePoints'
 
 function timingSafeStringEqual(a, b) {
   const bufA = Buffer.from(String(a ?? ''))
@@ -52,7 +52,7 @@ export default defineEventHandler(async (event) => {
   })
 
   const counted = !!outcome.counted
-  const pointsAwarded = await prisma.$transaction(async (tx) => {
+  const awards = await prisma.$transaction(async (tx) => {
     await tx.tkoRound.create({
       data: {
         eventId,
@@ -83,35 +83,51 @@ export default defineEventHandler(async (event) => {
       },
     })
 
-    if (!counted || !winnerUser?.id) return 0
+    if (!counted) return { winner: 0, loser: 0 }
 
-    const [tkoConfig, globalConfig] = await Promise.all([
-      tx.gameConfig.upsert({
-        where: { gameName: 'TKO' },
-        create: { gameName: 'TKO', pointsPerWin: 300 },
-        update: {},
-        select: { pointsPerWin: true }
-      }),
-      tx.globalGameConfig.findUnique({
-        where: { id: 'singleton' },
-        select: { tkoDailyPointLimit: true }
-      })
-    ])
-
-    return awardCappedGamePoints(tx, {
-      userId: winnerUser.id,
-      gameName: 'TKO',
-      poolGameNames: COMBAT_POOL_GAME_NAMES,
-      pointsPerWin: Number(tkoConfig?.pointsPerWin ?? 300),
-      cap: Number(globalConfig?.tkoDailyPointLimit ?? 250),
-      method: 'Game - TKO'
+    const globalConfig = await tx.globalGameConfig.findUnique({
+      where: { id: 'singleton' },
+      select: { dailyPointLimit: true }
     })
+    const cap = Number(globalConfig?.dailyPointLimit ?? 250)
+
+    // A counted round pays a share of the daily games pool (MATCH_AWARD_SHARE in
+    // server/utils/gamePoints.js), not a per-win amount:
+    //   • against another player: 100% to the winner AND to the loser, as long as the round was
+    //     played to the end (a disconnect or forfeit pays the loser nothing)
+    //   • a training round (against the computer): 100% for a win, 50% for a loss
+    const vsComputer = !!match.isTraining
+    const playedToEnd = !outcome.disconnect && !outcome.forfeit
+    const payees = []
+    if (winnerUser?.id) {
+      payees.push({ role: 'winner', userId: winnerUser.id, share: vsComputer ? MATCH_AWARD_SHARE.BOT_WIN : MATCH_AWARD_SHARE.PVP_FINISHED })
+    }
+    if (loserUser?.id && loserUser.id !== winnerUser?.id && playedToEnd) {
+      payees.push({ role: 'loser', userId: loserUser.id, share: vsComputer ? MATCH_AWARD_SHARE.BOT_LOSS : MATCH_AWARD_SHARE.PVP_FINISHED })
+    }
+    // Each award takes a per-user lock; always in the same order so two events can never deadlock.
+    payees.sort((a, b) => (a.userId < b.userId ? -1 : 1))
+
+    const paid = { winner: 0, loser: 0 }
+    for (const p of payees) {
+      paid[p.role] = await awardMatchPoints(tx, {
+        userId: p.userId,
+        gameName: 'TKO',
+        cap,
+        share: p.share,
+        method: 'Game - TKO'
+      })
+    }
+    return paid
   })
 
-  // Trigger achievement processing for the winner if they have a reorbit account
+  // Trigger achievement processing for whoever has a reorbit account and was paid or won
   if (winnerUser?.id) {
     processAchievementsForUser(winnerUser.id).catch(() => {})
   }
+  if (loserUser?.id && awards.loser > 0) {
+    processAchievementsForUser(loserUser.id).catch(() => {})
+  }
 
-  return { ok: true, pointsAwarded }
+  return { ok: true, pointsAwarded: awards.winner, loserPointsAwarded: awards.loser }
 })

@@ -23,7 +23,7 @@ import { dirname }        from 'node:path'
 import { fileURLToPath }  from 'node:url'
 import { randomUUID }     from 'crypto'
 import jwt                from 'jsonwebtoken'
-import { awardCappedGamePoints, COMBAT_POOL_GAME_NAMES } from './utils/gamePoints.js'
+import { awardMatchPoints, MATCH_AWARD_SHARE } from './utils/gamePoints.js'
 import { registerEdRps, startEdRpsSweep } from './utils/edRpsRuntime.js'
 import { registerEdRpsAi, startEdRpsAiSweep } from './utils/edRpsAiMatch.js'
 import { registerPokemonBattle, startPokemonBattleSweep } from './utils/pokemonBattleRuntime.js'
@@ -725,33 +725,54 @@ async function settleStakes(recordId, { outcome, winnerUserId, whoLeftUserId } =
   })
 }
 
-async function awardClashWinPoints(userId) {
-  let toGive = 0
+// Pays `share` of the daily games pool for a finished gToons Clash match (MATCH_AWARD_SHARE in
+// server/utils/gamePoints.js; the pool cap still applies). Never throws. Returns the points awarded.
+async function awardClashMatchPoints(userId, share) {
+  if (!userId || !(share > 0)) return 0
   try {
-    const [clashConfig, globalConfig] = await Promise.all([
-      db.gameConfig.findUnique({
-        where: { gameName: 'Clash' },
-        select: { pointsPerWin: true }
-      }),
-      db.globalGameConfig.findUnique({
-        where: { id: 'singleton' },
-        select: { tkoDailyPointLimit: true }
-      })
-    ])
-    if (!clashConfig || !globalConfig) return 0
-
-    toGive = await db.$transaction((tx) => awardCappedGamePoints(tx, {
+    const globalConfig = await db.globalGameConfig.findUnique({
+      where: { id: 'singleton' },
+      select: { dailyPointLimit: true }
+    })
+    if (!globalConfig) return 0
+    return await db.$transaction((tx) => awardMatchPoints(tx, {
       userId,
       gameName: 'Clash',
-      poolGameNames: COMBAT_POOL_GAME_NAMES,
-      pointsPerWin: clashConfig.pointsPerWin,
-      cap: globalConfig.tkoDailyPointLimit,
+      cap: globalConfig.dailyPointLimit,
+      share,
       method: 'Game - gToons Clash'
     }))
   } catch (e) {
-    console.error('Failed to award PvP Clash points:', e)
+    console.error('Failed to award Clash points:', e)
+    return 0
   }
-  return toGive
+}
+
+// OG gToons practice (against the computer) played to a natural finish: a win pays 100% of the
+// daily games pool, a loss or tie pays 50%. Wraps the practice result recorder so the practice
+// module itself stays free of any points code; ogGtoonsPractice.js only calls this for a natural
+// finish, and only once per match. Never throws.
+async function recordPracticeResultAndPay(result) {
+  const saved = await recordPracticeResult(result)
+  if (!saved || !result?.userId) return saved
+  try {
+    const globalConfig = await db.globalGameConfig.findUnique({
+      where: { id: 'singleton' },
+      select: { dailyPointLimit: true }
+    })
+    if (globalConfig) {
+      await db.$transaction((tx) => awardMatchPoints(tx, {
+        userId: result.userId,
+        gameName: 'OgGtoons',
+        cap: globalConfig.dailyPointLimit,
+        share: result.outcome === 'PLAYER_WIN' ? MATCH_AWARD_SHARE.BOT_WIN : MATCH_AWARD_SHARE.BOT_LOSS,
+        method: 'Game - gToons (Practice)'
+      }))
+    }
+  } catch (e) {
+    console.error('Failed to award gToons practice points:', e)
+  }
+  return saved
 }
 
 function aiChooseSelections(battle) {
@@ -804,39 +825,13 @@ async function endMatch(io, match, result) {
   const { winner, playerLanesWon, aiLanesWon } = result;
   let toGive = 0;
 
-  if (winner === 'player') {
-    try {
-      const userId = match.playerUserId;
-
-      // 1) Load Clash config (pointsPerWin) and the shared TKO/Clash daily cap
-      const [clashConfig, globalConfig] = await Promise.all([
-        db.gameConfig.findUnique({
-          where: { gameName: 'Clash' },
-          select: { pointsPerWin: true }
-        }),
-        db.globalGameConfig.findUnique({
-          where: { id: 'singleton' },
-          select: { tkoDailyPointLimit: true }
-        })
-      ]);
-
-      if (clashConfig && globalConfig) {
-        // Sum cap usage and award atomically (with a per-user advisory lock)
-        // to prevent TOCTOU races where concurrent match completions, or a
-        // concurrent TKO award, both pass the cap check.
-        toGive = await db.$transaction((tx) => awardCappedGamePoints(tx, {
-          userId,
-          gameName: 'Clash',
-          poolGameNames: COMBAT_POOL_GAME_NAMES,
-          pointsPerWin: clashConfig.pointsPerWin,
-          cap: globalConfig.tkoDailyPointLimit,
-          method: 'Game - gToons Clash'
-        }));
-      }
-    } catch (err) {
-      console.error('Failed to award Clash points:', err);
-    }
-  }
+  // Against the computer: a win pays 100% of the daily games pool; a loss or tie played to the
+  // end pays 50%. Running out the selection timer is a forfeit and pays nothing, and neither
+  // does an incomplete match.
+  const share = winner === 'player'
+    ? MATCH_AWARD_SHARE.BOT_WIN
+    : ((winner === 'ai' || winner === 'tie') && !result.forfeit ? MATCH_AWARD_SHARE.BOT_LOSS : 0);
+  toGive = await awardClashMatchPoints(match.playerUserId, share);
 
   // 9) Mark the game record ended
   await db.clashGame.update({
@@ -871,7 +866,7 @@ function startSelectTimer(io, match) {
     if (now >= match.selectDeadline) {
       clearInterval(match.timer)
       match.timer = null
-      endMatch(io, match, { winner: 'ai', playerLanesWon: 0, aiLanesWon: 0 })
+      endMatch(io, match, { winner: 'ai', playerLanesWon: 0, aiLanesWon: 0, forfeit: true })
       return
     }
     match.battle.tick(now)
@@ -1279,8 +1274,10 @@ function startPvpTimer(io, roomId) {
             outcome:      'player'       // keep your outcome mapping as-is
           }
         });
+        // The other player ran out the clock, so this match was not played to the end: only the
+        // player who stayed is paid.
         if (winnerUserId) {
-          awarded = await awardClashWinPoints(winnerUserId);
+          awarded = await awardClashMatchPoints(winnerUserId, MATCH_AWARD_SHARE.PVP_FINISHED);
         }
         // 👇 NEW: settle the pot for the winner
         const { payouts } = await settleStakes(match.recordId, {
@@ -1344,6 +1341,7 @@ function startPvpTimer(io, roomId) {
       const p1Id = Object.entries(match.userSide).find(([, side]) => side === 'player')?.[0] || null;
       const p2Id = Object.entries(match.userSide).find(([, side]) => side === 'ai')?.[0] || null;
       const outcome = raw.winner; // 'player' | 'ai' | 'tie'
+      const matchPoints = {};
       const winnerUserId = outcome === 'player' ? p1Id : outcome === 'ai' ? p2Id : null;
 
       let awarded = 0;
@@ -1358,9 +1356,12 @@ function startPvpTimer(io, roomId) {
           }
         });
 
-        if (winnerUserId) {
-          awarded = await awardClashWinPoints(winnerUserId);
+        // Played to the end against another player: both players get 100% of the daily games
+        // pool — win, lose or tie.
+        for (const uid of [p1Id, p2Id]) {
+          if (uid) matchPoints[uid] = await awardClashMatchPoints(uid, MATCH_AWARD_SHARE.PVP_FINISHED);
         }
+        awarded = Number(matchPoints[winnerUserId] || 0);
 
         // 👇 NEW: settle pot (winner gets pot; tie returns each stake)
         const { payouts } = await settleStakes(match.recordId, {
@@ -1388,7 +1389,7 @@ function startPvpTimer(io, roomId) {
           winner,
           playerLanesWon: youLanes,
           aiLanesWon:     oppLanes,
-          pointsAwarded:  (s.data.userId === winnerUserId ? awarded : 0),
+          pointsAwarded:  Number(matchPoints[s.data.userId] || 0),
           // 👇 NEW
           stakeAwarded:   Number(stakePayouts[s.data.userId] || 0)
         });
@@ -1518,7 +1519,7 @@ io.on('connection', socket => {
   // reads the shared socket.data.roomId.
   registerEdRps(io, socket, resolveSocketUser)
 
-  // "Play the Eds" — a bot opponent, paid from the same combat pool as the PvP match above but
+  // "Play the Eds" — a bot opponent, paid from the same daily games pool as the PvP match above but
   // deliberately its own module and its own socket.data key (edRpsAiUserId): see
   // server/utils/edRpsAiMatch.js for why this never shares duelRuntime's room/join machinery.
   registerEdRpsAi(io, socket, resolveSocketUser)
@@ -1534,7 +1535,7 @@ io.on('connection', socket => {
   registerOgGtoons(io, socket, resolveSocketUser)
   // Practice vs. a bot — separate module on purpose (never touches PvP's queue, stakes or
   // persistence); see the header of server/utils/ogGtoonsPractice.js.
-  registerOgGtoonsPractice(io, socket, resolveSocketUser, { recordResult: recordPracticeResult })
+  registerOgGtoonsPractice(io, socket, resolveSocketUser, { recordResult: recordPracticeResultAndPay })
   // The guided, scripted tutorial match — also its own module (never touches PvP or points); see
   // the header of server/utils/ogGtoonsTutorial.js.
   registerOgGtoonsTutorial(io, socket, resolveSocketUser)

@@ -3,7 +3,6 @@
 import { DateTime } from 'luxon'
 import { prisma } from '@/server/prisma'
 import { getDailyWindowStart } from '@/server/utils/centralTime'
-import { COMBAT_POOL_GAME_NAMES } from '@/server/utils/gamePoints'
 import { DEFAULTS, CHOICES_MIN, CHOICES_MAX, scoreCadence, MIN_ANSWER_INTERVAL_MS } from '@/server/utils/guessCtoonEngine'
 
 const GAME_NAME = 'GuessCtoon'
@@ -152,8 +151,7 @@ async function awardPoints (userId, pointsPerGame) {
       const agg = await tx.gamePointLog.aggregate({
         where: {
           userId,
-          createdAt: { gte: boundary },
-          OR: [{ gameName: null }, { gameName: { notIn: COMBAT_POOL_GAME_NAMES } }]
+          createdAt: { gte: boundary }
         },
         _sum: { points: true }
       })

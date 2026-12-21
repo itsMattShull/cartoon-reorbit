@@ -16,19 +16,22 @@ const fn = socket.slice(
 
 test('awardCMoonWinPoints is fire-and-forgotten from endMatch after emitToPlayers, gated on a successful save, same as awardPvpPack', () => {
   const end = socket.slice(socket.indexOf('async function endMatch'), socket.indexOf('/* ── Leaving / disconnect'))
-  assert.match(end, /const pointsAwarded = saved \? await awardWinPoints\(match, params\) : 0/)
+  assert.match(end, /const matchPoints = saved \? await awardFinishedMatchPoints\(match, params\) : \{\}/)
   assert.match(end, /if \(saved\) awardCMoonWinPoints\(match, params\)\.catch\(/)
-  const i1 = end.indexOf('const pointsAwarded = saved ? await awardWinPoints')
+  const i1 = end.indexOf('const matchPoints = saved ? await awardFinishedMatchPoints')
   const i2 = end.indexOf('emitToPlayers')
   const i3 = end.indexOf('if (saved) awardCMoonWinPoints')
   assert.ok(i1 !== -1 && i2 !== -1 && i3 !== -1 && i1 < i2 && i2 < i3, 'the cMoon-points award is fired after the player-facing matchEnd emit, not blocking it')
 })
 
-test('awardCMoonWinPoints uses the exact same natural-finish, non-tie, non-tournament gate as awardWinPoints', () => {
-  const awardWinPoints = socket.slice(socket.indexOf('async function awardWinPoints'), socket.indexOf('async function awardCMoonWinPoints'))
+test('awardCMoonWinPoints keeps its natural-finish, non-tie, non-tournament winner-only gate', () => {
+  // The regular daily-pool points now go to BOTH players of a finished match
+  // (awardFinishedMatchPoints); the cMoon points are still a winner-only award.
   const gate = /if \(!params\.winnerUserId \|\| params\.outcome === 'TIE' \|\| params\.outcome === 'INCOMPLETE'\) return[^\n]*\n\s*if \(params\.endReason !== 'natural' \|\| match\.tournament\) return/
-  assert.match(awardWinPoints, gate)
   assert.match(fn, gate)
+  const both = socket.slice(socket.indexOf('async function awardFinishedMatchPoints'), socket.indexOf('async function awardCMoonWinPoints'))
+  assert.match(both, /if \(params\.endReason !== 'natural' \|\| params\.outcome === 'INCOMPLETE' \|\| match\.tournament\) return awards/)
+  assert.match(both, /for \(const userId of new Set\(match\.players\)\)/)
 })
 
 test('awardCMoonWinPoints reads the admin-configured points amount and the winner\'s own cMoon, awarding nothing for either a 0 amount or a non-cMoon-member winner', () => {

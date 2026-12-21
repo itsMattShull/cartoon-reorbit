@@ -2366,6 +2366,8 @@ model GameConfig {
 model GlobalGameConfig {
   id                             String  @id @default(uuid())
   dailyPointLimit                Int     @default(100)
+  // RETIRED, unused: the head-to-head games now draw from the single daily games pool capped by
+  // dailyPointLimit (server/utils/gamePoints.js). Column kept so no data is dropped.
   tkoDailyPointLimit             Int     @default(250)
   dailyLoginPoints               Int     @default(500)
   dailyNewUserPoints             Int     @default(1000)

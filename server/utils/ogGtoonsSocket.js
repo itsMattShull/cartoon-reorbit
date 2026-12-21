@@ -57,7 +57,7 @@ import { enqueueOgTournamentJob } from './queues.js'
 import { createMatchQueue } from './ogGtoonsQueue.js'
 import { registerOgGtoonsTournament } from './ogGtoonsTournamentSocket.js'
 import { registerOgGtoonsAsync, startAsyncReconcile } from './ogGtoonsAsyncSocket.js'
-import { awardCappedGamePoints, COMBAT_POOL_GAME_NAMES } from './gamePoints.js'
+import { awardMatchPoints, MATCH_AWARD_SHARE } from './gamePoints.js'
 import { recomputeCMoonPointsForUsers } from '../cron/cmoon-points-aggregate.js'
 import { announceOgGtoonsQueueJoin } from './discord.js'
 
@@ -495,38 +495,38 @@ async function persistAndSettle(match, { outcome, winnerUserId, player1Score, pl
 }
 
 /**
- * Pays the winner of a PvP match the configured points-per-win out of the shared daily combat pool,
- * exactly like gToons Clash did. Only a match played to a natural finish pays (no forfeits, ties or
- * timeouts), and tournament games never do — they have their own prizes. Never throws: a points bug
- * must not cost anyone a match result. Returns the points actually awarded.
+ * Pays BOTH players of a PvP match played to a natural finish 100% of the daily games pool — win,
+ * lose or tie (MATCH_AWARD_SHARE in gamePoints.js; the pool cap still applies to each player).
+ * A forfeit or timeout is not "played to the end" and pays nobody, and tournament games never pay —
+ * they have their own prizes. Never throws: a points bug must not cost anyone a match result.
+ * Returns { [userId]: points actually awarded }.
  */
-async function awardWinPoints(match, params) {
-  if (!params.winnerUserId || params.outcome === 'TIE' || params.outcome === 'INCOMPLETE') return 0
-  if (params.endReason !== 'natural' || match.tournament) return 0
+async function awardFinishedMatchPoints(match, params) {
+  const awards = {}
+  if (params.endReason !== 'natural' || params.outcome === 'INCOMPLETE' || match.tournament) return awards
   try {
-    const [cfg, globalCfg] = await Promise.all([
-      db.gameConfig.findUnique({ where: { gameName: 'OgGtoons' }, select: { pointsPerWin: true } }),
-      db.globalGameConfig.findUnique({ where: { id: 'singleton' }, select: { tkoDailyPointLimit: true } })
-    ])
-    if (!cfg || !globalCfg) return 0
-    return await db.$transaction(tx => awardCappedGamePoints(tx, {
-      userId: params.winnerUserId,
-      gameName: 'OgGtoons',
-      poolGameNames: COMBAT_POOL_GAME_NAMES,
-      pointsPerWin: cfg.pointsPerWin,
-      cap: globalCfg.tkoDailyPointLimit,
-      method: 'Game - gToons'
-    }))
+    const globalCfg = await db.globalGameConfig.findUnique({ where: { id: 'singleton' }, select: { dailyPointLimit: true } })
+    if (!globalCfg) return awards
+    for (const userId of new Set(match.players)) {
+      if (!userId) continue
+      awards[userId] = await db.$transaction(tx => awardMatchPoints(tx, {
+        userId,
+        gameName: 'OgGtoons',
+        cap: globalCfg.dailyPointLimit,
+        share: MATCH_AWARD_SHARE.PVP_FINISHED,
+        method: 'Game - gToons'
+      }))
+    }
   } catch (err) {
-    console.error('[ogGtoons] win points failed:', err?.message || err)
-    return 0
+    console.error('[ogGtoons] match points failed:', err?.message || err)
   }
+  return awards
 }
 
 /**
  * Pays the winner of a PvP match a flat amount of CMOON points — a separate currency from the
- * regular points awardWinPoints above pays, see GlobalGameConfig.cMoonOgGtoonsWinPoints's own
- * schema comment. Same gate as awardWinPoints: only a match played to a natural finish against
+ * regular points awardFinishedMatchPoints above pays, see GlobalGameConfig.cMoonOgGtoonsWinPoints's own
+ * schema comment. Same gate as awardFinishedMatchPoints: only a match played to a natural finish against
  * another real player pays (no forfeits/ties/timeouts), and tournament games never do. Awarded
  * LIVE, the full configured amount every time — never divided down for a daily/weekly cadence,
  * since this is a one-off per-event award, not a snapshot-based entitlement like HIGH_SCORE/TOP10
@@ -618,17 +618,17 @@ async function endMatch(io, match, params) {
     logAbnormalEnd(match, 'This tournament match was decided, so the game was ended.')
   }
   const saved = await persistFinishedGame(match, params)
-  // Daily-pool win points (same shared cap as TKO / Clash / RPS). Only after the match is safely
+  // Daily-pool match points for both players (same shared cap as every other game). Only after the match is safely
   // saved — and, unlike the cMoon-points award below, its own RETURN VALUE feeds the matchEnd
   // payload right below, so this one genuinely has to be awaited before that emit.
-  const pointsAwarded = saved ? await awardWinPoints(match, params) : 0
+  const matchPoints = saved ? await awardFinishedMatchPoints(match, params) : {}
 
   emitToPlayers(io, match, EV('matchEnd'), (uid, i) => ({
     ...publicMatchView(match, uid),
     over: true,
     outcome: params.outcome,
     won: params.winnerUserId === uid,
-    pointsAwarded: params.winnerUserId === uid ? pointsAwarded : 0,
+    pointsAwarded: Number(matchPoints[uid] || 0),
     endReason: params.endReason,
     player1Score: params.player1Score,
     player2Score: params.player2Score,
@@ -641,7 +641,7 @@ async function endMatch(io, match, params) {
   // never waits on it, and a reward bug can never cost a match record. The winner hears about it in a separate event.
   if (saved) awardPvpPack(io, match).catch(err => console.error('[ogGtoons] pack reward failed:', err?.message || err))
   // Same "after matchEnd, never block the result screen" reasoning as awardPvpPack just above —
-  // unlike awardWinPoints, nothing here feeds the emitted payload, it's pure bookkeeping the
+  // unlike awardFinishedMatchPoints, nothing here feeds the emitted payload, it's pure bookkeeping the
   // players never see a return value from. awardCMoonWinPoints already never throws on its own
   // (internal try/catch), so this .catch is defense in depth, not a real safety net.
   if (saved) awardCMoonWinPoints(match, params).catch(() => {})
