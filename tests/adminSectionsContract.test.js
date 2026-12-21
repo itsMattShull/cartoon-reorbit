@@ -127,6 +127,9 @@ test('old /admin redirects never shadow the console, which now lives at /admin',
   assert.ok(Object.keys(OLD_ADMIN_REDIRECTS).length > 0)
   for (const [from, to] of Object.entries(OLD_ADMIN_REDIRECTS)) {
     assert.notEqual(from, to, `${from} redirects to itself`)
+    // Nitro matches routeRules case-insensitively, so a case-only difference still loops.
+    assert.notEqual(from.toLowerCase().replace(/\/\*\*$/, ''), to.toLowerCase().replace(/\/\*\*$/, ''),
+      `${from} redirects to itself (differs only by case)`)
     const oldName = from.slice('/admin/'.length).replace(/\/\*\*$/, '')
     assert.equal(resolveAdminRoute([oldName]), null, `${from} shadows a console section`)
   }

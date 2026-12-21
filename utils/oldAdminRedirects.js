@@ -74,14 +74,19 @@ const CONSOLE = '/admin'
 
 // An old name the console itself now answers to must not redirect (it would shadow the
 // section, or loop when old and new names match).
-const isConsoleSection = (name) => Boolean(resolveAdminRoute([name]))
+//
+// Nitro matches routeRules case-insensitively, so a lowercase legacy name that only differs
+// from its section key by case (/admin/holidayevents -> /admin/holidayEvents) matches the
+// real console URL and redirects to itself forever. Treat those as console sections too.
+const isConsoleSection = (name, key) =>
+  Boolean(resolveAdminRoute([name])) || (key !== undefined && name.toLowerCase() === key.toLowerCase())
 
 export const OLD_ADMIN_REDIRECTS = {
   ...Object.fromEntries(Object.entries(STATIC)
-    .filter(([old]) => !isConsoleSection(old))
+    .filter(([old, key]) => !isConsoleSection(old, key))
     .map(([old, key]) => [`/admin/${old}`, `${CONSOLE}/${key}`])),
   ...Object.fromEntries(Object.entries(WITH_PARAM)
-    .filter(([old]) => !isConsoleSection(old))
+    .filter(([old, key]) => !isConsoleSection(old, key))
     .map(([old, key]) => [`/admin/${old}/**`, `${CONSOLE}/${key}/**`]))
 }
 
