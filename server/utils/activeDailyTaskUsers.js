@@ -13,7 +13,6 @@
 // trailing week and OR'd across tasks, instead of only "today" per task.
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/server/prisma'
-import { COMBAT_POOL_GAME_NAMES } from './gamePoints'
 
 const WINDOW = Prisma.sql`NOW() - INTERVAL '7 days'`
 
@@ -34,14 +33,13 @@ export async function activeDailyTaskUsersFragment() {
   const [globalConfig, winwheelConfig, lottoSettings] = await Promise.all([
     prisma.globalGameConfig.findUnique({
       where: { id: 'singleton' },
-      select: { dailyPointLimit: true, tkoDailyPointLimit: true, czoneVisitMaxPerDay: true }
+      select: { dailyPointLimit: true, czoneVisitMaxPerDay: true }
     }),
     prisma.gameConfig.findUnique({ where: { gameName: 'Winwheel' }, select: { maxDailySpins: true } }),
     prisma.lottoSettings.findUnique({ where: { id: 'lotto' }, select: { countPerDay: true } })
   ])
 
   const dailyPointLimit = Number(globalConfig?.dailyPointLimit ?? 250)
-  const tkoDailyPointLimit = Number(globalConfig?.tkoDailyPointLimit ?? 250)
   const czoneVisitMaxPerDay = Number(globalConfig?.czoneVisitMaxPerDay ?? 10)
   const winwheelMaxDailySpins = Number(winwheelConfig?.maxDailySpins ?? 0)
   // -1 means "unlimited" (never a completable "task"), same guard as onboarding/daily.get.js.
@@ -65,17 +63,8 @@ export async function activeDailyTaskUsersFragment() {
       SELECT "userId", ${EIGHT_PM_BUCKET} AS bucket, SUM("points") AS total
         FROM "GamePointLog"
        WHERE "createdAt" >= ${WINDOW}
-         AND ("gameName" IS NULL OR "gameName" NOT IN (${Prisma.join(COMBAT_POOL_GAME_NAMES)}))
        GROUP BY "userId", bucket
     ) t WHERE ${dailyPointLimit} > 0 AND total >= ${dailyPointLimit}
-    UNION
-    SELECT "userId" FROM (
-      SELECT "userId", ${EIGHT_PM_BUCKET} AS bucket, SUM("points") AS total
-        FROM "GamePointLog"
-       WHERE "createdAt" >= ${WINDOW}
-         AND "gameName" IN (${Prisma.join(COMBAT_POOL_GAME_NAMES)})
-       GROUP BY "userId", bucket
-    ) t WHERE ${tkoDailyPointLimit} > 0 AND total >= ${tkoDailyPointLimit}
     UNION
     SELECT "userId" FROM (
       SELECT "userId", ${EIGHT_AM_BUCKET} AS bucket, COUNT(*) AS cnt

@@ -1,7 +1,7 @@
 // server/utils/edRpsAiMatch.js
 //
 // "Play the Eds" — a server-authoritative single-player match against a bot opponent, paid from
-// the same combat pool as PvP Ed, Edd n Eddy RPS. Replaces the old client-only CPU mode, which
+// the same daily games pool as PvP Ed, Edd n Eddy RPS. Replaces the old client-only CPU mode, which
 // never reached the server at all and could never pay points by construction.
 //
 // ── Why this is not a branch inside server/utils/duelRuntime.js ───────────────────────────────
@@ -24,7 +24,7 @@
 // convention.
 //
 // ── Points cap ────────────────────────────────────────────────────────────────────────────────
-// Paid through awardCappedGamePoints against the shared combat pool (TKO + gToons Clash + Ed Edd
+// Paid through awardCappedGamePoints against the daily games pool every game shares (arcade + TKO + gToons Clash + Ed Edd
 // n Eddy RPS), exactly like TKO and Clash's PvE paths: once a player has been paid the daily cap
 // across those games they earn nothing more from any of them until the daily window resets. There
 // is deliberately no extra per-IP / per-device clamp on top of that. It counted every account
@@ -34,7 +34,7 @@
 import { randomInt, randomUUID } from 'crypto'
 import { prisma as db } from '../prisma.js'
 import { encryptIp } from './ip-encrypt.js'
-import { awardCappedGamePoints, COMBAT_POOL_GAME_NAMES } from './gamePoints.js'
+import { awardMatchPoints, MATCH_AWARD_SHARE } from './gamePoints.js'
 import { hasLiveEdRpsMatch } from './edRpsRuntime.js'
 // `#lib/...` (package.json "imports", not a relative path) — same Nitro
 // dev-bundler relative-depth bug as server/utils/asteroidEngine.js's import
@@ -84,7 +84,7 @@ async function loadConfig() {
       where: { gameName: 'EdRps' },
       select: { pointsPerWin: true, edRpsRoundSeconds: true, edRpsWinsNeeded: true, edRpsMaxRounds: true }
     }).catch(() => null),
-    db.globalGameConfig.findUnique({ where: { id: 'singleton' }, select: { tkoDailyPointLimit: true } }).catch(() => null)
+    db.globalGameConfig.findUnique({ where: { id: 'singleton' }, select: { dailyPointLimit: true } }).catch(() => null)
   ])
   const clamped = clampConfig({
     roundSeconds: game?.edRpsRoundSeconds,
@@ -93,7 +93,7 @@ async function loadConfig() {
   })
   configCache = {
     pointsPerWin: Math.max(0, Number(game?.pointsPerWin ?? 0)),
-    dailyCap: Math.max(0, Number(global?.tkoDailyPointLimit ?? 250)),
+    dailyCap: Math.max(0, Number(global?.dailyPointLimit ?? 250)),
     roundSeconds: clamped.roundSeconds,
     winsNeeded: clamped.winsNeeded,
     maxRounds: clamped.maxRounds
@@ -327,12 +327,17 @@ async function persistAndAwardAiMatch(match, { endReason, humanWon }) {
     endedAt: new Date()
   }
 
-  if (!humanWon) {
+  // Against the computer: a win pays 100% of the daily games pool, a loss played to the end pays
+  // 50%, and a forfeit pays nothing (MATCH_AWARD_SHARE in gamePoints.js).
+  const share = humanWon
+    ? MATCH_AWARD_SHARE.BOT_WIN
+    : (endReason === 'natural' ? MATCH_AWARD_SHARE.BOT_LOSS : 0)
+  if (!(share > 0)) {
     await db.edRpsMatch.create({ data: { ...row, pointsAwarded: 0 } })
     return { awarded: 0, suppressReason: null }
   }
 
-  if (cfg.pointsPerWin <= 0 || cfg.dailyCap <= 0) {
+  if (cfg.dailyCap <= 0) {
     await db.edRpsMatch.create({ data: { ...row, pointsAwarded: 0, suppressReason: 'cap_exhausted' } })
     return { awarded: 0, suppressReason: 'cap_exhausted' }
   }
@@ -361,12 +366,11 @@ async function persistAndAwardAiMatch(match, { endReason, humanWon }) {
     })
     if (claim.count !== 1) return
 
-    awarded = await awardCappedGamePoints(tx, {
+    awarded = await awardMatchPoints(tx, {
       userId: match.userId,
       gameName: 'EdRps',
-      poolGameNames: COMBAT_POOL_GAME_NAMES,
-      pointsPerWin: cfg.pointsPerWin,
       cap: cfg.dailyCap,
+      share,
       method: 'Game - Ed, Edd n Eddy RPS (AI)'
     })
 
@@ -407,7 +411,7 @@ async function endMatch(io, match, { endReason, humanWon }) {
     over: true,
     won: !!humanWon,
     endReason,
-    pointsAwarded: humanWon ? awarded : 0,
+    pointsAwarded: awarded,
     suppressReason: humanWon ? suppressReason : null
   })
 

@@ -94,10 +94,9 @@ async function mkStreakUser(dailyStreakCount = 0) {
 async function completeEveningTasksOnly(userId) {
   const evening = new Date(boundary.getTime() - 60_000)
   const [g] = await Promise.all([
-    prisma.globalGameConfig.findUnique({ where: { id: 'singleton' }, select: { dailyPointLimit: true, tkoDailyPointLimit: true, czoneVisitMaxPerDay: true } })
+    prisma.globalGameConfig.findUnique({ where: { id: 'singleton' }, select: { dailyPointLimit: true, czoneVisitMaxPerDay: true } })
   ])
   const dailyPointLimit = Number(g?.dailyPointLimit ?? 250)
-  const tkoDailyPointLimit = Number(g?.tkoDailyPointLimit ?? 250)
   const czoneVisitMaxPerDay = Number(g?.czoneVisitMaxPerDay ?? 10)
 
   await prisma.pointsLog.create({ data: { userId, points: 500, total: 500, method: 'Daily Login', direction: 'increase', createdAt: evening } })
@@ -105,7 +104,6 @@ async function completeEveningTasksOnly(userId) {
     await prisma.pointsLog.createMany({ data: Array.from({ length: czoneVisitMaxPerDay }, () => ({ userId, points: 20, total: 20, method: 'cZone Visit', direction: 'increase', createdAt: evening })) })
   }
   if (dailyPointLimit > 0) await prisma.gamePointLog.create({ data: { userId, points: dailyPointLimit, gameName: null, createdAt: evening } })
-  if (tkoDailyPointLimit > 0) await prisma.gamePointLog.create({ data: { userId, points: tkoDailyPointLimit, gameName: 'TKO', createdAt: evening } })
 }
 
 run('a player who finishes every evening task but not an enabled Lotto task by 8pm is deferred, not reset', async () => {
