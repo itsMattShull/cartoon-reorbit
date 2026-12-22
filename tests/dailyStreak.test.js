@@ -34,12 +34,12 @@ test('no rewards configured at all (maxDay falsy): nothing to grant, regardless 
 // ── allEnabledDailyTasksComplete ─────────────────────────────────────────────────────────────
 
 const baseConfig = {
-  dailyLoginPoints: 500, dailyPointLimit: 250,
+  dailyLoginPoints: 500, dailyPointLimit: 250, tkoDailyPointLimit: 250,
   czoneVisitMaxPerDay: 10, czoneVisitPoints: 20, winwheelMaxDailySpins: 3, lottoCountPerDay: 1
 }
 const allDone = {
   dailyLoginComplete: true, czoneVisitComplete: true, gamePointsComplete: true,
-  winwheelComplete: true, lottoComplete: true
+  tkoPointsComplete: true, winwheelComplete: true, lottoComplete: true
 }
 
 test('true when every task is complete', () => {
@@ -51,7 +51,7 @@ test('false when daily login is missing, even if every other task is somehow com
 })
 
 test('false when any one enabled optional task is missing', () => {
-  for (const key of ['czoneVisitComplete', 'gamePointsComplete', 'winwheelComplete', 'lottoComplete']) {
+  for (const key of ['czoneVisitComplete', 'gamePointsComplete', 'tkoPointsComplete', 'winwheelComplete', 'lottoComplete']) {
     assert.equal(
       allEnabledDailyTasksComplete({ status: { ...allDone, [key]: false }, config: baseConfig }),
       false,
@@ -73,7 +73,7 @@ test('lottoCountPerDay of -1 (disabled sentinel) also skips the lotto task', () 
 })
 
 test('daily login is never skippable, even with every optional task disabled', () => {
-  const config = { ...baseConfig, czoneVisitMaxPerDay: 0, dailyPointLimit: 0, winwheelMaxDailySpins: 0, lottoCountPerDay: 0 }
+  const config = { ...baseConfig, czoneVisitMaxPerDay: 0, dailyPointLimit: 0, tkoDailyPointLimit: 0, winwheelMaxDailySpins: 0, lottoCountPerDay: 0 }
   assert.equal(allEnabledDailyTasksComplete({ status: { ...allDone, dailyLoginComplete: false }, config }), false)
   assert.equal(allEnabledDailyTasksComplete({ status: allDone, config }), true)
 })
@@ -89,7 +89,7 @@ test('evening check ignores Winwheel/Lotto entirely, in either direction', () =>
 
 test('evening check still requires daily login and every enabled evening-rooted task', () => {
   assert.equal(allEnabledEveningTasksComplete({ status: { ...allDone, dailyLoginComplete: false }, config: baseConfig }), false)
-  for (const key of ['czoneVisitComplete', 'gamePointsComplete']) {
+  for (const key of ['czoneVisitComplete', 'gamePointsComplete', 'tkoPointsComplete']) {
     assert.equal(allEnabledEveningTasksComplete({ status: { ...allDone, [key]: false }, config: baseConfig }), false, `expected false when ${key} is incomplete`)
   }
 })

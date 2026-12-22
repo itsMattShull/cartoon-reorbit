@@ -87,11 +87,11 @@ export default defineEventHandler(async (event) => {
 
     const globalConfig = await tx.globalGameConfig.findUnique({
       where: { id: 'singleton' },
-      select: { dailyPointLimit: true }
+      select: { tkoDailyPointLimit: true }
     })
-    const cap = Number(globalConfig?.dailyPointLimit ?? 250)
+    const cap = Number(globalConfig?.tkoDailyPointLimit ?? 250)
 
-    // A counted round pays a share of the daily games pool (MATCH_AWARD_SHARE in
+    // A counted round pays a share of the head-to-head pool (MATCH_AWARD_SHARE in
     // server/utils/gamePoints.js), not a per-win amount:
     //   • against another player: 100% to the winner AND to the loser, as long as the round was
     //     played to the end (a disconnect or forfeit pays the loser nothing)
