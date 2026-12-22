@@ -122,6 +122,9 @@ export const ADMIN_API_SEGMENT_PERMS = {
   'cmoon-pvp-settings': ['cMoonPvp'],
   'daily-streak-rewards': ['dailyStreak'],
   'daily-streak-settings': ['dailyStreak'],
+  'daily-streak-player': ['dailyStreak'],
+  'daily-streak-grant-day': ['dailyStreak'],
+  'daily-streak-changes': ['dailyStreak'],
   'recyclon-donation-rewards': ['reorbitRecyclon'],
   'recyclon-logs': ['recyclonLogs'],
   'recyclon-logs-summary': ['recyclonLogs'],
@@ -316,8 +319,9 @@ function usersAccess (rest) {
   // Granting or removing admin/sub-admin access is never available to a sub-admin.
   if (b === 'admin-access' || b === 'make-admin' || b === 'remove-admin') return { type: 'full-only' }
   // The user picker is shared with the cMoon award/assign dialogs, the Manage User HP tool's own
-  // autocomplete and the Ban Trades/Auctions create modal; account transfer is not.
-  if (a === 'search') return { type: 'perms', perms: ['manageUsers', 'cMoon', 'manageUserHp', 'tradeAuctionBans'] }
+  // autocomplete, the Ban Trades/Auctions create modal, and Manage Daily Streak's player-lookup
+  // section; account transfer is not.
+  if (a === 'search') return { type: 'perms', perms: ['manageUsers', 'cMoon', 'manageUserHp', 'tradeAuctionBans', 'dailyStreak'] }
   if (b === 'update-cmoon') return { type: 'perms', perms: ['manageUsers', 'cMoon'] }
   // "Manage User HP" (per-user get/set + mass raise/lower, for both HP and the Stamina section
   // on that same admin page) is its own dedicated admin tool — see the manageUserHp section in
