@@ -918,6 +918,18 @@ export function pickWeightedEnemy(candidates) {
   return candidates[candidates.length - 1]
 }
 
+// Whether a given member is still locked for this viewer — the one gate both
+// server/api/cmoon/enemies.get.js (the roster list) and server/api/cmoon/enemies/[id]/drops.get.js
+// (the per-enemy drop-info modal) must agree on byte-for-byte, since a locked member's name/art/
+// drops are meant to be withheld entirely (see enemies.get.js's own header comment on why) — two
+// independently-drifting copies of this check would risk the drops endpoint leaking a member the
+// roster itself still hides. A raid boss's own gate is solo-only (see personalWinCount's own
+// comment at its enemies.get.js call site for why a shared raid win mustn't unlock it faster).
+export function isEnemyMemberLocked(member, { personalWinCount, personalSoloWinCount }) {
+  const myWinCount = member.isRaidBoss ? personalSoloWinCount : personalWinCount
+  return myWinCount < member.minPriorDefeats
+}
+
 // How many NON-raid solo battles this player has actually started within the last `windowHours`
 // — the number GlobalGameConfig.cMoonEnemySpawnCapCount is measured against. Counted straight
 // from CMoonEnemyBattle (the real battle rows, raid synthetic rows excluded via raidId: null)
