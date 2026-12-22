@@ -1,6 +1,5 @@
-// There is ONE daily games pool (server/utils/gamePoints.js): the arcade games and the head-to-head
-// games (TKO, gToons Clash, OG gToons, Ed, Edd n Eddy RPS) are capped together by
-// GlobalGameConfig.dailyPointLimit, and the daily checklist has one "games" task for all of them.
+// Match payouts for the player-vs-player games: a share of the head-to-head pool
+// (GlobalGameConfig.tkoDailyPointLimit), which is separate from the arcade games' pool.
 // Needs a throwaway database — see tests/helpers/dbKit.js.
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -9,71 +8,41 @@ import { skipUnlessDb, boot, mkUser, pointsOf } from './helpers/dbKit.js'
 const run = skipUnlessDb ? test.skip : test
 const CAP = 250
 
-let prisma, awardCappedGamePoints, awardGeneralPoolGamePoints, computeDailyTaskStatus
+let prisma, awardGeneralPoolGamePoints
 let originalLimit
 
 before(async () => {
   if (skipUnlessDb) return
   ;({ prisma } = await boot())
-  ;({ awardCappedGamePoints, awardGeneralPoolGamePoints } = await import('../server/utils/gamePoints.js'))
-  ;({ computeDailyTaskStatus } = await import('../server/utils/dailyTaskStatus.js'))
+  ;({ awardGeneralPoolGamePoints } = await import('../server/utils/gamePoints.js'))
   const cfg = await prisma.globalGameConfig.upsert({
-    where: { id: 'singleton' }, create: { id: 'singleton', dailyPointLimit: CAP }, update: {}, select: { dailyPointLimit: true }
+    where: { id: 'singleton' }, create: { id: 'singleton', tkoDailyPointLimit: CAP }, update: {}, select: { tkoDailyPointLimit: true }
   })
-  originalLimit = cfg.dailyPointLimit
-  await prisma.globalGameConfig.update({ where: { id: 'singleton' }, data: { dailyPointLimit: CAP } })
+  originalLimit = cfg.tkoDailyPointLimit
+  await prisma.globalGameConfig.update({ where: { id: 'singleton' }, data: { tkoDailyPointLimit: CAP } })
 })
 
 after(async () => {
   if (skipUnlessDb || !prisma) return
-  if (originalLimit !== undefined) await prisma.globalGameConfig.update({ where: { id: 'singleton' }, data: { dailyPointLimit: originalLimit } })
+  if (originalLimit !== undefined) await prisma.globalGameConfig.update({ where: { id: 'singleton' }, data: { tkoDailyPointLimit: originalLimit } })
   await prisma.$disconnect()
 })
 
 const arcade = (userId, points) => prisma.$transaction(tx =>
   awardGeneralPoolGamePoints(tx, { userId, gameName: 'Winball', pointsPerGame: points, cap: CAP, method: 'Game - Winball' }))
-const headToHead = (userId, gameName, points) => prisma.$transaction(tx =>
-  awardCappedGamePoints(tx, { userId, gameName, pointsPerWin: points, cap: CAP, method: `Game - ${gameName}` }))
-
-run('arcade and head-to-head wins draw down the same pool', async () => {
+run('match winnings and arcade winnings come from separate pools', async () => {
+  const { awardMatchPoints } = await import('../server/utils/gamePoints.js')
   const user = await mkUser(prisma)
-  assert.equal(await arcade(user.id, 100), 100)
-  assert.equal(await headToHead(user.id, 'TKO', 100), 100)
-  assert.equal(await headToHead(user.id, 'OgGtoons', 100), 50, 'only 50 of the shared 250 was left')
-  assert.equal(await headToHead(user.id, 'EdRps', 100), 0, 'the pool is empty for head-to-head games')
-  assert.equal(await arcade(user.id, 100), 0, 'and for the arcade games')
-  assert.equal(await pointsOf(prisma, user.id), CAP, 'the player was paid exactly the cap, not one cap per pool')
-})
-
-run('head-to-head wins alone can use the whole pool, leaving nothing for the arcade', async () => {
-  const user = await mkUser(prisma)
-  assert.equal(await headToHead(user.id, 'TKO', 300), CAP)
-  assert.equal(await arcade(user.id, 50), 0)
-})
-
-run('the daily checklist has one games task, completed by any mix of games', async () => {
-  const user = await mkUser(prisma)
-  await arcade(user.id, 100)
-  let res = await computeDailyTaskStatus(prisma, user.id)
-  // Other test files share this database's settings row and may change the cap while they run, so
-  // completion is judged against the cap this very call read.
-  const done = (r) => r.config.dailyPointLimit > 0 && r.counts.gamePointsUsed >= r.config.dailyPointLimit
-  assert.equal(res.status.gamePointsComplete, done(res))
-  assert.equal(res.counts.gamePointsUsed, 100)
-
-  await headToHead(user.id, 'TKO', 150)
-  res = await computeDailyTaskStatus(prisma, user.id)
-  assert.equal(res.counts.gamePointsUsed, CAP, 'head-to-head points count toward the games task')
-  assert.equal(res.status.gamePointsComplete, done(res))
-  if (res.config.dailyPointLimit === CAP) assert.equal(res.status.gamePointsComplete, true)
-
-  assert.ok(!('tkoPointsComplete' in res.status), 'the separate head-to-head task is gone')
-  assert.ok(!('tkoDailyPointLimit' in res.config))
-  assert.ok(!('tkoPointsUsed' in res.counts))
+  const match = () => prisma.$transaction(tx =>
+    awardMatchPoints(tx, { userId: user.id, gameName: 'TKO', cap: CAP, share: 1, method: 'Game - TKO' }))
+  assert.equal(await match(), CAP)
+  assert.equal(await arcade(user.id, 100), 100, 'a full head-to-head pool leaves the arcade pool alone')
+  assert.equal(await match(), 0)
+  assert.equal(await pointsOf(prisma, user.id), CAP + 100)
 })
 
 // ── Match payouts for the player-vs-player games (MATCH_AWARD_SHARE in gamePoints.js) ─────────
-// A finished match pays a share of the daily games pool instead of a per-win amount: 100% to both
+// A finished match pays a share of the head-to-head pool instead of a per-win amount: 100% to both
 // players of a player-vs-player match, and against the computer 100% for a win, 50% for a loss.
 
 run('against the computer: a win pays the whole pool, a loss pays half', async () => {

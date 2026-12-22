@@ -35,13 +35,13 @@ before(async () => {
   originalLotto = await prisma.lottoSettings.findUnique({ where: { id: 'lotto' } })
   originalGlobalConfig = await prisma.globalGameConfig.findUnique({
     where: { id: 'singleton' },
-    select: { czoneVisitMaxPerDay: true, dailyPointLimit: true }
+    select: { czoneVisitMaxPerDay: true, dailyPointLimit: true, tkoDailyPointLimit: true }
   })
-  // Disable the two OTHER evening tasks for the whole file so "eveningComplete" reduces to
+  // Disable the three OTHER evening tasks for the whole file so "eveningComplete" reduces to
   // just the Daily Login check each test actually means to isolate — these tests care about the
   // batch SQL's own boundary/threshold mechanics, not this shared DB's real czone/game-point
   // configuration.
-  await prisma.globalGameConfig.update({ where: { id: 'singleton' }, data: { czoneVisitMaxPerDay: 0, dailyPointLimit: 0 } })
+  await prisma.globalGameConfig.update({ where: { id: 'singleton' }, data: { czoneVisitMaxPerDay: 0, dailyPointLimit: 0, tkoDailyPointLimit: 0 } })
 })
 
 after(async () => {

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
+import { COMBAT_POOL_GAME_NAMES } from '../server/utils/gamePoints.js'
 
 // "Play the Eds" — the server-authoritative bot opponent for Ed, Edd n Eddy RPS
 // (server/utils/edRpsAiMatch.js). These assertions exist because the design review that shaped
@@ -22,12 +23,13 @@ const code = (p) => read(p)
 
 const MODULE = 'server/utils/edRpsAiMatch.js'
 
-test('the AI match pays from the daily games pool under the same gameName as PvP EdRps', () => {
+test('the AI match pays from the combat pool under the same gameName as PvP EdRps', () => {
+  assert.ok(COMBAT_POOL_GAME_NAMES.includes('EdRps'))
   const src = code(MODULE)
   assert.ok(src.includes("gameName: 'EdRps'"), 'the AI award path names a different gameName than PvP EdRps')
-  // One daily games pool for every game (server/utils/gamePoints.js): no award path may scope the cap by game.
   assert.ok(src.includes('awardMatchPoints(tx, {'), 'the AI award path does not go through the shared capped match award')
-  assert.ok(!src.includes('poolGameNames'), 'the AI award path scopes the daily cap to a subset of games')
+  // awardMatchPoints is what scopes the cap to the combat pool.
+  assert.ok(read('server/utils/gamePoints.js').includes('poolGameNames: COMBAT_POOL_GAME_NAMES'), 'match awards are not scoped to the combat pool')
   // Distinct from PvP's 'Game - Ed, Edd n Eddy RPS' so the admin points ledger can tell the two
   // apart, since this repo fully controls this award path (unlike TKO's).
   assert.ok(src.includes("method: 'Game - Ed, Edd n Eddy RPS (AI)'"), 'the AI award method label is missing or was renamed')
@@ -85,7 +87,7 @@ test('the bot never uses Math.random, and hands come from a CSPRNG', () => {
 })
 
 test('a forfeit never reaches the award: only a win, or a loss played to the end, is paid', () => {
-  // Against the computer a win pays 100% of the daily games pool and a loss played to the end
+  // Against the computer a win pays 100% of the head-to-head pool and a loss played to the end
   // pays 50% (MATCH_AWARD_SHARE). A forfeit has no share, and returns before the award
   // transaction with suppressReason: null — there is nothing for the client to explain.
   const src = code(MODULE)

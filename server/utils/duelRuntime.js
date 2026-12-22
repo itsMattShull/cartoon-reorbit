@@ -55,7 +55,7 @@ import { prisma as db } from '../prisma.js'
 import { getRedis } from './redis.js'
 import { encryptIp } from './ip-encrypt.js'
 import { getDailyWindowStart } from './centralTime.js'
-import { awardCappedGamePoints, matchAwardPoints, MATCH_AWARD_SHARE } from './gamePoints.js'
+import { awardCappedGamePoints, matchAwardPoints, MATCH_AWARD_SHARE, COMBAT_POOL_GAME_NAMES } from './gamePoints.js'
 
 /**
  * @param {object} spec
@@ -148,12 +148,12 @@ export function createDuelRuntime(spec) {
       }).catch(() => null),
       db.globalGameConfig.findUnique({
         where: { id: 'singleton' },
-        select: { dailyPointLimit: true }
+        select: { tkoDailyPointLimit: true }
       }).catch(() => null)
     ])
     configCache = {
       pointsPerWin: Math.max(0, Number(game?.pointsPerWin ?? 0)),
-      dailyCap: Math.max(0, Number(global?.dailyPointLimit ?? 250)),
+      dailyCap: Math.max(0, Number(global?.tkoDailyPointLimit ?? 250)),
       ...spec.clampConfig(spec.readConfig(game || {}))
     }
     configCachedAt = now
@@ -536,7 +536,7 @@ export function createDuelRuntime(spec) {
     // Decide suppression outside the transaction where we can, so the common "no award" case
     // never opens one.
     // spec.fullDailyAward (Ed, Edd n Eddy RPS): a match played to the end pays BOTH players 100%
-    // of the daily games pool — win, lose or tie — instead of paying the winner pointsPerWin
+    // of the head-to-head pool — win, lose or tie — instead of paying the winner pointsPerWin
     // (MATCH_AWARD_SHARE in gamePoints.js). Every suppression below still applies to it.
     const payBoth = !!spec.fullDailyAward && endReason === 'natural'
     let suppressReason = null
@@ -645,6 +645,7 @@ export function createDuelRuntime(spec) {
         awards[userId] = await awardCappedGamePoints(tx, {
           userId,
           gameName: GAME_NAME,
+          poolGameNames: COMBAT_POOL_GAME_NAMES,
           pointsPerWin: perPlayer,
           cap: cfg.dailyCap,
           method: POINTS_METHOD
@@ -1069,5 +1070,10 @@ function assertSpec(spec) {
     if (typeof db[d]?.count !== 'function') {
       throw new Error(`[duelRuntime] pairScopeTables names an unknown table "${t}"`)
     }
+  }
+  if (!COMBAT_POOL_GAME_NAMES.includes(spec.gameName)) {
+    // Omitting a combat game from that constant charges its wins to BOTH daily pools: the full
+    // combat cap stays available AND the arcade games silently lose that much of their budget.
+    throw new Error(`[duelRuntime] ${spec.gameName} is missing from COMBAT_POOL_GAME_NAMES`)
   }
 }

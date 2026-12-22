@@ -495,7 +495,7 @@ async function persistAndSettle(match, { outcome, winnerUserId, player1Score, pl
 }
 
 /**
- * Pays BOTH players of a PvP match played to a natural finish 100% of the daily games pool — win,
+ * Pays BOTH players of a PvP match played to a natural finish 100% of the head-to-head pool — win,
  * lose or tie (MATCH_AWARD_SHARE in gamePoints.js; the pool cap still applies to each player).
  * A forfeit or timeout is not "played to the end" and pays nobody, and tournament games never pay —
  * they have their own prizes. Never throws: a points bug must not cost anyone a match result.
@@ -505,14 +505,14 @@ async function awardFinishedMatchPoints(match, params) {
   const awards = {}
   if (params.endReason !== 'natural' || params.outcome === 'INCOMPLETE' || match.tournament) return awards
   try {
-    const globalCfg = await db.globalGameConfig.findUnique({ where: { id: 'singleton' }, select: { dailyPointLimit: true } })
+    const globalCfg = await db.globalGameConfig.findUnique({ where: { id: 'singleton' }, select: { tkoDailyPointLimit: true } })
     if (!globalCfg) return awards
     for (const userId of new Set(match.players)) {
       if (!userId) continue
       awards[userId] = await db.$transaction(tx => awardMatchPoints(tx, {
         userId,
         gameName: 'OgGtoons',
-        cap: globalCfg.dailyPointLimit,
+        cap: globalCfg.tkoDailyPointLimit,
         share: MATCH_AWARD_SHARE.PVP_FINISHED,
         method: 'Game - gToons'
       }))
@@ -618,7 +618,7 @@ async function endMatch(io, match, params) {
     logAbnormalEnd(match, 'This tournament match was decided, so the game was ended.')
   }
   const saved = await persistFinishedGame(match, params)
-  // Daily-pool match points for both players (same shared cap as every other game). Only after the match is safely
+  // Head-to-head pool match points for both players (shared cap with TKO / Clash / RPS). Only after the match is safely
   // saved — and, unlike the cMoon-points award below, its own RETURN VALUE feeds the matchEnd
   // payload right below, so this one genuinely has to be awaited before that emit.
   const matchPoints = saved ? await awardFinishedMatchPoints(match, params) : {}

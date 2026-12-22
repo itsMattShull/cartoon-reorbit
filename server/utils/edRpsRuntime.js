@@ -18,7 +18,7 @@ const runtime = createDuelRuntime({
   dataNs: 'edRps',
   gameName: 'EdRps',
   pointsMethod: 'Game - Ed, Edd n Eddy RPS',
-  // A match played to the end pays both players 100% of the daily games pool (see duelRuntime.js).
+  // A match played to the end pays both players 100% of the head-to-head pool (see duelRuntime.js).
   fullDailyAward: true,
 
   matchDelegate: 'edRpsMatch',

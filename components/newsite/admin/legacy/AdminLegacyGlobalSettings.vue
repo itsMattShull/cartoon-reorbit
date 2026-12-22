@@ -60,14 +60,19 @@
             <p class="text-[10px] text-gray-500">Awarded per unique zone owner within the daily window.</p>
           </div>
           <div class="flex flex-col gap-1">
-            <label class="text-xs font-medium">Daily Games Pool Cap</label>
+            <label class="text-xs font-medium">Daily Game Point Cap</label>
             <input type="number" class="border rounded-md px-2 py-1.5 text-sm" v-model.number="dailyPointLimit" />
-            <p class="text-[10px] text-gray-500">Combined max points per 24h window (8pm CST reset) from every game: the arcade games (Winball, ReOrbit Match, ...) and the head-to-head games (TKO, gToons Clash, OG gToons, Ed, Edd n Eddy RPS).</p>
+            <p class="text-[10px] text-gray-500">Max points from Winball and ReOrbit Match per 24h window (excludes the head-to-head games: TKO, gToons Clash and Ed, Edd n Eddy RPS).</p>
+          </div>
+          <div class="flex flex-col gap-1">
+            <label class="text-xs font-medium">Head-to-Head Daily Points Cap</label>
+            <input type="number" class="border rounded-md px-2 py-1.5 text-sm" v-model.number="tkoDailyPointLimit" />
+            <p class="text-[10px] text-gray-500">Combined max points from TKO, gToons Clash and Ed, Edd n Eddy RPS wins per 24h window (shared pool, same 8pm CST reset).</p>
           </div>
           <div class="flex flex-col gap-1">
             <label class="text-xs font-medium">TKO Points Per Win (not used)</label>
             <input type="number" min="0" class="border rounded-md px-2 py-1.5 text-sm" v-model.number="tkoPointsPerWin" />
-            <p class="text-[10px] text-gray-500">Not used any more. A match played to the end pays a share of the Daily Games Pool Cap instead: 100% to both players against another player; against the computer, 100% for a win and 50% for a loss.</p>
+            <p class="text-[10px] text-gray-500">Not used any more. A match played to the end pays a share of the Head-to-Head Daily Points Cap instead: 100% to both players against another player; against the computer, 100% for a win and 50% for a loss.</p>
           </div>
           <div class="flex flex-col gap-1">
             <label class="text-xs font-medium">Max cZone Visits Per Day</label>
@@ -690,6 +695,7 @@ const dailyLoginPoints     = ref(500)
 const dailyNewUserPoints   = ref(1000)
 const czoneVisitPoints     = ref(20)
 const dailyPointLimit      = ref(250)
+const tkoDailyPointLimit   = ref(250)
 const tkoPointsPerWin      = ref(300)
 const czoneVisitMaxPerDay  = ref(10)
 const czoneCount           = ref(3)
@@ -759,6 +765,7 @@ async function loadGlobal() {
     dailyNewUserPoints.value   = Number(g?.dailyNewUserPoints   ?? 1000)
     czoneVisitPoints.value     = Number(g?.czoneVisitPoints     ?? 20)
     dailyPointLimit.value      = Number(g?.dailyPointLimit      ?? 250)
+    tkoDailyPointLimit.value   = Number(g?.tkoDailyPointLimit   ?? 250)
     czoneVisitMaxPerDay.value  = Number(g?.czoneVisitMaxPerDay  ?? 10)
     czoneCount.value           = Number(g?.czoneCount           ?? 3)
     phashDuplicateThreshold.value = Number(g?.phashDuplicateThreshold ?? 14)
@@ -809,6 +816,7 @@ async function saveGlobal() {
         dailyNewUserPoints:   Number(dailyNewUserPoints.value),
         czoneVisitPoints:     Number(czoneVisitPoints.value),
         dailyPointLimit:      Number(dailyPointLimit.value),
+        tkoDailyPointLimit:   Number(tkoDailyPointLimit.value),
         czoneVisitMaxPerDay:  Number(czoneVisitMaxPerDay.value),
         czoneCount:           Number(czoneCount.value)
       }

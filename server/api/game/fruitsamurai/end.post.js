@@ -130,7 +130,9 @@ export default defineEventHandler(async (event) => {
       try {
         pointsAwarded = await prisma.$transaction(async (tx) => awardGeneralPoolGamePoints(tx, {
           userId,
-          // Draws from the single daily games pool (server/utils/gamePoints.js).
+          // Must NOT be added to COMBAT_POOL_GAME_NAMES: this is an arcade game and draws from
+          // the general pool, which is defined by EXCLUSION of that list. Using
+          // awardCappedGamePoints here instead would hand this game its own private daily cap.
           gameName: 'FruitSamurai',
           pointsPerGame,
           cap: dailyLimit,

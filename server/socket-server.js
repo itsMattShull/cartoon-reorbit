@@ -725,20 +725,20 @@ async function settleStakes(recordId, { outcome, winnerUserId, whoLeftUserId } =
   })
 }
 
-// Pays `share` of the daily games pool for a finished gToons Clash match (MATCH_AWARD_SHARE in
+// Pays `share` of the head-to-head pool for a finished gToons Clash match (MATCH_AWARD_SHARE in
 // server/utils/gamePoints.js; the pool cap still applies). Never throws. Returns the points awarded.
 async function awardClashMatchPoints(userId, share) {
   if (!userId || !(share > 0)) return 0
   try {
     const globalConfig = await db.globalGameConfig.findUnique({
       where: { id: 'singleton' },
-      select: { dailyPointLimit: true }
+      select: { tkoDailyPointLimit: true }
     })
     if (!globalConfig) return 0
     return await db.$transaction((tx) => awardMatchPoints(tx, {
       userId,
       gameName: 'Clash',
-      cap: globalConfig.dailyPointLimit,
+      cap: globalConfig.tkoDailyPointLimit,
       share,
       method: 'Game - gToons Clash'
     }))
@@ -749,7 +749,7 @@ async function awardClashMatchPoints(userId, share) {
 }
 
 // OG gToons practice (against the computer) played to a natural finish: a win pays 100% of the
-// daily games pool, a loss or tie pays 50%. Wraps the practice result recorder so the practice
+// head-to-head pool, a loss or tie pays 50%. Wraps the practice result recorder so the practice
 // module itself stays free of any points code; ogGtoonsPractice.js only calls this for a natural
 // finish, and only once per match. Never throws.
 async function recordPracticeResultAndPay(result) {
@@ -758,13 +758,13 @@ async function recordPracticeResultAndPay(result) {
   try {
     const globalConfig = await db.globalGameConfig.findUnique({
       where: { id: 'singleton' },
-      select: { dailyPointLimit: true }
+      select: { tkoDailyPointLimit: true }
     })
     if (globalConfig) {
       await db.$transaction((tx) => awardMatchPoints(tx, {
         userId: result.userId,
         gameName: 'OgGtoons',
-        cap: globalConfig.dailyPointLimit,
+        cap: globalConfig.tkoDailyPointLimit,
         share: result.outcome === 'PLAYER_WIN' ? MATCH_AWARD_SHARE.BOT_WIN : MATCH_AWARD_SHARE.BOT_LOSS,
         method: 'Game - gToons (Practice)'
       }))
@@ -825,7 +825,7 @@ async function endMatch(io, match, result) {
   const { winner, playerLanesWon, aiLanesWon } = result;
   let toGive = 0;
 
-  // Against the computer: a win pays 100% of the daily games pool; a loss or tie played to the
+  // Against the computer: a win pays 100% of the head-to-head pool; a loss or tie played to the
   // end pays 50%. Running out the selection timer is a forfeit and pays nothing, and neither
   // does an incomplete match.
   const share = winner === 'player'
@@ -1519,7 +1519,7 @@ io.on('connection', socket => {
   // reads the shared socket.data.roomId.
   registerEdRps(io, socket, resolveSocketUser)
 
-  // "Play the Eds" — a bot opponent, paid from the same daily games pool as the PvP match above but
+  // "Play the Eds" — a bot opponent, paid from the same head-to-head pool as the PvP match above but
   // deliberately its own module and its own socket.data key (edRpsAiUserId): see
   // server/utils/edRpsAiMatch.js for why this never shares duelRuntime's room/join machinery.
   registerEdRpsAi(io, socket, resolveSocketUser)

@@ -15,6 +15,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { skipUnlessDb, boot, mkUser, mkCtoon, mkBarePack, pointsOf } from './helpers/dbKit.js'
 import { getChicagoDailyBoundary, getChicagoMorningWindowStart } from '../server/utils/dailyTaskWindows.js'
+import { COMBAT_POOL_GAME_NAMES } from '../server/utils/gamePoints.js'
 
 const run = skipUnlessDb ? test.skip : test
 let prisma, mintQueue, worker, processDailyStreaks
@@ -86,12 +87,13 @@ async function mkReward(day, data) {
 
 async function readTaskThresholds() {
   const [g, w, l] = await Promise.all([
-    prisma.globalGameConfig.findUnique({ where: { id: 'singleton' }, select: { dailyPointLimit: true, czoneVisitMaxPerDay: true } }),
+    prisma.globalGameConfig.findUnique({ where: { id: 'singleton' }, select: { dailyPointLimit: true, tkoDailyPointLimit: true, czoneVisitMaxPerDay: true } }),
     prisma.gameConfig.findUnique({ where: { gameName: 'Winwheel' }, select: { maxDailySpins: true } }),
     prisma.lottoSettings.findUnique({ where: { id: 'lotto' }, select: { countPerDay: true } })
   ])
   return {
     dailyPointLimit: Number(g?.dailyPointLimit ?? 250),
+    tkoDailyPointLimit: Number(g?.tkoDailyPointLimit ?? 250),
     czoneVisitMaxPerDay: Number(g?.czoneVisitMaxPerDay ?? 10),
     winwheelMaxDailySpins: Number(w?.maxDailySpins ?? 0),
     lottoCountPerDay: Number(l?.countPerDay ?? 0)
@@ -127,6 +129,9 @@ async function completeTasks(userId, { skip = null } = {}) {
   }
   if (skip !== 'gamePoints' && thresholds.dailyPointLimit > 0) {
     await prisma.gamePointLog.create({ data: { userId, points: thresholds.dailyPointLimit, gameName: null, createdAt: evening } })
+  }
+  if (skip !== 'tko' && thresholds.tkoDailyPointLimit > 0) {
+    await prisma.gamePointLog.create({ data: { userId, points: thresholds.tkoDailyPointLimit, gameName: COMBAT_POOL_GAME_NAMES[0], createdAt: evening } })
   }
   if (skip !== 'winwheel' && thresholds.winwheelMaxDailySpins > 0) {
     const morning = new Date(morningWindowStart.getTime() + 60_000)
@@ -327,6 +332,9 @@ run('a player who breaks and rebuilds a streak through a previously-claimed mile
   }
   if (thresholds.dailyPointLimit > 0) {
     await prisma.gamePointLog.create({ data: { userId, points: thresholds.dailyPointLimit, gameName: null, createdAt: evening } })
+  }
+  if (thresholds.tkoDailyPointLimit > 0) {
+    await prisma.gamePointLog.create({ data: { userId, points: thresholds.tkoDailyPointLimit, gameName: COMBAT_POOL_GAME_NAMES[0], createdAt: evening } })
   }
   if (thresholds.winwheelMaxDailySpins > 0) {
     const morning = new Date(morningWindowStartNight3.getTime() + 60_000)

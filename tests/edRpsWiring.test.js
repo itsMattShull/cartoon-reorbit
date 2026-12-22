@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path'
 import {
   clampConfig, compareHands, CHARACTERS, CHARACTER_IDS, isHand, HANDS, HAND_ART, ROUND_BREAK_MS
 } from '../lib/edRps.js'
+import { COMBAT_POOL_GAME_NAMES } from '../server/utils/gamePoints.js'
 
 // Adding a game to this codebase means repeating two strings across a handful of files that
 // have no reference to each other: the GameConfig.gameName ('EdRps') and the tile slot key
@@ -22,6 +23,13 @@ const GAME_NAME = 'EdRps'
 const SLOT = 'edrps'
 
 test('the gameName string agrees everywhere it is duplicated', () => {
+  // The points pool is the one that costs real money to get wrong: this constant is both the
+  // inclusion list for combat games and the exclusion list for the arcade pool.
+  assert.ok(
+    COMBAT_POOL_GAME_NAMES.includes(GAME_NAME),
+    'EdRps must be in COMBAT_POOL_GAME_NAMES or its wins are charged to both daily pools'
+  )
+
   for (const file of [
     'server/api/admin/game-config.get.js',
     'server/api/admin/game-config.post.js',

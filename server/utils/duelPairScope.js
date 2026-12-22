@@ -2,7 +2,8 @@
 //
 // Every duel-game match table that shares ONE per-pair daily award budget.
 //
-// It is a constant on purpose: it has to be edited when a game is added, and forgetting
+// This is the pair-limit analogue of COMBAT_POOL_GAME_NAMES in gamePoints.js, and it exists
+// for the same reason: the constant has to be edited when a game is added, and forgetting
 // costs real points.
 //
 // The shared daily cap already bounds how much any single player can earn. The pair limit does

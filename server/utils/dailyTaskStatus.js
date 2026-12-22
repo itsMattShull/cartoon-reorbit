@@ -10,6 +10,7 @@
 // Nuxt/Vite's `@/` alias. Takes `db` as a parameter for the same reason.
 import { Prisma } from '@prisma/client'
 import { getChicagoDailyBoundary, getChicagoMorningWindowStart } from './dailyTaskWindows.js'
+import { COMBAT_POOL_GAME_NAMES } from './gamePoints.js'
 
 // Which WheelSpinLog rows count as a real spin for the Winwheel task — shared between the two
 // batch functions' own wheel CTEs below (they differ only in their time bound, capped vs not),
@@ -27,6 +28,7 @@ export async function fetchTaskConfig(db) {
       select: {
         dailyLoginPoints: true,
         dailyPointLimit: true,
+        tkoDailyPointLimit: true,
         czoneVisitMaxPerDay: true,
         czoneVisitPoints: true
       }
@@ -37,6 +39,7 @@ export async function fetchTaskConfig(db) {
   return {
     dailyLoginPoints: Number(globalConfig?.dailyLoginPoints ?? 500),
     dailyPointLimit: Number(globalConfig?.dailyPointLimit ?? 250),
+    tkoDailyPointLimit: Number(globalConfig?.tkoDailyPointLimit ?? 250),
     czoneVisitMaxPerDay: Number(globalConfig?.czoneVisitMaxPerDay ?? 10),
     czoneVisitPoints: Number(globalConfig?.czoneVisitPoints ?? 20),
     winwheelMaxDailySpins: Number(winwheelConfig?.maxDailySpins ?? 0),
@@ -50,7 +53,7 @@ export async function fetchTaskConfig(db) {
  * convention as getChicagoDailyBoundary's own `asOf` parameter.
  *
  * `windowEnd`, if given, caps the four EVENING-boundary-rooted queries (login/czone visits/game
- * points) at `createdAt < windowEnd` — needed only by a caller evaluating a CLOSED
+ * points/TKO points) at `createdAt < windowEnd` — needed only by a caller evaluating a CLOSED
  * historical window after the fact (server/utils/dailyStreak.js's nightly cron), since the live
  * endpoint (daily.get.js, no windowEnd) is always asking "as of right now", where "now" is
  * already the correct upper bound with nothing to cap. Deliberately NOT applied to the
@@ -73,7 +76,7 @@ export async function fetchTaskConfig(db) {
  */
 export async function computeDailyTaskStatus(db, userId, { asOf = new Date(), windowEnd = null, morningWindowEnd = null } = {}) {
   const {
-    dailyLoginPoints, dailyPointLimit,
+    dailyLoginPoints, dailyPointLimit, tkoDailyPointLimit,
     czoneVisitMaxPerDay, czoneVisitPoints, winwheelMaxDailySpins, lottoCountPerDay
   } = await fetchTaskConfig(db)
 
@@ -86,6 +89,7 @@ export async function computeDailyTaskStatus(db, userId, { asOf = new Date(), wi
     dailyLoginCount,
     czoneVisitCount,
     gamePointAgg,
+    tkoPointAgg,
     winwheelSpins,
     lottoUser,
     closedWindowLottoCount
@@ -96,9 +100,16 @@ export async function computeDailyTaskStatus(db, userId, { asOf = new Date(), wi
     db.pointsLog.count({
       where: { userId, method: 'cZone Visit', createdAt: eveningCreatedAt }
     }),
-    // Every game counts: there is one daily games pool (server/utils/gamePoints.js).
     db.gamePointLog.aggregate({
-      where: { userId, createdAt: eveningCreatedAt },
+      where: {
+        userId,
+        createdAt: eveningCreatedAt,
+        OR: [{ gameName: null }, { gameName: { notIn: COMBAT_POOL_GAME_NAMES } }]
+      },
+      _sum: { points: true }
+    }),
+    db.gamePointLog.aggregate({
+      where: { userId, gameName: { in: COMBAT_POOL_GAME_NAMES }, createdAt: eveningCreatedAt },
       _sum: { points: true }
     }),
     db.wheelSpinLog.count({
@@ -112,6 +123,7 @@ export async function computeDailyTaskStatus(db, userId, { asOf = new Date(), wi
   ])
 
   const gamePointsUsed = Number(gamePointAgg?._sum?.points || 0)
+  const tkoPointsUsed = Number(tkoPointAgg?._sum?.points || 0)
 
   let lottoPurchasesToday
   if (morningWindowEnd) {
@@ -127,6 +139,7 @@ export async function computeDailyTaskStatus(db, userId, { asOf = new Date(), wi
     dailyLoginComplete: dailyLoginCount > 0,
     czoneVisitComplete: czoneVisitMaxPerDay > 0 && czoneVisitCount >= czoneVisitMaxPerDay,
     gamePointsComplete: dailyPointLimit > 0 && gamePointsUsed >= dailyPointLimit,
+    tkoPointsComplete: tkoDailyPointLimit > 0 && tkoPointsUsed >= tkoDailyPointLimit,
     winwheelComplete: winwheelMaxDailySpins > 0 && winwheelSpins >= winwheelMaxDailySpins,
     lottoComplete: lottoCountPerDay !== -1 && lottoCountPerDay > 0 && lottoPurchasesToday >= lottoCountPerDay
   }
@@ -135,6 +148,7 @@ export async function computeDailyTaskStatus(db, userId, { asOf = new Date(), wi
     config: {
       dailyLoginPoints,
       dailyPointLimit,
+      tkoDailyPointLimit,
       czoneVisitMaxPerDay,
       czoneVisitPoints,
       winwheelMaxDailySpins,
@@ -145,6 +159,7 @@ export async function computeDailyTaskStatus(db, userId, { asOf = new Date(), wi
       dailyLoginCount,
       czoneVisitCount,
       gamePointsUsed,
+      tkoPointsUsed,
       winwheelSpins,
       lottoPurchasesToday
     }
@@ -163,15 +178,16 @@ export async function computeDailyTaskStatus(db, userId, { asOf = new Date(), wi
 // User.dailyStreakPendingBoundary's own schema comment) instead of cutting them off early.
 const EVENING_TASK_ENABLED_BY = Object.freeze({
   czoneVisitComplete: (config) => config.czoneVisitMaxPerDay > 0,
-  gamePointsComplete: (config) => config.dailyPointLimit > 0
+  gamePointsComplete: (config) => config.dailyPointLimit > 0,
+  tkoPointsComplete: (config) => config.tkoDailyPointLimit > 0
 })
 const MORNING_TASK_ENABLED_BY = Object.freeze({
   winwheelComplete: (config) => config.winwheelMaxDailySpins > 0,
   lottoComplete: (config) => config.lottoCountPerDay !== -1 && config.lottoCountPerDay > 0
 })
 
-/** True iff daily login plus every ENABLED evening-rooted task (login/czone/game points)
- * is complete. Says nothing about Winwheel/Lotto — see allEnabledMorningTasksComplete. */
+/** True iff daily login plus every ENABLED evening-rooted task (login/czone/game points/TKO
+ * points) is complete. Says nothing about Winwheel/Lotto — see allEnabledMorningTasksComplete. */
 export function allEnabledEveningTasksComplete({ status, config }) {
   if (!status.dailyLoginComplete) return false
   for (const [key, isEnabled] of Object.entries(EVENING_TASK_ENABLED_BY)) {
@@ -229,8 +245,9 @@ export function allEnabledDailyTasksComplete({ status, config }) {
  */
 export async function computeBatchDailyTaskCompleteness(db, userIds, { dailyWindowStart, windowEnd, morningWindowStart, config }) {
   if (!userIds.length) return new Map()
-  const { dailyPointLimit, czoneVisitMaxPerDay, winwheelMaxDailySpins, lottoCountPerDay } = config
+  const { dailyPointLimit, tkoDailyPointLimit, czoneVisitMaxPerDay, winwheelMaxDailySpins, lottoCountPerDay } = config
   const ids = Prisma.join(userIds)
+  const combatNames = Prisma.join(COMBAT_POOL_GAME_NAMES)
 
   const rows = await db.$queryRaw`
     WITH candidates AS (
@@ -251,6 +268,14 @@ export async function computeBatchDailyTaskCompleteness(db, userIds, { dailyWind
     gamepts AS (
       SELECT "userId", SUM("points")::int AS total FROM "GamePointLog"
       WHERE "createdAt" >= ${dailyWindowStart} AND "createdAt" < ${windowEnd}
+        AND ("gameName" IS NULL OR "gameName" NOT IN (${combatNames}))
+        AND "userId" IN (SELECT id FROM candidates)
+      GROUP BY "userId"
+    ),
+    tkopts AS (
+      SELECT "userId", SUM("points")::int AS total FROM "GamePointLog"
+      WHERE "createdAt" >= ${dailyWindowStart} AND "createdAt" < ${windowEnd}
+        AND "gameName" IN (${combatNames})
         AND "userId" IN (SELECT id FROM candidates)
       GROUP BY "userId"
     ),
@@ -269,6 +294,7 @@ export async function computeBatchDailyTaskCompleteness(db, userIds, { dailyWind
       (COALESCE(login.cnt, 0) > 0) AS "dailyLoginComplete",
       (${czoneVisitMaxPerDay}::int <= 0 OR COALESCE(czone.cnt, 0) >= ${czoneVisitMaxPerDay}::int) AS "czoneVisitComplete",
       (${dailyPointLimit}::int <= 0 OR COALESCE(gamepts.total, 0) >= ${dailyPointLimit}::int) AS "gamePointsComplete",
+      (${tkoDailyPointLimit}::int <= 0 OR COALESCE(tkopts.total, 0) >= ${tkoDailyPointLimit}::int) AS "tkoPointsComplete",
       (${winwheelMaxDailySpins}::int <= 0 OR COALESCE(wheel.cnt, 0) >= ${winwheelMaxDailySpins}::int) AS "winwheelComplete",
       (
         ${lottoCountPerDay}::int = -1 OR ${lottoCountPerDay}::int <= 0 OR
@@ -278,13 +304,14 @@ export async function computeBatchDailyTaskCompleteness(db, userIds, { dailyWind
     LEFT JOIN login ON login."userId" = c.id
     LEFT JOIN czone ON czone."userId" = c.id
     LEFT JOIN gamepts ON gamepts."userId" = c.id
+    LEFT JOIN tkopts ON tkopts."userId" = c.id
     LEFT JOIN wheel ON wheel."userId" = c.id
     LEFT JOIN lotto ON lotto."userId" = c.id
   `
 
   const result = new Map()
   for (const r of rows) {
-    const eveningComplete = !!r.dailyLoginComplete && !!r.czoneVisitComplete && !!r.gamePointsComplete
+    const eveningComplete = !!r.dailyLoginComplete && !!r.czoneVisitComplete && !!r.gamePointsComplete && !!r.tkoPointsComplete
     const morningComplete = !!r.winwheelComplete && !!r.lottoComplete
     result.set(r.userId, { eveningComplete, morningComplete })
   }

@@ -1,7 +1,7 @@
 // server/utils/edRpsAiMatch.js
 //
 // "Play the Eds" — a server-authoritative single-player match against a bot opponent, paid from
-// the same daily games pool as PvP Ed, Edd n Eddy RPS. Replaces the old client-only CPU mode, which
+// the same combat pool as PvP Ed, Edd n Eddy RPS. Replaces the old client-only CPU mode, which
 // never reached the server at all and could never pay points by construction.
 //
 // ── Why this is not a branch inside server/utils/duelRuntime.js ───────────────────────────────
@@ -24,7 +24,7 @@
 // convention.
 //
 // ── Points cap ────────────────────────────────────────────────────────────────────────────────
-// Paid through awardCappedGamePoints against the daily games pool every game shares (arcade + TKO + gToons Clash + Ed Edd
+// Paid through awardCappedGamePoints against the shared combat pool (TKO + gToons Clash + Ed Edd
 // n Eddy RPS), exactly like TKO and Clash's PvE paths: once a player has been paid the daily cap
 // across those games they earn nothing more from any of them until the daily window resets. There
 // is deliberately no extra per-IP / per-device clamp on top of that. It counted every account
@@ -84,7 +84,7 @@ async function loadConfig() {
       where: { gameName: 'EdRps' },
       select: { pointsPerWin: true, edRpsRoundSeconds: true, edRpsWinsNeeded: true, edRpsMaxRounds: true }
     }).catch(() => null),
-    db.globalGameConfig.findUnique({ where: { id: 'singleton' }, select: { dailyPointLimit: true } }).catch(() => null)
+    db.globalGameConfig.findUnique({ where: { id: 'singleton' }, select: { tkoDailyPointLimit: true } }).catch(() => null)
   ])
   const clamped = clampConfig({
     roundSeconds: game?.edRpsRoundSeconds,
@@ -93,7 +93,7 @@ async function loadConfig() {
   })
   configCache = {
     pointsPerWin: Math.max(0, Number(game?.pointsPerWin ?? 0)),
-    dailyCap: Math.max(0, Number(global?.dailyPointLimit ?? 250)),
+    dailyCap: Math.max(0, Number(global?.tkoDailyPointLimit ?? 250)),
     roundSeconds: clamped.roundSeconds,
     winsNeeded: clamped.winsNeeded,
     maxRounds: clamped.maxRounds
@@ -327,7 +327,7 @@ async function persistAndAwardAiMatch(match, { endReason, humanWon }) {
     endedAt: new Date()
   }
 
-  // Against the computer: a win pays 100% of the daily games pool, a loss played to the end pays
+  // Against the computer: a win pays 100% of the head-to-head pool, a loss played to the end pays
   // 50%, and a forfeit pays nothing (MATCH_AWARD_SHARE in gamePoints.js).
   const share = humanWon
     ? MATCH_AWARD_SHARE.BOT_WIN
