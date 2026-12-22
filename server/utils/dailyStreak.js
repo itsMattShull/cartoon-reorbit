@@ -313,6 +313,76 @@ export async function processDailyStreaks(asOf = new Date()) {
 }
 
 /**
+ * Admin tool (Admin > Manage Daily Streak > Grant Everyone Streak Credit,
+ * server/api/admin/daily-streak-grant-day.post.js): treats `boundary` as a fully completed day
+ * for every active, non-banned user, exactly as if they'd finished every daily task that day —
+ * same per-user call (advanceOneUserStreak) processDailyStreaks itself makes, so milestone
+ * rewards grant identically to a real day (including DailyStreakClaim's own idempotency guard
+ * against a double reward grant). Meant for a day the site was down or a bug wrongly reset
+ * streaks, not routine use.
+ *
+ * Skips anyone whose dailyStreakLastBoundary already equals `boundary` — already settled for
+ * that exact day, whether by the nightly cron or an earlier run of this same tool — so re-running
+ * it for a date that's already fully credited is a no-op rather than a double advance. This does
+ * NOT protect against a single run racing itself (e.g. a double-click firing two overlapping
+ * requests before either has written anything): the caller is expected to disable the button
+ * while a request is in flight, same as every other mass-adjust admin tool in this codebase.
+ *
+ * No advisory lock: unlike massAdjustHp/massAdjustStamina (one broad `UPDATE...FROM "User"`
+ * statement each), this is the same per-row loop shape processDailyStreaks already runs with no
+ * lock of its own.
+ */
+export async function grantDailyStreakCreditForBoundary(boundary) {
+  const [config, maxDayAgg] = await Promise.all([
+    db.globalGameConfig.findUnique({ where: { id: 'singleton' }, select: { dailyStreakRepeatEnabled: true } }),
+    db.dailyStreakReward.aggregate({ _max: { day: true } })
+  ])
+  const repeatEnabled = !!config?.dailyStreakRepeatEnabled
+  const maxDay = maxDayAgg._max.day || 0
+
+  let eligible = 0
+  let credited = 0
+  let skipped = 0
+  const cmoonRecomputeUserIds = []
+  let cursor = undefined
+
+  for (;;) {
+    const batch = await db.user.findMany({
+      where: { active: true, banned: false, ...(cursor ? { id: { gt: cursor } } : {}) },
+      orderBy: { id: 'asc' },
+      take: CANDIDATE_BATCH_SIZE,
+      select: { id: true, cMoonId: true, dailyStreakCount: true, dailyStreakLastBoundary: true }
+    })
+    if (!batch.length) break
+    cursor = batch[batch.length - 1].id
+    eligible += batch.length
+
+    for (const user of batch) {
+      // >= , not just === : a user whose real progress has already moved PAST `boundary` (they
+      // kept playing normally after whatever day this tool is crediting) must be skipped too, not
+      // just one already settled for this EXACT boundary. Checking only for an exact match would
+      // let a historical boundary (this tool allows up to MAX_DAYS_BACK) rewind such a user's
+      // dailyStreakLastBoundary backward and re-derive streakDay from their CURRENT count instead
+      // of whatever it was on that historical day — corrupting the counter and, if a milestone
+      // reward is configured for the resulting (wrong) effective day, double-granting it.
+      if (user.dailyStreakLastBoundary && user.dailyStreakLastBoundary.getTime() >= boundary.getTime()) {
+        skipped++
+        continue
+      }
+      const streakDay = user.dailyStreakCount + 1
+      const effectiveDay = resolveDailyStreakEffectiveDay(streakDay, maxDay, repeatEnabled)
+      const { advanced, cmoonPointsGranted } = await advanceOneUserStreak({ userId: user.id, cMoonId: user.cMoonId, streakDay, effectiveDay, boundary })
+      if (advanced) credited++
+      if (cmoonPointsGranted) cmoonRecomputeUserIds.push(user.id)
+    }
+  }
+
+  if (cmoonRecomputeUserIds.length) await recomputeCMoonPointsForUsers(cmoonRecomputeUserIds)
+
+  return { eligible, credited, skipped, boundary }
+}
+
+/**
  * Follow-up pass (~8:05am Chicago, server/cron/resolve-pending-daily-streaks.js) that finishes
  * every verdict processDailyStreaks deferred last night: re-evaluates JUST the Winwheel/Lotto
  * portion for the morning window that has now genuinely closed, then advances or resets exactly

@@ -105,12 +105,127 @@
           :disabled="rewardSaving" @click="addReward"
         >{{ rewardSaving ? 'Adding…' : 'Add reward' }}</button>
       </div>
+
+      <!-- ── Player streak ────────────────────────────────────────── -->
+      <div class="bg-white border rounded p-3 space-y-3">
+        <h2 class="font-semibold text-sm">Player streak</h2>
+        <p class="text-gray-500">
+          Look up one player's streak and set it to an exact number of days — e.g. to restore a
+          streak lost to a bug or outage. Only the streak counter changes; the next nightly check
+          still evaluates this player normally from there.
+        </p>
+
+        <div class="relative max-w-xs">
+          <input
+            v-model="playerQuery" type="text" autocomplete="off"
+            placeholder="Type 3+ characters of a username…"
+            class="w-full border rounded px-2 py-1"
+            @focus="playerDropdownOpen = true"
+          />
+          <div
+            v-if="playerDropdownOpen && (playerResults.length || playerSearching)"
+            class="absolute z-10 mt-1 w-full max-h-48 overflow-y-auto bg-white border rounded shadow-lg"
+          >
+            <div v-if="playerSearching" class="px-2 py-1.5 text-gray-400">Searching…</div>
+            <button
+              v-for="u in playerResults" :key="u.id" type="button"
+              class="w-full text-left px-2 py-1.5 hover:bg-gray-50 border-b last:border-b-0"
+              @click="pickPlayer(u)"
+            >
+              <span class="font-medium">{{ u.username }}</span>
+              <span v-if="u.banned" class="ml-1 text-red-500">(banned)</span>
+            </button>
+          </div>
+        </div>
+
+        <div v-if="playerDetailLoading" class="text-gray-400">Loading…</div>
+        <div v-else-if="playerDetail" class="rounded border border-blue-200 bg-blue-50 px-3 py-2 space-y-1">
+          <div class="font-medium text-gray-800">{{ playerDetail.username }}</div>
+          <div class="text-[11px] text-gray-600">
+            Current streak: {{ playerDetail.dailyStreakCount }} day{{ playerDetail.dailyStreakCount === 1 ? '' : 's' }}
+          </div>
+          <div class="text-[11px] text-gray-600">Last settled: {{ playerDetail.dailyStreakLastBoundaryCdt || '—' }}</div>
+          <div v-if="playerDetail.dailyStreakPendingBoundaryCdt" class="text-[11px] text-amber-600">
+            Pending verdict for: {{ playerDetail.dailyStreakPendingBoundaryCdt }}
+          </div>
+
+          <div class="flex items-center gap-2 pt-1 flex-wrap">
+            <label class="text-[11px] text-gray-600">Set streak to</label>
+            <input v-model.number="playerTargetStreak" type="number" min="0" max="3650" step="1" class="w-24 border rounded px-2 py-1" />
+            <span class="text-[11px] text-gray-500">day(s)</span>
+            <button
+              type="button"
+              class="px-3 py-1 rounded-md font-medium bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50"
+              :disabled="!canSetPlayerStreak || playerSetting" @click="submitSetPlayerStreak"
+            >{{ playerSetting ? 'Setting…' : 'Set streak' }}</button>
+          </div>
+          <p v-if="playerSetError" class="text-red-600">{{ playerSetError }}</p>
+          <p v-if="playerSetSuccess" class="text-emerald-600">{{ playerSetSuccess }}</p>
+        </div>
+      </div>
+
+      <!-- ── Grant everyone streak credit ─────────────────────────── -->
+      <div class="bg-white border rounded p-3 space-y-3">
+        <h2 class="font-semibold text-sm">Grant Everyone Streak Credit</h2>
+        <p class="text-amber-700">
+          ⚠ Credits every active, non-banned player with one streak day for the date below —
+          exactly as if they'd completed every daily task that day, including any milestone
+          reward that day lands on. Meant for a day the site was down or a bug broke everyone's
+          streak. Running this twice for the same date only double-credits anyone who wasn't
+          already settled for that exact day before the first run — check the result message
+          below before re-running.
+        </p>
+
+        <div class="flex items-center gap-2 flex-wrap">
+          <input v-model="grantDate" type="date" :max="todayStr" :min="minGrantDateStr" class="border rounded px-2 py-1" />
+          <button
+            type="button"
+            class="px-3 py-1 rounded-md font-medium bg-amber-600 hover:bg-amber-700 text-white disabled:opacity-50"
+            :disabled="!canGrantDay || grantPhase === 'working'" @click="startGrantDay"
+          >Grant credit</button>
+        </div>
+
+        <div v-if="grantPhase === 'confirm'" class="rounded border border-amber-300 bg-amber-50 px-3 py-2 space-y-2">
+          <p class="text-amber-800">
+            This will credit every active, non-banned player with one streak day for {{ grantDate }}. Are you sure?
+          </p>
+          <div class="flex gap-2">
+            <button type="button" class="px-3 py-1 rounded-md font-medium bg-amber-600 hover:bg-amber-700 text-white" @click="confirmGrantDay">Yes, grant credit</button>
+            <button type="button" class="px-3 py-1 rounded-md font-medium bg-gray-200 hover:bg-gray-300" @click="grantPhase = 'idle'">Cancel</button>
+          </div>
+        </div>
+        <p v-else-if="grantPhase === 'working'" class="text-gray-400">Granting…</p>
+        <p v-if="grantError" class="text-red-600">{{ grantError }}</p>
+        <p v-if="grantSuccess" class="text-emerald-600">{{ grantSuccess }}</p>
+      </div>
+
+      <!-- ── Recent streak changes ─────────────────────────────────── -->
+      <div class="bg-white border rounded p-3 space-y-3">
+        <h2 class="font-semibold text-sm">Recent streak changes</h2>
+        <p v-if="logError" class="text-red-600">{{ logError }}</p>
+        <div v-if="logLoading" class="text-gray-400">Loading…</div>
+        <div v-else-if="logRows.length" class="space-y-1 max-h-96 overflow-y-auto">
+          <div v-for="row in logRows" :key="row.id" class="border rounded px-2 py-1.5 bg-gray-50">
+            <div class="flex flex-wrap items-baseline gap-x-2">
+              <span class="text-[10px] text-gray-500">{{ row.createdAtCdt }}</span>
+              <span class="font-medium">{{ row.user?.username || row.user?.discordTag || 'Unknown admin' }}</span>
+              <span class="text-gray-500">· {{ row.key }}</span>
+              <span v-if="row.targetUsername" class="text-gray-500">· target: {{ row.targetUsername }}</span>
+            </div>
+            <div class="text-gray-700 break-words">
+              <span v-if="row.prevValue != null">{{ row.prevValue }} →</span> {{ row.newValue ?? '—' }}
+            </div>
+          </div>
+        </div>
+        <p v-else class="text-gray-500">No streak changes logged yet.</p>
+        <button type="button" class="text-blue-600 hover:underline" @click="loadLog">Refresh</button>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup>
-import { reactive, ref, computed, onMounted } from 'vue'
+import { reactive, ref, computed, onMounted, onUnmounted, watch } from 'vue'
 
 const loading = ref(false)
 const loadError = ref('')
@@ -231,6 +346,187 @@ async function removeReward(r) {
   }
 }
 
+// ── Player streak: search + lookup + set (mirrors AdminManageUserHp.vue's own
+// debounced/abortable search + per-request-token detail pattern) ──────────────────────────────
+const playerQuery = ref('')
+const playerResults = ref([])
+const playerSearching = ref(false)
+const playerDropdownOpen = ref(false)
+
+let playerSearchTimer = null
+let playerSearchAbort = null
+let playerSearchToken = 0
+let suppressNextPlayerQuerySearch = false
+
+watch(playerQuery, (q) => {
+  if (suppressNextPlayerQuerySearch) {
+    suppressNextPlayerQuerySearch = false
+    return
+  }
+  const trimmed = q.trim()
+  if (playerSearchTimer) clearTimeout(playerSearchTimer)
+  if (trimmed.length < 3) {
+    playerResults.value = []
+    playerSearching.value = false
+    if (playerSearchAbort) playerSearchAbort.abort()
+    return
+  }
+  playerSearching.value = true
+  playerSearchTimer = setTimeout(() => runPlayerSearch(trimmed), 250)
+})
+
+async function runPlayerSearch(q) {
+  if (playerSearchAbort) playerSearchAbort.abort()
+  const abort = new AbortController()
+  playerSearchAbort = abort
+  const token = ++playerSearchToken
+  try {
+    const res = await $fetch('/api/admin/users/search', { params: { q }, signal: abort.signal })
+    if (token !== playerSearchToken) return
+    playerResults.value = res?.users || []
+  } catch (e) {
+    if (token !== playerSearchToken) return
+    playerResults.value = []
+  } finally {
+    if (token === playerSearchToken) playerSearching.value = false
+  }
+}
+
+const playerDetail = ref(null)
+const playerDetailLoading = ref(false)
+const playerTargetStreak = ref(null)
+const playerSetting = ref(false)
+const playerSetError = ref('')
+const playerSetSuccess = ref('')
+let playerDetailToken = 0
+
+async function pickPlayer(u) {
+  playerDropdownOpen.value = false
+  playerResults.value = []
+  suppressNextPlayerQuerySearch = true
+  playerQuery.value = u.username
+  playerSetError.value = ''
+  playerSetSuccess.value = ''
+  playerDetail.value = null
+  playerDetailLoading.value = true
+  const token = ++playerDetailToken
+  try {
+    const res = await $fetch('/api/admin/daily-streak-player', { params: { userId: u.id } })
+    if (token === playerDetailToken) {
+      playerDetail.value = res
+      playerTargetStreak.value = res?.dailyStreakCount ?? 0
+    }
+  } catch (e) {
+    if (token === playerDetailToken) playerSetError.value = e?.data?.statusMessage || 'Failed to load player streak'
+  } finally {
+    if (token === playerDetailToken) playerDetailLoading.value = false
+  }
+}
+
+const canSetPlayerStreak = computed(() =>
+  !!playerDetail.value && Number.isInteger(playerTargetStreak.value) && playerTargetStreak.value >= 0 && playerTargetStreak.value <= 3650
+)
+
+async function submitSetPlayerStreak() {
+  if (!canSetPlayerStreak.value) return
+  playerSetting.value = true
+  playerSetError.value = ''
+  playerSetSuccess.value = ''
+  const token = playerDetailToken
+  const userId = playerDetail.value.id
+  try {
+    const res = await $fetch('/api/admin/daily-streak-player', {
+      method: 'POST',
+      body: { userId, streakCount: playerTargetStreak.value },
+    })
+    if (token !== playerDetailToken) return
+    playerDetail.value = { ...playerDetail.value, dailyStreakCount: res.dailyStreakCount }
+    playerSetSuccess.value = `Streak set to ${res.dailyStreakCount} day${res.dailyStreakCount === 1 ? '' : 's'}.`
+    await loadLog()
+  } catch (e) {
+    if (token !== playerDetailToken) return
+    playerSetError.value = e?.data?.statusMessage || 'Failed to set streak'
+  } finally {
+    playerSetting.value = false
+  }
+}
+
+// ── Grant everyone streak credit ────────────────────────────────────────────────────────────
+function chicagoTodayStr() {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }) // en-CA => YYYY-MM-DD
+}
+// Pure calendar-day arithmetic on the Y/M/D parts via a UTC-anchored Date, deliberately not
+// `new Date(`${todayStr}T12:00:00`)` — that string has no zone, so the JS Date it produces is in
+// the BROWSER's local zone, not Chicago's, and in a far-enough-ahead zone (e.g. UTC+14) noon
+// local can land on the previous UTC calendar day once re-read via toISOString(), shifting this
+// bound off by one. Working entirely in UTC sidesteps the browser's zone altogether.
+function chicagoMinDateStr(todayStr) {
+  const [y, m, d] = todayStr.split('-').map(Number)
+  const utc = new Date(Date.UTC(y, m - 1, d))
+  utc.setUTCDate(utc.getUTCDate() - 30)
+  return utc.toISOString().slice(0, 10)
+}
+
+// Recomputed on `nowTick` (bumped on mount and whenever the tab regains focus/visibility), not
+// frozen once at script-setup time — otherwise an admin who leaves this page open across a
+// Chicago midnight rollover would keep seeing yesterday's bounds (can't pick the new "today",
+// oldest selectable day also off by one) until a full reload. The server independently validates
+// with a fresh clock on every request regardless, so this only affects the client-side bound
+// display/guard, never correctness.
+const nowTick = ref(0)
+const todayStr = computed(() => { void nowTick.value; return chicagoTodayStr() })
+const minGrantDateStr = computed(() => { void nowTick.value; return chicagoMinDateStr(todayStr.value) })
+
+const grantDate = ref(todayStr.value)
+const grantPhase = ref('idle') // idle | confirm | working
+const grantError = ref('')
+const grantSuccess = ref('')
+
+const canGrantDay = computed(() => !!grantDate.value && grantDate.value >= minGrantDateStr.value && grantDate.value <= todayStr.value)
+
+function startGrantDay() {
+  if (!canGrantDay.value) return
+  grantError.value = ''
+  grantSuccess.value = ''
+  grantPhase.value = 'confirm'
+}
+
+async function confirmGrantDay() {
+  grantPhase.value = 'working'
+  grantError.value = ''
+  try {
+    const res = await $fetch('/api/admin/daily-streak-grant-day', {
+      method: 'POST',
+      body: { date: grantDate.value },
+    })
+    grantSuccess.value = `Credited ${res.credited} of ${res.eligible} eligible account${res.eligible === 1 ? '' : 's'}; ${res.skipped} already settled for that day.`
+    await loadLog()
+  } catch (e) {
+    grantError.value = e?.data?.statusMessage || 'Failed to grant streak credit'
+  } finally {
+    grantPhase.value = 'idle'
+  }
+}
+
+// ── Recent streak changes ───────────────────────────────────────────────────────────────────
+const logRows = ref([])
+const logLoading = ref(false)
+const logError = ref('')
+
+async function loadLog() {
+  logLoading.value = true
+  logError.value = ''
+  try {
+    const res = await $fetch('/api/admin/daily-streak-changes', { params: { limit: 100 } })
+    logRows.value = res || []
+  } catch (e) {
+    logError.value = e?.data?.statusMessage || 'Failed to load streak change log'
+    logRows.value = []
+  } finally {
+    logLoading.value = false
+  }
+}
+
 // ── Load ───────────────────────────────────────────────────────────────
 async function load() {
   loading.value = true
@@ -245,6 +541,7 @@ async function load() {
     ctoonsCatalog.value = ctoonsData || []
     packsCatalog.value = packsData?.items || []
     await loadRewards()
+    await loadLog()
   } catch (e) {
     loadError.value = e?.data?.statusMessage || 'Failed to load Daily Streak settings'
   } finally {
@@ -252,5 +549,13 @@ async function load() {
   }
 }
 
-onMounted(load)
+function bumpNowTick() { nowTick.value++ }
+
+onMounted(() => {
+  load()
+  document.addEventListener('visibilitychange', bumpNowTick)
+})
+onUnmounted(() => {
+  document.removeEventListener('visibilitychange', bumpNowTick)
+})
 </script>
