@@ -113,10 +113,7 @@ export default defineEventHandler(async (event) => {
         })
       } else if (gameName === 'Clash' || gameName === 'TKO') {
         config = await db.gameConfig.create({
-          data: {
-            gameName,
-            pointsPerWin: gameName === 'TKO' ? 300 : 0
-          }
+          data: { gameName }
         })
       } else if (gameName === 'Winwheel') {
         config = await db.gameConfig.create({

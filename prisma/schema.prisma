@@ -1959,6 +1959,17 @@ model GameConfig {
   grandPrizeCtoon   Ctoon?  @relation("GrandPrize", fields: [grandPrizeCtoonId], references: [id])
   pointsPerWin      Int?    @default(0)
 
+  // — Match payouts for the head-to-head games (TKO, gToons Clash, OG gToons, Ed, Edd n Eddy RPS,
+  // Pokemon) — the points a finished match pays, typed in by an admin on that game's admin tab.
+  // Read through readMatchPayouts() in server/utils/gamePoints.js; there is no built-in amount or
+  // percentage anywhere in the code, so 0 (the default) means that result pays nothing. Every
+  // award is still capped by what is left of the player's daily games pool
+  // (GlobalGameConfig.dailyPointLimit). `pointsPerWin` above is no longer read by these games.
+  matchPvpWinPoints  Int @default(0) // winning against another player
+  matchPvpLossPoints Int @default(0) // losing (or tying) against another player, played to the end
+  matchBotWinPoints  Int @default(0) // winning against the computer
+  matchBotLossPoints Int @default(0) // losing (or tying) against the computer, played to the end
+
   // — Winball physics settings —
   winballGravity             Float? @default(15)
   winballBallMass            Float? @default(8)

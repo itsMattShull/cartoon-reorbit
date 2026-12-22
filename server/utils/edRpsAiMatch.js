@@ -34,7 +34,7 @@
 import { randomInt, randomUUID } from 'crypto'
 import { prisma as db } from '../prisma.js'
 import { encryptIp } from './ip-encrypt.js'
-import { awardMatchPoints, MATCH_AWARD_SHARE } from './gamePoints.js'
+import { awardCappedGamePoints, MATCH_PAYOUT_SELECT, readMatchPayouts, matchPayoutFor } from './gamePoints.js'
 import { hasLiveEdRpsMatch } from './edRpsRuntime.js'
 // `#lib/...` (package.json "imports", not a relative path) — same Nitro
 // dev-bundler relative-depth bug as server/utils/asteroidEngine.js's import
@@ -82,7 +82,7 @@ async function loadConfig() {
   const [game, global] = await Promise.all([
     db.gameConfig.findUnique({
       where: { gameName: 'EdRps' },
-      select: { pointsPerWin: true, edRpsRoundSeconds: true, edRpsWinsNeeded: true, edRpsMaxRounds: true }
+      select: { ...MATCH_PAYOUT_SELECT, edRpsRoundSeconds: true, edRpsWinsNeeded: true, edRpsMaxRounds: true }
     }).catch(() => null),
     db.globalGameConfig.findUnique({ where: { id: 'singleton' }, select: { dailyPointLimit: true } }).catch(() => null)
   ])
@@ -92,7 +92,8 @@ async function loadConfig() {
     maxRounds: game?.edRpsMaxRounds
   })
   configCache = {
-    pointsPerWin: Math.max(0, Number(game?.pointsPerWin ?? 0)),
+    // The admin-set match payouts (GameConfig.match*Points — see gamePoints.js).
+    payouts: readMatchPayouts(game),
     dailyCap: Math.max(0, Number(global?.dailyPointLimit ?? 250)),
     roundSeconds: clamped.roundSeconds,
     winsNeeded: clamped.winsNeeded,
@@ -327,12 +328,12 @@ async function persistAndAwardAiMatch(match, { endReason, humanWon }) {
     endedAt: new Date()
   }
 
-  // Against the computer: a win pays 100% of the daily games pool, a loss played to the end pays
-  // 50%, and a forfeit pays nothing (MATCH_AWARD_SHARE in gamePoints.js).
-  const share = humanWon
-    ? MATCH_AWARD_SHARE.BOT_WIN
-    : (endReason === 'natural' ? MATCH_AWARD_SHARE.BOT_LOSS : 0)
-  if (!(share > 0)) {
+  // Against the computer: a win pays the admin-set "win vs computer" amount, a loss played to the
+  // end pays the "loss vs computer" amount, and a forfeit pays nothing (gamePoints.js).
+  const amount = humanWon || endReason === 'natural'
+    ? matchPayoutFor(cfg.payouts, { vsComputer: true, won: !!humanWon })
+    : 0
+  if (!(amount > 0)) {
     await db.edRpsMatch.create({ data: { ...row, pointsAwarded: 0 } })
     return { awarded: 0, suppressReason: null }
   }
@@ -366,11 +367,11 @@ async function persistAndAwardAiMatch(match, { endReason, humanWon }) {
     })
     if (claim.count !== 1) return
 
-    awarded = await awardMatchPoints(tx, {
+    awarded = await awardCappedGamePoints(tx, {
       userId: match.userId,
       gameName: 'EdRps',
       cap: cfg.dailyCap,
-      share,
+      pointsPerWin: amount,
       method: 'Game - Ed, Edd n Eddy RPS (AI)'
     })
 

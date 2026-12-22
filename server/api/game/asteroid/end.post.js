@@ -105,8 +105,8 @@ export default defineEventHandler(async (event) => {
       try {
         await prisma.$transaction(async (tx) => {
           // Advisory lock on the user so two award paths racing on the same daily pool can't
-          // both read a stale "used" total and jointly exceed the cap. (Tower Stack's copy of
-          // this transaction omits the lock; this one follows server/utils/gamePoints.js.)
+          // both read a stale "used" total and jointly exceed the cap (same lock as
+          // server/utils/gamePoints.js and the other arcade endpoints).
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`
 
           const agg = await tx.gamePointLog.aggregate({

@@ -583,11 +583,18 @@
             </span>
           </label>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
-            <div>
-              <label class="block text-xs font-medium text-gray-700">Points Per Win (not used)</label>
-              <input type="number" v-model.number="clashPointsPerWin" class="border rounded-md px-2 py-1.5 text-sm w-full" />
-              <p class="text-xs text-gray-500 mt-1">Not used any more. A match played to the end pays a share of the Daily Games Pool Cap instead: 100% to both players against another player; against the computer, 100% for a win and 50% for a loss.</p>
+          <div class="mb-4">
+            <h3 class="text-xs font-semibold mb-1">Match payouts (points)</h3>
+            <p class="text-xs text-gray-500 mb-2">
+              The points each result pays. 0 pays nothing. A tie pays the loss amount, and a loss is only paid
+              when the match is played to the end. Every award is capped by what is left of the player's
+              Daily Games Pool (Global Settings tab).
+            </p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div v-for="f in matchPayoutInputs('Clash')" :key="f.key">
+                <label class="block text-xs font-medium text-gray-700">{{ f.label }}</label>
+                <input type="number" min="0" step="1" v-model.number="matchPayouts.Clash[f.key]" class="border rounded-md px-2 py-1.5 text-sm w-full" />
+              </div>
             </div>
           </div>
           <button @click="saveClashConfig" :disabled="loadingClash" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50">
@@ -600,7 +607,7 @@
         <section v-if="activeTab === 'EdRps'" role="tabpanel" aria-label="Ed, Edd n Eddy RPS Settings">
           <h2 class="text-sm font-semibold mb-3">Ed, Edd n Eddy RPS Settings</h2>
           <p class="text-xs text-gray-500 mb-4">
-            Wins here draw from the daily games pool shared by every game, set on the Global
+            Matches here pay from the daily games pool shared by every game, set on the Global
             Settings tab. Only matches played to a natural finish pay out — forfeits and quits
             never do. Every value below is clamped again by the
             game engine on read, so a bad number here cannot break a live match.
@@ -616,12 +623,21 @@
             </p>
           </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
-            <div>
-              <label class="block text-xs font-medium text-gray-700">Points Per Win (not used)</label>
-              <input type="number" v-model.number="edRpsPointsPerWin" class="border rounded-md px-2 py-1.5 text-sm w-full" />
-              <p class="text-xs text-gray-500 mt-1">Not used any more. A match played to the end pays a share of the Daily Games Pool Cap instead: 100% to both players against another player; against the computer, 100% for a win and 50% for a loss.</p>
+          <div class="mb-4">
+            <h3 class="text-xs font-semibold mb-1">Match payouts (points)</h3>
+            <p class="text-xs text-gray-500 mb-2">
+              The points each result pays. 0 pays nothing. A tie pays the loss amount, and a loss is only paid
+              when the match is played to the end. Every award is capped by what is left of the player's
+              Daily Games Pool (Global Settings tab).
+            </p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div v-for="f in matchPayoutInputs('EdRps')" :key="f.key">
+                <label class="block text-xs font-medium text-gray-700">{{ f.label }}</label>
+                <input type="number" min="0" step="1" v-model.number="matchPayouts.EdRps[f.key]" class="border rounded-md px-2 py-1.5 text-sm w-full" />
+              </div>
             </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
             <div>
               <label class="block text-xs font-medium text-gray-700">Round Timer (seconds)</label>
               <input type="number" v-model.number="edRpsRoundSeconds" class="border rounded-md px-2 py-1.5 text-sm w-full" min="5" max="60" />
@@ -694,12 +710,22 @@
             </p>
           </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
-            <div>
-              <label class="block text-xs font-medium text-gray-700">Points Per Win</label>
-              <input type="number" v-model.number="pkmnPointsPerWin" class="w-full border border-gray-300 rounded px-1.5 py-1 text-xs text-gray-900" />
-              <p class="text-[11px] text-gray-400 mt-1">Paid to the winner of a completed head-to-head battle.</p>
+          <div class="mb-4">
+            <h3 class="text-xs font-semibold mb-1">Match payouts (points)</h3>
+            <p class="text-xs text-gray-500 mb-2">
+              The points each result pays. 0 pays nothing. A tie pays the loss amount, and a loss is only paid
+              when the match is played to the end. Every award is capped by what is left of the player's
+              Daily Games Pool (Global Settings tab). This game has no computer opponent on the server, so only the two
+            player-vs-player amounts apply; the single-player mode never pays.
+            </p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div v-for="f in matchPayoutInputs('PokemonBattle')" :key="f.key">
+                <label class="block text-xs font-medium text-gray-700">{{ f.label }}</label>
+                <input type="number" min="0" step="1" v-model.number="matchPayouts.PokemonBattle[f.key]" class="border rounded-md px-2 py-1.5 text-sm w-full" />
+              </div>
             </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
             <div>
               <label class="block text-xs font-medium text-gray-700">Round Timer (seconds)</label>
               <input type="number" v-model.number="pkmnRoundSeconds" min="5" max="60" class="w-full border border-gray-300 rounded px-1.5 py-1 text-xs text-gray-900" />
@@ -816,12 +842,20 @@
             </p>
           </div>
 
-          <div class="mb-4 max-w-xs">
-            <label class="block text-xs font-medium text-gray-700">PvP Points Per Win (not used)</label>
-            <input type="number" min="0" v-model.number="ogGtoonsPointsPerWin" class="border rounded-md px-2 py-1.5 text-sm w-full" />
-            <p class="text-[11px] text-gray-500 mt-1">
-              Not used any more. A match played to the end pays a share of the Daily Games Pool Cap instead: 100% to both players against another player; against the computer, 100% for a win and 50% for a loss. Forfeits, timeouts and tournament games pay nothing.
+          <div class="mb-4">
+            <h3 class="text-xs font-semibold mb-1">Match payouts (points)</h3>
+            <p class="text-xs text-gray-500 mb-2">
+              The points each result pays. 0 pays nothing. A tie pays the loss amount, and a loss is only paid
+              when the match is played to the end. Every award is capped by what is left of the player's
+              Daily Games Pool (Global Settings tab). The computer amounts are for Practice matches. Forfeits, timeouts and
+            tournament games pay nothing.
             </p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div v-for="f in matchPayoutInputs('OgGtoons')" :key="f.key">
+                <label class="block text-xs font-medium text-gray-700">{{ f.label }}</label>
+                <input type="number" min="0" step="1" v-model.number="matchPayouts.OgGtoons[f.key]" class="border rounded-md px-2 py-1.5 text-sm w-full" />
+              </div>
+            </div>
           </div>
 
           <div class="space-y-2 mb-4">
@@ -2027,11 +2061,19 @@
 
           <div class="mb-4 bg-white border rounded-lg p-3">
             <h3 class="text-xs font-semibold mb-2">Settings</h3>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
-              <div>
-                <label class="block text-xs font-medium text-gray-700">Points Per Win (not used)</label>
-                <input type="number" v-model.number="tkoPointsPerWin" min="0" class="border rounded-md px-2 py-1.5 text-sm w-full" />
-                <p class="text-xs text-gray-500 mt-1">Not used any more. A match played to the end pays a share of the Daily Games Pool Cap instead: 100% to both players against another player; against the computer, 100% for a win and 50% for a loss.</p>
+            <div class="mb-4">
+              <h3 class="text-xs font-semibold mb-1">Match payouts (points)</h3>
+              <p class="text-xs text-gray-500 mb-2">
+                The points each result pays. 0 pays nothing. A tie pays the loss amount, and a loss is only paid
+                when the match is played to the end. Every award is capped by what is left of the player's
+                Daily Games Pool (Global Settings tab). TKO pays per counted round, not per match; training rounds use the
+              computer amounts, and a disconnect or forfeit pays the loser nothing.
+              </p>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div v-for="f in matchPayoutInputs('TKO')" :key="f.key">
+                  <label class="block text-xs font-medium text-gray-700">{{ f.label }}</label>
+                  <input type="number" min="0" step="1" v-model.number="matchPayouts.TKO[f.key]" class="border rounded-md px-2 py-1.5 text-sm w-full" />
+                </div>
               </div>
             </div>
             <button @click="saveTkoConfig" :disabled="loadingTkoConfig" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50">
@@ -2195,9 +2237,34 @@ const loadingGlobal         = ref(false)
 const leftCupPoints         = ref(0)
 const rightCupPoints        = ref(0)
 const goldCupPoints         = ref(0)
-const clashPointsPerWin     = ref(1)
+// Match payouts for the head-to-head games: four admin-typed amounts per game, stored on that
+// game's GameConfig row (matchPvpWinPoints, ... — see server/utils/gamePoints.js).
+const MATCH_PAYOUT_INPUTS = [
+  { key: 'matchPvpWinPoints',  label: 'Win against another player',  vsComputer: false },
+  { key: 'matchPvpLossPoints', label: 'Loss against another player', vsComputer: false },
+  { key: 'matchBotWinPoints',  label: 'Win against the computer',    vsComputer: true },
+  { key: 'matchBotLossPoints', label: 'Loss against the computer',   vsComputer: true }
+]
+// Games with no computer opponent on the server only show the player-vs-player amounts.
+const MATCH_PAYOUT_NO_COMPUTER = ['PokemonBattle']
+const matchPayoutInputs = (game) =>
+  MATCH_PAYOUT_INPUTS.filter(f => !f.vsComputer || !MATCH_PAYOUT_NO_COMPUTER.includes(game))
+const blankMatchPayouts = () => Object.fromEntries(MATCH_PAYOUT_INPUTS.map(f => [f.key, 0]))
+const matchPayouts = reactive({
+  Clash: blankMatchPayouts(), TKO: blankMatchPayouts(), EdRps: blankMatchPayouts(),
+  PokemonBattle: blankMatchPayouts(), OgGtoons: blankMatchPayouts()
+})
+function loadMatchPayouts(game, row) {
+  for (const f of MATCH_PAYOUT_INPUTS) matchPayouts[game][f.key] = Number.isInteger(row?.[f.key]) ? row[f.key] : 0
+}
+// What the save sends: only the amounts this game shows, as whole numbers of 0 or more.
+function matchPayoutBody(game) {
+  return Object.fromEntries(matchPayoutInputs(game).map((f) => {
+    const n = Math.floor(Number(matchPayouts[game][f.key]))
+    return [f.key, Number.isFinite(n) && n > 0 ? n : 0]
+  }))
+}
 const clashHidden           = ref(true)
-const tkoPointsPerWin       = ref(300)
 const loadingWinball        = ref(false)
 const winballBackboardFile  = ref(null)
 const uploadingBackboard    = ref(false)
@@ -2208,7 +2275,6 @@ const winballBumperImagePaths = ref(['', '', ''])
 const loadingClash          = ref(false)
 
 // Ed, Edd n Eddy RPS
-const edRpsPointsPerWin          = ref(0)
 const edRpsRoundSeconds          = ref(15)
 const edRpsWinsNeeded            = ref(4)
 const edRpsMaxRounds             = ref(7)
@@ -2235,7 +2301,6 @@ const PKMN_AUDIO_SLOTS = [
   { key: 'menumusic',   label: 'Menu music' }
 ]
 const pkmnEnabled               = ref(true)
-const pkmnPointsPerWin          = ref(0)
 const pkmnRoundSeconds          = ref(12)
 const pkmnWinsNeeded            = ref(3)
 const pkmnMaxRounds             = ref(9)
@@ -2258,7 +2323,6 @@ const ogGtoonsTournamentsEnabled  = ref(false)
 const ogWinPack                   = ref({ packId: null, limit: null })
 const ogPackRewardEl              = ref(null)
 const ogGtoonsGamesPageVisible    = ref(true)
-const ogGtoonsPointsPerWin        = ref(0)
 const ogGtoonsQueueDiscordChannelId = ref('')
 const loadingOgGtoons             = ref(false)
 // Card-reveal pacing (ms). null/blank = use the built-in default; see utils/ogGtoonReveal.js.
@@ -2646,7 +2710,7 @@ async function loadSettings() {
   allCtoons.value = await $fetch('/api/admin/game-ctoons?select=id,name,rarity,assetPath,quantity')
 
   const cc = await $fetch('/api/admin/game-config?gameName=Clash')
-  clashPointsPerWin.value = cc.pointsPerWin
+  loadMatchPayouts('Clash', cc)
   // Only an explicit false shows the game, so a row predating the migration reads as hidden.
   clashHidden.value = cc.clashHidden !== false
 
@@ -2658,7 +2722,7 @@ async function loadSettings() {
   // games' settings down with it.
   try {
     const er = await $fetch('/api/admin/game-config?gameName=EdRps')
-    edRpsPointsPerWin.value        = er.pointsPerWin ?? 0
+    loadMatchPayouts('EdRps', er)
     edRpsRoundSeconds.value        = er.edRpsRoundSeconds ?? 15
     edRpsWinsNeeded.value          = er.edRpsWinsNeeded ?? 4
     edRpsMaxRounds.value           = er.edRpsMaxRounds ?? 7
@@ -2675,7 +2739,7 @@ async function loadSettings() {
     const pk = await $fetch('/api/admin/game-config?gameName=PokemonBattle')
     // Only an explicit false is off, so a row predating the migration reads as live.
     pkmnEnabled.value             = pk.pokemonBattleEnabled !== false
-    pkmnPointsPerWin.value        = pk.pointsPerWin ?? 0
+    loadMatchPayouts('PokemonBattle', pk)
     pkmnRoundSeconds.value        = pk.pokemonBattleRoundSeconds ?? 12
     pkmnWinsNeeded.value          = pk.pokemonBattleWinsNeeded ?? 3
     pkmnMaxRounds.value           = pk.pokemonBattleMaxRounds ?? 9
@@ -2701,7 +2765,7 @@ async function loadSettings() {
     ogGtoonsPracticeEnabled.value     = og.ogGtoonsPracticeEnabled     === true
     ogGtoonsTournamentsEnabled.value  = og.ogGtoonsTournamentsEnabled  === true
     ogGtoonsGamesPageVisible.value    = og.ogGtoonsGamesPageVisible    !== false
-    ogGtoonsPointsPerWin.value        = Number.isInteger(og.pointsPerWin) ? og.pointsPerWin : 0
+    loadMatchPayouts('OgGtoons', og)
     ogWinPack.value = { packId: og.ogGtoonsWinPackId ?? null, limit: og.ogGtoonsWinPackPerUserLimit ?? null }
     ogGtoonsQueueDiscordChannelId.value = og.ogGtoonsQueueDiscordChannelId ?? ''
     for (const k of Object.keys(ogRevealMs)) ogRevealMs[k] = Number.isInteger(og[k]) ? og[k] : null
@@ -2711,7 +2775,7 @@ async function loadSettings() {
   }
 
   const tc = await $fetch('/api/admin/game-config?gameName=TKO')
-  tkoPointsPerWin.value = tc.pointsPerWin ?? 300
+  loadMatchPayouts('TKO', tc)
 
   const ro = await $fetch('/api/admin/game-config?gameName=ReOrbitMatch')
   reorbitPlaysPerPeriod.value   = ro.reorbitPlaysPerPeriod ?? 3
@@ -3163,7 +3227,7 @@ async function saveClashConfig() {
       method: 'POST',
       body: {
         gameName:        'Clash',
-        pointsPerWin:    clashPointsPerWin.value,
+        ...matchPayoutBody('Clash'),
         clashHidden:     clashHidden.value,
         dailyPointLimit: globalDailyPointLimit.value
       }
@@ -3184,7 +3248,7 @@ async function savePkmnConfig() {
       body: {
         gameName:                         'PokemonBattle',
         pokemonBattleEnabled:             pkmnEnabled.value,
-        pointsPerWin:                     pkmnPointsPerWin.value,
+        ...matchPayoutBody('PokemonBattle'),
         pokemonBattleRoundSeconds:        pkmnRoundSeconds.value,
         pokemonBattleWinsNeeded:          pkmnWinsNeeded.value,
         pokemonBattleMaxRounds:           pkmnMaxRounds.value,
@@ -3219,7 +3283,7 @@ async function saveOgGtoonsConfig() {
         ogGtoonsPracticeEnabled:     ogGtoonsPracticeEnabled.value,
         ogGtoonsTournamentsEnabled:  ogGtoonsTournamentsEnabled.value,
         ogGtoonsGamesPageVisible:    ogGtoonsGamesPageVisible.value,
-        pointsPerWin:                Number.isInteger(ogGtoonsPointsPerWin.value) ? ogGtoonsPointsPerWin.value : 0,
+        ...matchPayoutBody('OgGtoons'),
         ogGtoonsWinPackId:           ogWinPack.value.packId,
         ogGtoonsWinPackPerUserLimit: ogWinPack.value.limit,
         ogGtoonsQueueDiscordChannelId: ogGtoonsQueueDiscordChannelId.value,
@@ -3307,7 +3371,7 @@ async function saveEdRpsConfig() {
       method: 'POST',
       body: {
         gameName:                 'EdRps',
-        pointsPerWin:             edRpsPointsPerWin.value,
+        ...matchPayoutBody('EdRps'),
         edRpsRoundSeconds:        edRpsRoundSeconds.value,
         edRpsWinsNeeded:          edRpsWinsNeeded.value,
         edRpsMaxRounds:           edRpsMaxRounds.value,
@@ -3331,7 +3395,7 @@ async function saveTkoConfig() {
       method: 'POST',
       body: {
         gameName:        'TKO',
-        pointsPerWin:    tkoPointsPerWin.value,
+        ...matchPayoutBody('TKO'),
         dailyPointLimit: globalDailyPointLimit.value
       }
     })

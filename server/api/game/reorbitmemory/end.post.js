@@ -85,6 +85,10 @@ export default defineEventHandler(async (event) => {
     if (pointsPerGame > 0) {
       try {
         await prisma.$transaction(async (tx) => {
+          // Per-user lock shared with every other award path (server/utils/gamePoints.js): all games
+          // draw from one daily pool, so two games ending at once must not both read a stale total.
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`
+
           const agg = await tx.gamePointLog.aggregate({
             where: { userId, createdAt: { gte: boundary } },
             _sum: { points: true }

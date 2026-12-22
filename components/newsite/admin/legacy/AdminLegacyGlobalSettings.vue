@@ -62,12 +62,7 @@
           <div class="flex flex-col gap-1">
             <label class="text-xs font-medium">Daily Games Pool Cap</label>
             <input type="number" class="border rounded-md px-2 py-1.5 text-sm" v-model.number="dailyPointLimit" />
-            <p class="text-[10px] text-gray-500">Combined max points per 24h window (8pm CST reset) from every game: the arcade games (Winball, ReOrbit Match, ...) and the head-to-head games (TKO, gToons Clash, OG gToons, Ed, Edd n Eddy RPS).</p>
-          </div>
-          <div class="flex flex-col gap-1">
-            <label class="text-xs font-medium">TKO Points Per Win (not used)</label>
-            <input type="number" min="0" class="border rounded-md px-2 py-1.5 text-sm" v-model.number="tkoPointsPerWin" />
-            <p class="text-[10px] text-gray-500">Not used any more. A match played to the end pays a share of the Daily Games Pool Cap instead: 100% to both players against another player; against the computer, 100% for a win and 50% for a loss.</p>
+            <p class="text-[10px] text-gray-500">Combined max points per 24h window (8pm CST reset) from every game: the arcade games (Winball, ReOrbit Match, ...) and the head-to-head games (TKO, gToons Clash, OG gToons, Ed, Edd n Eddy RPS). What each game pays is set on its own tab of the Games admin page.</p>
           </div>
           <div class="flex flex-col gap-1">
             <label class="text-xs font-medium">Max cZone Visits Per Day</label>
@@ -690,7 +685,6 @@ const dailyLoginPoints     = ref(500)
 const dailyNewUserPoints   = ref(1000)
 const czoneVisitPoints     = ref(20)
 const dailyPointLimit      = ref(250)
-const tkoPointsPerWin      = ref(300)
 const czoneVisitMaxPerDay  = ref(10)
 const czoneCount           = ref(3)
 const phashDuplicateThreshold = ref(14)
@@ -791,12 +785,6 @@ async function loadGlobal() {
   } catch (e) {
     console.error('Failed to load global config', e)
   }
-  try {
-    const tc = await $fetch('/api/admin/game-config?gameName=TKO')
-    tkoPointsPerWin.value = Number(tc?.pointsPerWin ?? 300)
-  } catch (e) {
-    console.error('Failed to load TKO config', e)
-  }
 }
 
 async function saveGlobal() {
@@ -811,13 +799,6 @@ async function saveGlobal() {
         dailyPointLimit:      Number(dailyPointLimit.value),
         czoneVisitMaxPerDay:  Number(czoneVisitMaxPerDay.value),
         czoneCount:           Number(czoneCount.value)
-      }
-    })
-    await $fetch('/api/admin/game-config', {
-      method: 'POST',
-      body: {
-        gameName:     'TKO',
-        pointsPerWin: Number(tkoPointsPerWin.value)
       }
     })
     toast.value = { type: 'ok', msg: 'Global points saved.' }

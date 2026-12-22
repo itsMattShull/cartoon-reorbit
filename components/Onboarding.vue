@@ -630,7 +630,7 @@ const items = computed(() => {
     {
       id: 'games',
       done: Boolean(st.gamePointsComplete),
-      text: `Daily games pool: win up to ${dailyPointLimit} combined points. Finish one match of TKO, OG gToons or Ed, Edd n Eddy RPS against another player for all of it, or play Winball or ReOrbit Memory.`
+      text: `Daily games pool: win up to ${dailyPointLimit} combined points from any of the games, such as TKO, OG gToons, Ed, Edd n Eddy RPS, Winball or ReOrbit Memory.`
     },
     {
       id: 'winwheel',

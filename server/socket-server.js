@@ -23,7 +23,8 @@ import { dirname }        from 'node:path'
 import { fileURLToPath }  from 'node:url'
 import { randomUUID }     from 'crypto'
 import jwt                from 'jsonwebtoken'
-import { awardMatchPoints, MATCH_AWARD_SHARE } from './utils/gamePoints.js'
+import { awardCappedGamePoints, loadMatchPayouts, matchPayoutFor } from './utils/gamePoints.js'
+import { playersShareDevice } from './utils/sameDevice.js'
 import { registerEdRps, startEdRpsSweep } from './utils/edRpsRuntime.js'
 import { registerEdRpsAi, startEdRpsAiSweep } from './utils/edRpsAiMatch.js'
 import { registerPokemonBattle, startPokemonBattleSweep } from './utils/pokemonBattleRuntime.js'
@@ -725,21 +726,21 @@ async function settleStakes(recordId, { outcome, winnerUserId, whoLeftUserId } =
   })
 }
 
-// Pays `share` of the daily games pool for a finished gToons Clash match (MATCH_AWARD_SHARE in
-// server/utils/gamePoints.js; the pool cap still applies). Never throws. Returns the points awarded.
-async function awardClashMatchPoints(userId, share) {
-  if (!userId || !(share > 0)) return 0
+// Pays one player of a finished gToons Clash match the amount an admin set on the Clash admin tab
+// for that result — win or loss, against another player or the computer (GameConfig.match*Points,
+// see server/utils/gamePoints.js; the pool cap still applies). `result` is { vsComputer, won };
+// a tie is not a win. Never throws. Returns the points awarded.
+async function awardClashMatchPoints(userId, result) {
+  if (!userId || !result) return 0
   try {
-    const globalConfig = await db.globalGameConfig.findUnique({
-      where: { id: 'singleton' },
-      select: { dailyPointLimit: true }
-    })
-    if (!globalConfig) return 0
-    return await db.$transaction((tx) => awardMatchPoints(tx, {
+    const { payouts, cap } = await loadMatchPayouts(db, 'Clash')
+    const amount = matchPayoutFor(payouts, result)
+    if (!(amount > 0)) return 0
+    return await db.$transaction((tx) => awardCappedGamePoints(tx, {
       userId,
       gameName: 'Clash',
-      cap: globalConfig.dailyPointLimit,
-      share,
+      cap,
+      pointsPerWin: amount,
       method: 'Game - gToons Clash'
     }))
   } catch (e) {
@@ -748,24 +749,22 @@ async function awardClashMatchPoints(userId, share) {
   }
 }
 
-// OG gToons practice (against the computer) played to a natural finish: a win pays 100% of the
-// daily games pool, a loss or tie pays 50%. Wraps the practice result recorder so the practice
+// OG gToons practice (against the computer) played to a natural finish: a win pays the admin-set
+// "win vs computer" amount, a loss or tie the "loss vs computer" amount (OG gToons admin tab). Wraps the practice result recorder so the practice
 // module itself stays free of any points code; ogGtoonsPractice.js only calls this for a natural
 // finish, and only once per match. Never throws.
 async function recordPracticeResultAndPay(result) {
   const saved = await recordPracticeResult(result)
   if (!saved || !result?.userId) return saved
   try {
-    const globalConfig = await db.globalGameConfig.findUnique({
-      where: { id: 'singleton' },
-      select: { dailyPointLimit: true }
-    })
-    if (globalConfig) {
-      await db.$transaction((tx) => awardMatchPoints(tx, {
+    const { payouts, cap } = await loadMatchPayouts(db, 'OgGtoons')
+    const amount = matchPayoutFor(payouts, { vsComputer: true, won: result.outcome === 'PLAYER_WIN' })
+    if (amount > 0) {
+      await db.$transaction((tx) => awardCappedGamePoints(tx, {
         userId: result.userId,
         gameName: 'OgGtoons',
-        cap: globalConfig.dailyPointLimit,
-        share: result.outcome === 'PLAYER_WIN' ? MATCH_AWARD_SHARE.BOT_WIN : MATCH_AWARD_SHARE.BOT_LOSS,
+        cap,
+        pointsPerWin: amount,
         method: 'Game - gToons (Practice)'
       }))
     }
@@ -825,13 +824,13 @@ async function endMatch(io, match, result) {
   const { winner, playerLanesWon, aiLanesWon } = result;
   let toGive = 0;
 
-  // Against the computer: a win pays 100% of the daily games pool; a loss or tie played to the
-  // end pays 50%. Running out the selection timer is a forfeit and pays nothing, and neither
-  // does an incomplete match.
-  const share = winner === 'player'
-    ? MATCH_AWARD_SHARE.BOT_WIN
-    : ((winner === 'ai' || winner === 'tie') && !result.forfeit ? MATCH_AWARD_SHARE.BOT_LOSS : 0);
-  toGive = await awardClashMatchPoints(match.playerUserId, share);
+  // Against the computer: a win pays the admin-set "win vs computer" amount; a loss or tie played
+  // to the end pays the "loss vs computer" amount. Running out the selection timer is a forfeit
+  // and pays nothing, and neither does an incomplete match.
+  const paidResult = winner === 'player'
+    ? { vsComputer: true, won: true }
+    : ((winner === 'ai' || winner === 'tie') && !result.forfeit ? { vsComputer: true, won: false } : null);
+  toGive = await awardClashMatchPoints(match.playerUserId, paidResult);
 
   // 9) Mark the game record ended
   await db.clashGame.update({
@@ -1275,9 +1274,10 @@ function startPvpTimer(io, roomId) {
           }
         });
         // The other player ran out the clock, so this match was not played to the end: only the
-        // player who stayed is paid.
-        if (winnerUserId) {
-          awarded = await awardClashMatchPoints(winnerUserId, MATCH_AWARD_SHARE.PVP_FINISHED);
+        // player who stayed is paid — and nobody is if both accounts are on the same device
+        // (utils/sameDevice.js), or one account could pay another by letting the clock run.
+        if (winnerUserId && !(await playersShareDevice(db, p1Id, p2Id))) {
+          awarded = await awardClashMatchPoints(winnerUserId, { vsComputer: false, won: true });
         }
         // 👇 NEW: settle the pot for the winner
         const { payouts } = await settleStakes(match.recordId, {
@@ -1356,10 +1356,14 @@ function startPvpTimer(io, roomId) {
           }
         });
 
-        // Played to the end against another player: both players get 100% of the daily games
-        // pool — win, lose or tie.
-        for (const uid of [p1Id, p2Id]) {
-          if (uid) matchPoints[uid] = await awardClashMatchPoints(uid, MATCH_AWARD_SHARE.PVP_FINISHED);
+        // Played to the end against another player: the winner gets the admin-set "win vs
+        // player" amount and the loser (both players of a tie) the "loss vs player" amount. Two
+        // accounts on the same device are paid nothing (utils/sameDevice.js), so one person
+        // cannot pay two of their own accounts with a single match.
+        if (!(await playersShareDevice(db, p1Id, p2Id))) {
+          for (const uid of [p1Id, p2Id]) {
+            if (uid) matchPoints[uid] = await awardClashMatchPoints(uid, { vsComputer: false, won: uid === winnerUserId });
+          }
         }
         awarded = Number(matchPoints[winnerUserId] || 0);
 

@@ -57,7 +57,8 @@ import { enqueueOgTournamentJob } from './queues.js'
 import { createMatchQueue } from './ogGtoonsQueue.js'
 import { registerOgGtoonsTournament } from './ogGtoonsTournamentSocket.js'
 import { registerOgGtoonsAsync, startAsyncReconcile } from './ogGtoonsAsyncSocket.js'
-import { awardMatchPoints, MATCH_AWARD_SHARE } from './gamePoints.js'
+import { awardCappedGamePoints, loadMatchPayouts, matchPayoutFor } from './gamePoints.js'
+import { playersShareDevice } from './sameDevice.js'
 import { recomputeCMoonPointsForUsers } from '../cron/cmoon-points-aggregate.js'
 import { announceOgGtoonsQueueJoin } from './discord.js'
 
@@ -495,25 +496,30 @@ async function persistAndSettle(match, { outcome, winnerUserId, player1Score, pl
 }
 
 /**
- * Pays BOTH players of a PvP match played to a natural finish 100% of the daily games pool — win,
- * lose or tie (MATCH_AWARD_SHARE in gamePoints.js; the pool cap still applies to each player).
+ * Pays the players of a PvP match played to a natural finish the amounts an admin set on the OG gToons
+ * admin tab: the "win vs player" amount to the winner and the "loss vs player" amount to the loser (both
+ * players of a tie) — GameConfig.match*Points, see gamePoints.js; the pool cap still applies to each player.
  * A forfeit or timeout is not "played to the end" and pays nobody, and tournament games never pay —
- * they have their own prizes. Never throws: a points bug must not cost anyone a match result.
+ * they have their own prizes. Two accounts on the same device pay nobody either (sameDevice.js), so
+ * one person cannot pay two of their own accounts with a single match.
+ * Never throws: a points bug must not cost anyone a match result.
  * Returns { [userId]: points actually awarded }.
  */
-async function awardFinishedMatchPoints(match, params) {
+// Exported for tests/dailyGamesPool.db.test.js only.
+export async function awardFinishedMatchPoints(match, params) {
   const awards = {}
   if (params.endReason !== 'natural' || params.outcome === 'INCOMPLETE' || match.tournament) return awards
   try {
-    const globalCfg = await db.globalGameConfig.findUnique({ where: { id: 'singleton' }, select: { dailyPointLimit: true } })
-    if (!globalCfg) return awards
+    const { payouts, cap } = await loadMatchPayouts(db, 'OgGtoons')
+    if (await playersShareDevice(db, match.players[0], match.players[1])) return awards
     for (const userId of new Set(match.players)) {
       if (!userId) continue
-      awards[userId] = await db.$transaction(tx => awardMatchPoints(tx, {
+      const won = params.outcome !== 'TIE' && !!params.winnerUserId && params.winnerUserId === userId
+      awards[userId] = await db.$transaction(tx => awardCappedGamePoints(tx, {
         userId,
         gameName: 'OgGtoons',
-        cap: globalCfg.dailyPointLimit,
-        share: MATCH_AWARD_SHARE.PVP_FINISHED,
+        cap,
+        pointsPerWin: matchPayoutFor(payouts, { vsComputer: false, won }),
         method: 'Game - gToons'
       }))
     }

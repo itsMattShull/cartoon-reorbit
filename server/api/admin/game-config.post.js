@@ -13,6 +13,7 @@ import { invalidateOgGtoonsConfigCache } from '@/server/utils/ogGtoonsConfig'
 import { invalidateClashConfigCache } from '@/server/utils/clashConfig'
 import { REVEAL_TIMING_LIMITS } from '~/utils/ogGtoonReveal'
 import { isValidDiscordSnowflake } from '@/server/utils/cmoon'
+import { MATCH_PAYOUT_FIELDS } from '@/server/utils/gamePoints'
 
 // ── Operation A.S.T.E.R.O.I.D. field tables ──────────────────────────────────────────────
 // Kept as data rather than 26 hand-written if-blocks so the validation, the Prisma write and
@@ -177,6 +178,41 @@ const ASTEROID_FIELDS = [
   ...ASTEROID_BOOLEAN_FIELDS
 ]
 
+// ── Match payouts for the head-to-head games ─────────────────────────────────────────────────
+// TKO, gToons Clash, OG gToons, Ed, Edd n Eddy RPS and Pokemon each carry four admin-typed
+// amounts (MATCH_PAYOUT_FIELDS — see server/utils/gamePoints.js). A save may send any of them;
+// one it leaves out keeps its stored value. Validation, the write and the change log all run off
+// the same list so they cannot drift apart.
+const MATCH_PAYOUT_MAX = 1_000_000
+
+function validateMatchPayouts(payload) {
+  for (const field of MATCH_PAYOUT_FIELDS) {
+    const v = payload[field]
+    if (v == null) continue
+    if (!Number.isInteger(v) || v < 0 || v > MATCH_PAYOUT_MAX) {
+      throw createError({ statusCode: 400, statusMessage: `"${field}" must be a whole number between 0 and ${MATCH_PAYOUT_MAX}` })
+    }
+  }
+}
+
+function matchPayoutData(body) {
+  const data = {}
+  for (const field of MATCH_PAYOUT_FIELDS) {
+    if (body[field] != null) data[field] = body[field]
+  }
+  return data
+}
+
+async function logMatchPayoutChanges(tx, { userId, area, before, body }) {
+  for (const field of MATCH_PAYOUT_FIELDS) {
+    const next = body[field]
+    const prev = before?.[field]
+    if (next != null && prev !== next) {
+      await logAdminChange(tx, { userId, area, key: field, prevValue: prev, newValue: next })
+    }
+  }
+}
+
 function validatePayload(payload) {
   if (!payload?.gameName || typeof payload.gameName !== 'string') {
     throw createError({ statusCode: 400, statusMessage: 'Missing or invalid "gameName"' })
@@ -230,9 +266,7 @@ function validatePayload(payload) {
     }
 
   } else if (payload.gameName === 'Clash' || payload.gameName === 'TKO') {
-    if (payload.pointsPerWin == null || typeof payload.pointsPerWin !== 'number') {
-      throw createError({ statusCode: 400, statusMessage: 'Missing or invalid "pointsPerWin", must be a number' })
-    }
+    validateMatchPayouts(payload)
     if (payload.clashHidden != null && typeof payload.clashHidden !== 'boolean') {
       throw createError({ statusCode: 400, statusMessage: '"clashHidden" must be true or false' })
     }
@@ -489,9 +523,7 @@ function validatePayload(payload) {
         statusMessage: `Max rounds must be at least ${payload.edRpsWinsNeeded * 2 - 1} for a first-to-${payload.edRpsWinsNeeded} match`
       })
     }
-    if (!Number.isInteger(payload.pointsPerWin) || payload.pointsPerWin < 0) {
-      throw createError({ statusCode: 400, statusMessage: '"pointsPerWin" must be a whole number of 0 or more' })
-    }
+    validateMatchPayouts(payload)
   } else if (payload.gameName === 'PokemonBattle') {
     for (const [field, min, max] of POKEMONBATTLE_NUMERIC_RANGES) {
       const v = payload[field]
@@ -507,13 +539,9 @@ function validatePayload(payload) {
         statusMessage: `Max rounds must be at least ${payload.pokemonBattleWinsNeeded * 2 - 1} for a first-to-${payload.pokemonBattleWinsNeeded} match`
       })
     }
-    if (!Number.isInteger(payload.pointsPerWin) || payload.pointsPerWin < 0) {
-      throw createError({ statusCode: 400, statusMessage: '"pointsPerWin" must be a whole number of 0 or more' })
-    }
+    validateMatchPayouts(payload)
   } else if (payload.gameName === 'OgGtoons') {
-    if (payload.pointsPerWin != null && (!Number.isInteger(payload.pointsPerWin) || payload.pointsPerWin < 0)) {
-      throw createError({ statusCode: 400, statusMessage: '"pointsPerWin" must be a whole number of 0 or more' })
-    }
+    validateMatchPayouts(payload)
     // Visibility switches need no range-check; the reveal pacing values do.
     for (const [key, limit] of Object.entries(OG_REVEAL_FIELDS)) {
       const v = payload[key]
@@ -664,8 +692,6 @@ export default defineEventHandler(async (event) => {
     winballPeg10Radius = null, winballPeg10Height = null, winballPeg10X = null, winballPeg10Z = null,
     winballPeg11Radius = null, winballPeg11Height = null, winballPeg11X = null, winballPeg11Z = null,
     winballPeg12Radius = null, winballPeg12Height = null, winballPeg12X = null, winballPeg12Z = null,
-    // Clash field
-    pointsPerWin,
     // Winwheel fields
     spinCost,
     pointsWon,
@@ -895,14 +921,14 @@ export default defineEventHandler(async (event) => {
         createData = { ...createData, ...blackjackData }
         updateData = { ...updateData, ...blackjackData }
       } else if (gameName === 'EdRps') {
-        const edRpsData = { pointsPerWin }
+        const edRpsData = { ...matchPayoutData(body) }
         for (const key of EDRPS_FIELDS) {
           if (body[key] != null) edRpsData[key] = body[key]
         }
         createData = { ...createData, ...edRpsData }
         updateData = { ...updateData, ...edRpsData }
       } else if (gameName === 'PokemonBattle') {
-        const pkmnData = { pointsPerWin }
+        const pkmnData = { ...matchPayoutData(body) }
         for (const key of POKEMONBATTLE_FIELDS) {
           if (body[key] != null) pkmnData[key] = body[key]
         }
@@ -914,8 +940,7 @@ export default defineEventHandler(async (event) => {
         updateData = { ...updateData, ...pkmnData }
       } else if (gameName === 'OgGtoons') {
         // Explicit null checks, not truthiness ones: `false` is the whole point of each field.
-        const ogGtoonsData = {}
-        if (body.pointsPerWin != null) ogGtoonsData.pointsPerWin = body.pointsPerWin
+        const ogGtoonsData = { ...matchPayoutData(body) }
         for (const key of ['ogGtoonsMatchmakingEnabled', 'ogGtoonsGameEnabled', 'ogGtoonsDeckBuildingEnabled', 'ogGtoonsLeaderboardEnabled', 'ogGtoonsPracticeEnabled', 'ogGtoonsTournamentsEnabled', 'ogGtoonsGamesPageVisible']) {
           if (body[key] != null) ogGtoonsData[key] = Boolean(body[key])
         }
@@ -941,8 +966,8 @@ export default defineEventHandler(async (event) => {
         createData = { ...createData, ...ogGtoonsData }
         updateData = { ...updateData, ...ogGtoonsData }
       } else if (gameName === 'Clash' || gameName === 'TKO') {
-        createData = { ...createData, pointsPerWin }
-        updateData = { ...updateData, pointsPerWin }
+        createData = { ...createData, ...matchPayoutData(body) }
+        updateData = { ...updateData, ...matchPayoutData(body) }
         // Explicit null check, not a truthiness one: `false` (show the game) is a real value.
         if (gameName === 'Clash' && body.clashHidden != null) {
           createData.clashHidden = Boolean(body.clashHidden)
@@ -1203,9 +1228,7 @@ export default defineEventHandler(async (event) => {
             }
           }
         } else if (gameName === 'EdRps') {
-          if (before?.pointsPerWin !== pointsPerWin) {
-            await logAdminChange(tx, { userId: me.id, area, key: 'pointsPerWin', prevValue: before?.pointsPerWin, newValue: pointsPerWin })
-          }
+          await logMatchPayoutChanges(tx, { userId: me.id, area, before, body })
           for (const key of EDRPS_FIELDS) {
             const prev = before?.[key]
             const next = body[key]
@@ -1214,17 +1237,13 @@ export default defineEventHandler(async (event) => {
             }
           }
         } else if (gameName === 'OgGtoons') {
-          if (body.pointsPerWin != null && before?.pointsPerWin !== body.pointsPerWin) {
-            await logAdminChange(tx, { userId: me.id, area, key: 'pointsPerWin', prevValue: before?.pointsPerWin, newValue: body.pointsPerWin })
-          }
+          await logMatchPayoutChanges(tx, { userId: me.id, area, before, body })
           // The reward gives out real items, so a change is audited with the pack's NAME, not just its id.
           if (winPackAudit && winPackAudit.prev !== winPackAudit.next) {
             await logAdminChange(tx, { userId: me.id, area: 'GameConfig:OgGtoons', key: 'pvpWinPackReward', prevValue: winPackAudit.prev, newValue: winPackAudit.next })
           }
         } else if (gameName === 'PokemonBattle') {
-          if (before?.pointsPerWin !== pointsPerWin) {
-            await logAdminChange(tx, { userId: me.id, area, key: 'pointsPerWin', prevValue: before?.pointsPerWin, newValue: pointsPerWin })
-          }
+          await logMatchPayoutChanges(tx, { userId: me.id, area, before, body })
           for (const key of POKEMONBATTLE_FIELDS) {
             const prev = before?.[key]
             const next = body[key]
@@ -1245,9 +1264,7 @@ export default defineEventHandler(async (event) => {
             }
           }
         } else if (gameName === 'Clash' || gameName === 'TKO') {
-          if (before?.pointsPerWin !== pointsPerWin) {
-            await logAdminChange(tx, { userId: me.id, area, key: 'pointsPerWin', prevValue: before?.pointsPerWin, newValue: pointsPerWin })
-          }
+          await logMatchPayoutChanges(tx, { userId: me.id, area, before, body })
           // Hiding or revealing a game is the kind of change someone asks about later, so it is
           // logged like any other.
           if (gameName === 'Clash' && body.clashHidden != null) {

@@ -39,9 +39,10 @@
         <span v-if="startingAi" class="rps-spinner rps-spinner--inline" aria-hidden="true"></span>
         {{ startingAi ? 'Squaring off…' : 'Play the Eds' }}
       </button>
-      <p v-if="pointsPerWin > 0" class="rps-note rps-note--tight">
-        Beat the Eds for <strong>{{ pointsPerWin }}</strong> points too, from the same daily
-        pool as PvP.
+      <p v-if="botWinPoints > 0 || botLossPoints > 0" class="rps-note rps-note--tight">
+        <template v-if="botWinPoints > 0">Beat the Eds for <strong>{{ botWinPoints }}</strong> points</template>
+        <template v-else>Play the Eds to the end</template><template v-if="botLossPoints > 0">
+        (<strong>{{ botLossPoints }}</strong> if you lose)</template>, from the daily games pool.
       </p>
       <p v-else class="rps-note">Practice against the computer, any time.</p>
 
@@ -51,9 +52,10 @@
           <span class="rps-count">{{ rooms.length }} open</span>
         </div>
 
-        <p v-if="pointsPerWin > 0" class="rps-note rps-note--tight">
-          Winner takes <strong>{{ pointsPerWin }}</strong> points, from the same daily pool as
-          TKO and gToons Clash.
+        <p v-if="pointsPerWin > 0 || pointsPerLoss > 0" class="rps-note rps-note--tight">
+          Winner takes <strong>{{ pointsPerWin }}</strong> points<template v-if="pointsPerLoss > 0">,
+          and finishing the match pays <strong>{{ pointsPerLoss }}</strong> even if you lose</template>,
+          from the daily games pool.
         </p>
 
         <button
@@ -304,6 +306,9 @@ const endReason = ref('natural')
 const pointsAwarded = ref(0)
 const suppressReason = ref(null)
 const pointsPerWin = ref(0)
+const pointsPerLoss = ref(0)
+const botWinPoints = ref(0)
+const botLossPoints = ref(0)
 
 const myChar = computed(() => characterById(me.value.character))
 const oppChar = computed(() => characterById(opp.value.character))
@@ -362,10 +367,14 @@ function connectSocket() {
 
   socket.on('edrps:rooms', (list) => { rooms.value = list })
   socket.on('edrps:config', (cfg) => {
+    // The admin-set payouts, vs another player and vs the Eds (server/utils/gamePoints.js). The AI
+    // match reads the same GameConfig row, so there is no separate ai-config broadcast to listen for.
     pointsPerWin.value = cfg?.pointsPerWin ?? 0
+    pointsPerLoss.value = cfg?.pointsPerLoss ?? 0
+    botWinPoints.value = cfg?.botWinPoints ?? 0
+    botLossPoints.value = cfg?.botLossPoints ?? 0
     // Only used to size the pip rows before a match starts; matchStart carries the
-    // authoritative values. The AI match uses this exact same pointsPerWin/pool — see
-    // server/utils/edRpsAiMatch.js — so there is no separate ai-config broadcast to listen for.
+    // authoritative values.
     if (cfg?.winsNeeded) winsNeeded.value = cfg.winsNeeded
     if (cfg?.maxRounds) maxRounds.value = cfg.maxRounds
   })

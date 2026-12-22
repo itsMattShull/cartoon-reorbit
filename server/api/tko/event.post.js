@@ -2,7 +2,8 @@ import { defineEventHandler, readBody, createError } from 'h3'
 import { timingSafeEqual } from 'crypto'
 import { prisma } from '@/server/prisma'
 import { processAchievementsForUser } from '@/server/utils/achievements'
-import { awardMatchPoints, MATCH_AWARD_SHARE } from '@/server/utils/gamePoints'
+import { awardCappedGamePoints, loadMatchPayouts, matchPayoutFor } from '@/server/utils/gamePoints'
+import { playersShareDevice } from '@/server/utils/sameDevice'
 
 function timingSafeStringEqual(a, b) {
   const bufA = Buffer.from(String(a ?? ''))
@@ -52,6 +53,14 @@ export default defineEventHandler(async (event) => {
   })
 
   const counted = !!outcome.counted
+
+  // The match's own stored flag, not this event's copy of it: the first event for a match fixes
+  // whether it is a training match, so a later event cannot change how the match pays.
+  const vsComputer = !!tkoMatch.isTraining
+  // Two accounts on one device could fill each other's daily games pool with a single round, so
+  // a round between them pays nobody — the same rule Ed, Edd n Eddy RPS applies (sameDevice.js).
+  const sameDevice = counted && !vsComputer && !!winnerUser?.id && !!loserUser?.id &&
+    await playersShareDevice(prisma, winnerUser.id, loserUser.id)
   const awards = await prisma.$transaction(async (tx) => {
     await tx.tkoRound.create({
       data: {
@@ -83,38 +92,34 @@ export default defineEventHandler(async (event) => {
       },
     })
 
-    if (!counted) return { winner: 0, loser: 0 }
+    if (!counted || sameDevice) return { winner: 0, loser: 0 }
 
-    const globalConfig = await tx.globalGameConfig.findUnique({
-      where: { id: 'singleton' },
-      select: { dailyPointLimit: true }
-    })
-    const cap = Number(globalConfig?.dailyPointLimit ?? 250)
-
-    // A counted round pays a share of the daily games pool (MATCH_AWARD_SHARE in
-    // server/utils/gamePoints.js), not a per-win amount:
-    //   • against another player: 100% to the winner AND to the loser, as long as the round was
-    //     played to the end (a disconnect or forfeit pays the loser nothing)
-    //   • a training round (against the computer): 100% for a win, 50% for a loss
-    const vsComputer = !!match.isTraining
+    // A counted round pays the amounts an admin set on the TKO admin tab (GameConfig.match*Points,
+    // see server/utils/gamePoints.js), capped by what is left of each player's daily games pool:
+    //   • against another player: the "win" amount to the winner and the "loss" amount to the
+    //     loser, as long as the round was played to the end (a disconnect or forfeit pays the
+    //     loser nothing)
+    //   • a training round (against the computer): the "win vs computer" / "loss vs computer"
+    //     amounts
+    const { payouts, cap } = await loadMatchPayouts(tx, 'TKO')
     const playedToEnd = !outcome.disconnect && !outcome.forfeit
     const payees = []
     if (winnerUser?.id) {
-      payees.push({ role: 'winner', userId: winnerUser.id, share: vsComputer ? MATCH_AWARD_SHARE.BOT_WIN : MATCH_AWARD_SHARE.PVP_FINISHED })
+      payees.push({ role: 'winner', userId: winnerUser.id, amount: matchPayoutFor(payouts, { vsComputer, won: true }) })
     }
     if (loserUser?.id && loserUser.id !== winnerUser?.id && playedToEnd) {
-      payees.push({ role: 'loser', userId: loserUser.id, share: vsComputer ? MATCH_AWARD_SHARE.BOT_LOSS : MATCH_AWARD_SHARE.PVP_FINISHED })
+      payees.push({ role: 'loser', userId: loserUser.id, amount: matchPayoutFor(payouts, { vsComputer, won: false }) })
     }
     // Each award takes a per-user lock; always in the same order so two events can never deadlock.
     payees.sort((a, b) => (a.userId < b.userId ? -1 : 1))
 
     const paid = { winner: 0, loser: 0 }
     for (const p of payees) {
-      paid[p.role] = await awardMatchPoints(tx, {
+      paid[p.role] = await awardCappedGamePoints(tx, {
         userId: p.userId,
         gameName: 'TKO',
         cap,
-        share: p.share,
+        pointsPerWin: p.amount,
         method: 'Game - TKO'
       })
     }
@@ -129,5 +134,10 @@ export default defineEventHandler(async (event) => {
     processAchievementsForUser(loserUser.id).catch(() => {})
   }
 
-  return { ok: true, pointsAwarded: awards.winner, loserPointsAwarded: awards.loser }
+  return {
+    ok: true,
+    pointsAwarded: awards.winner,
+    loserPointsAwarded: awards.loser,
+    ...(sameDevice ? { suppressReason: 'same_device' } : {})
+  }
 })

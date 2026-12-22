@@ -55,7 +55,7 @@ import { prisma as db } from '../prisma.js'
 import { getRedis } from './redis.js'
 import { encryptIp } from './ip-encrypt.js'
 import { getDailyWindowStart } from './centralTime.js'
-import { awardCappedGamePoints, matchAwardPoints, MATCH_AWARD_SHARE } from './gamePoints.js'
+import { awardCappedGamePoints, MATCH_PAYOUT_SELECT, readMatchPayouts, matchPayoutFor } from './gamePoints.js'
 
 /**
  * @param {object} spec
@@ -144,7 +144,7 @@ export function createDuelRuntime(spec) {
     const [game, global] = await Promise.all([
       db.gameConfig.findUnique({
         where: { gameName: GAME_NAME },
-        select: { pointsPerWin: true, ...spec.configSelect }
+        select: { ...MATCH_PAYOUT_SELECT, ...spec.configSelect }
       }).catch(() => null),
       db.globalGameConfig.findUnique({
         where: { id: 'singleton' },
@@ -152,7 +152,8 @@ export function createDuelRuntime(spec) {
       }).catch(() => null)
     ])
     configCache = {
-      pointsPerWin: Math.max(0, Number(game?.pointsPerWin ?? 0)),
+      // The admin-set match payouts (GameConfig.match*Points — see gamePoints.js).
+      payouts: readMatchPayouts(game),
       dailyCap: Math.max(0, Number(global?.dailyPointLimit ?? 250)),
       ...spec.clampConfig(spec.readConfig(game || {}))
     }
@@ -489,7 +490,7 @@ export function createDuelRuntime(spec) {
         over: true,
         won,
         endReason,
-        // spec.fullDailyAward pays both players; otherwise only the winner has an entry.
+        // Only a player who was owed something has an entry.
         pointsAwarded: Number(awards[uid] ?? (won ? awarded : 0)),
         suppressReason: won ? suppressReason : null
       }
@@ -535,12 +536,20 @@ export function createDuelRuntime(spec) {
 
     // Decide suppression outside the transaction where we can, so the common "no award" case
     // never opens one.
-    // spec.fullDailyAward (Ed, Edd n Eddy RPS): a match played to the end pays BOTH players 100%
-    // of the daily games pool — win, lose or tie — instead of paying the winner pointsPerWin
-    // (MATCH_AWARD_SHARE in gamePoints.js). Every suppression below still applies to it.
-    const payBoth = !!spec.fullDailyAward && endReason === 'natural'
+    // What each player is owed: for a match played to the end, the amounts an admin set on the
+    // game's admin tab — "win vs player" for the winner, "loss vs player" for the loser and for
+    // both players of a tie (GameConfig.match*Points, see gamePoints.js). An amount left at 0
+    // pays nothing. Every suppression below still applies.
+    const owed = {}
+    if (endReason === 'natural') {
+      for (const uid of [p1, p2]) {
+        const amount = matchPayoutFor(cfg.payouts, { vsComputer: false, won: !!winnerUserId && uid === winnerUserId })
+        if (amount > 0) owed[uid] = amount
+      }
+    }
+    const payees = Object.keys(owed)
     let suppressReason = null
-    if (endReason === 'sweep' || (!winnerUserId && !payBoth)) suppressReason = 'abandoned'
+    if (endReason === 'sweep' || (!winnerUserId && !payees.length)) suppressReason = 'abandoned'
     else if (endReason !== 'natural') suppressReason = 'forfeit'
     // A match against yourself pays nothing. The join handler already refuses your own room,
     // so this is unreachable today — it is here because it is the ONLY structural barrier if a
@@ -549,7 +558,7 @@ export function createDuelRuntime(spec) {
     // from not applying at all.
     else if (p1 === p2) suppressReason = 'self_match'
     else if (match.sameIp || match.sameVisitorId) suppressReason = 'same_device'
-    else if ((!spec.fullDailyAward && cfg.pointsPerWin <= 0) || cfg.dailyCap <= 0) suppressReason = 'cap_exhausted'
+    else if (!payees.length || cfg.dailyCap <= 0) suppressReason = 'cap_exhausted'
 
     if (suppressReason) {
       await MATCH().create({ data: { ...row, pointsAwarded: 0, suppressReason } })
@@ -565,7 +574,6 @@ export function createDuelRuntime(spec) {
 
       // resolveSocketUser caches the authenticated user for the socket's whole life and the
       // session JWT lives 30 days, so a ban landing mid-session is only visible here.
-      const payees = payBoth ? [p1, p2] : [winnerUserId]
       const payeeRows = await tx.user.findMany({
         where: { id: { in: payees } },
         select: { id: true, banned: true, active: true }
@@ -637,15 +645,12 @@ export function createDuelRuntime(spec) {
       })
       if (claim.count !== 1) return
 
-      const perPlayer = spec.fullDailyAward
-        ? matchAwardPoints(cfg.dailyCap, MATCH_AWARD_SHARE.PVP_FINISHED)
-        : cfg.pointsPerWin
       let totalPaid = 0
       for (const userId of eligible) {
         awards[userId] = await awardCappedGamePoints(tx, {
           userId,
           gameName: GAME_NAME,
-          pointsPerWin: perPlayer,
+          pointsPerWin: owed[userId],
           cap: cfg.dailyCap,
           method: POINTS_METHOD
         })
@@ -851,7 +856,12 @@ export function createDuelRuntime(spec) {
       // for a minute, so this costs nothing per lobby visit.
       const cfg = await loadConfig()
       socket.emit(EV('config'), {
-        pointsPerWin: cfg.pointsPerWin,
+        // The admin-set payouts, for the lobby text. `pointsPerWin` is the name the pages
+        // already read for "what the winner of a match against another player gets".
+        pointsPerWin: cfg.payouts.pvpWin,
+        pointsPerLoss: cfg.payouts.pvpLoss,
+        botWinPoints: cfg.payouts.botWin,
+        botLossPoints: cfg.payouts.botLoss,
         winsNeeded: cfg.winsNeeded,
         maxRounds: cfg.maxRounds,
         roundSeconds: cfg.roundSeconds

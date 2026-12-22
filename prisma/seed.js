@@ -35,56 +35,26 @@ async function seedGameConfigs() {
     }
   })
 
-  // Clash config (points per win)
-  await prisma.gameConfig.upsert({
-    where: { gameName: 'Clash' },
-    update: {},
-    create: {
-      gameName: 'Clash',
-      pointsPerWin: 500
-    }
-  })
-
-  // TKO config (points per counted win)
-  await prisma.gameConfig.upsert({
-    where: { gameName: 'TKO' },
-    update: {},
-    create: {
-      gameName: 'TKO',
-      pointsPerWin: 300
-    }
-  })
-
-  // Ed, Edd n Eddy RPS (points per completed head-to-head win). Every other column carries a
-  // schema default; this exists so pointsPerWin isn't 0 on a fresh database.
-  await prisma.gameConfig.upsert({
-    where: { gameName: 'EdRps' },
-    update: {},
-    create: {
-      gameName: 'EdRps',
-      pointsPerWin: 100
-    }
-  })
-
-  // OG gToons PvP (points per natural-finish win, shared daily games pool). Every other column
-  // carries a schema default.
-  await prisma.gameConfig.upsert({
-    where: { gameName: 'OgGtoons' },
-    update: {},
-    create: {
-      gameName: 'OgGtoons',
-      pointsPerWin: 100
-    }
-  })
-
-  // Pokemon: Fire, Water, Grass! (points per completed head-to-head win). Every other column
-  // carries a schema default; this exists so pointsPerWin isn't 0 on a fresh database.
+  // The head-to-head games. Each pays four admin-set amounts (GameConfig.match*Points — see
+  // server/utils/gamePoints.js); these are only starting values for a fresh local database, so a
+  // new install pays something before anyone has opened the admin page. Admins change them on
+  // each game's tab. Every other column carries a schema default.
+  const starterMatchPayouts = { matchPvpWinPoints: 100, matchPvpLossPoints: 50, matchBotWinPoints: 50, matchBotLossPoints: 25 }
+  for (const gameName of ['Clash', 'TKO', 'EdRps', 'OgGtoons']) {
+    await prisma.gameConfig.upsert({
+      where: { gameName },
+      update: {},
+      create: { gameName, ...starterMatchPayouts }
+    })
+  }
+  // Pokemon has no computer opponent on the server, so only the player-vs-player amounts apply.
   await prisma.gameConfig.upsert({
     where: { gameName: 'PokemonBattle' },
     update: {},
     create: {
       gameName: 'PokemonBattle',
-      pointsPerWin: 100
+      matchPvpWinPoints: starterMatchPayouts.matchPvpWinPoints,
+      matchPvpLossPoints: starterMatchPayouts.matchPvpLossPoints
     }
   })
 

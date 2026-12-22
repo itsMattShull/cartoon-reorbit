@@ -58,9 +58,10 @@
           <h2 class="pfwg-h2">Head to head</h2>
           <span class="pfwg-count">{{ rooms.length }} open</span>
         </div>
-        <p v-if="pointsPerWin > 0" class="pfwg-note pfwg-note--tight">
-          Winner takes <strong>{{ pointsPerWin }}</strong> points, from the same daily pool as
-          TKO, gToons Clash and Ed, Edd n Eddy RPS.
+        <p v-if="pointsPerWin > 0 || pointsPerLoss > 0" class="pfwg-note pfwg-note--tight">
+          Winner takes <strong>{{ pointsPerWin }}</strong> points<template v-if="pointsPerLoss > 0">,
+          and finishing the match pays <strong>{{ pointsPerLoss }}</strong> even if you lose</template>,
+          from the daily games pool.
         </p>
 
         <button v-if="!myRoomId" class="pfwg-btn pfwg-btn--alt" @click="createRoom" :disabled="!connected">
@@ -164,7 +165,7 @@
             <p v-else-if="endReason === 'forfeit'" class="pfwg-over-note">
               {{ won ? 'Your opponent fled.' : 'You fled the battle.' }}
             </p>
-            <p v-else-if="won && pointsAwarded > 0" class="pfwg-over-note">+{{ pointsAwarded }} points</p>
+            <p v-else-if="pointsAwarded > 0" class="pfwg-over-note">+{{ pointsAwarded }} points</p>
             <p v-else-if="won && suppressReason" class="pfwg-over-note">
               {{ SUPPRESS_COPY[suppressReason] || 'No points for this one.' }}
             </p>
@@ -280,6 +281,7 @@ const rooms = ref([])
 const myRoomId = ref(null)
 const connected = ref(false)
 const pointsPerWin = ref(0)
+const pointsPerLoss = ref(0)
 
 const isAi = ref(false)
 const me = ref({ username: 'You', character: null, score: 0 })
@@ -529,6 +531,7 @@ function connectSocket() {
   socket.on('pkmnb:rooms', (l) => { rooms.value = l })
   socket.on('pkmnb:config', (c) => {
     pointsPerWin.value = c?.pointsPerWin ?? 0
+    pointsPerLoss.value = c?.pointsPerLoss ?? 0
     if (c?.winsNeeded) winsNeeded.value = c.winsNeeded
     if (c?.roundSeconds) roundSeconds.value = c.roundSeconds
   })
