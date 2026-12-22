@@ -57,7 +57,8 @@ start_services() {
 
   export DATABASE_URL="postgresql://postgres@127.0.0.1:$PG_PORT/reorbit_test"
   timeout 120 npx prisma migrate deploy >"$WORK/push.log" 2>&1 || { tail -5 "$WORK/push.log"; return 1; }
-  export OWNERSHIP_TEST_DB="$DATABASE_URL" REDIS_HOST=127.0.0.1 REDIS_PORT
+  export OWNERSHIP_TEST_DB="$DATABASE_URL" OG_BOARDS_TEST_DB="$DATABASE_URL" OG_TOURNAMENT_TEST_DB="$DATABASE_URL"
+  export REDIS_HOST=127.0.0.1 REDIS_PORT
 }
 
 if printf '%s\n' "${files[@]}" | grep -q '\.db\.test\.js$'; then
