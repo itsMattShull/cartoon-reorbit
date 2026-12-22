@@ -4486,6 +4486,8 @@ model HolidayEvent {
   endsAt      DateTime
   minRevealAt DateTime? // earliest date a redeemed item can reveal into its pool result
   isActive    Boolean   @default(true)
+  // "Override Daily Gift Limits": cMart buys per user per Holiday Item per day while the event runs. NULL = off.
+  dailyLimitOverride Int?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 

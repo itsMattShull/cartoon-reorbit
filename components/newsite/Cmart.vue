@@ -395,16 +395,20 @@
           </template>
           <template #footer-left>
             <span v-if="isHolidaySoldOut(c)" class="card-sold-out">Sold Out</span>
-            <span v-else class="card-price" :class="{ 'card-price--sale': cmartHalfPriceEnabled }">{{ displayPrice(c.price).toLocaleString() }} pts</span>
+            <div v-else class="card-price-stack">
+              <span class="card-price" :class="{ 'card-price--sale': cmartHalfPriceEnabled }">{{ displayPrice(c.price).toLocaleString() }} pts</span>
+              <span v-if="c.dailyLimit != null" class="card-daily-count">{{ Math.min(c.boughtToday, c.dailyLimit) }}/{{ c.dailyLimit }} today</span>
+            </div>
           </template>
           <template #footer-right>
             <GreenButton
               v-if="!isHolidaySoldOut(c)"
               class="card-buy"
-              :disabled="buyingIds.includes(c.id)"
+              :class="{ 'card-buy--limit': isHolidayLimitReached(c) }"
+              :disabled="buyingIds.includes(c.id) || isHolidayLimitReached(c)"
               @click="buy(c)"
             >
-              {{ buyingIds.includes(c.id) ? '…' : 'Buy' }}
+              {{ isHolidayLimitReached(c) ? 'Limit reached' : buyingIds.includes(c.id) ? '…' : 'Buy' }}
             </GreenButton>
           </template>
         </ShortCard>
@@ -539,6 +543,10 @@ const holidayLoading = ref(true)
 
 function isHolidaySoldOut(c) {
   return c.quantity != null && c.minted >= c.quantity
+}
+
+function isHolidayLimitReached(c) {
+  return c.dailyLimit != null && c.boughtToday >= c.dailyLimit
 }
 
 async function loadHolidayEvent() {
@@ -1821,6 +1829,29 @@ async function closeOverlay() {
   padding: 0 2px;
   width: 100%;
   text-align: center;
+}
+
+.card-price-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+}
+
+.card-daily-count {
+  font-size: 0.65rem;
+  color: #fff;
+  opacity: 0.85;
+  white-space: nowrap;
+  line-height: 1;
+}
+
+.card-buy--limit {
+  font-size: 0.6rem;
+  white-space: normal;
+  line-height: 1.05;
 }
 
 .card-sold-out {

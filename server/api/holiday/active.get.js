@@ -1,6 +1,7 @@
 // server/api/holiday/active.get.js
 import { defineEventHandler, getRequestHeader, createError } from 'h3'
 import { prisma } from '@/server/prisma'
+import { getHolidayDailyOverrides, countCmartPurchasesSince } from '~/server/utils/holidayDailyLimit'
 import { OG_GTOON_DISPLAY_SELECT, ogGtoonDisplay } from '~/server/utils/ogGtoonDisplay'
 
 export default defineEventHandler(async (event) => {
@@ -45,10 +46,18 @@ export default defineEventHandler(async (event) => {
       isGtoon: true,
       cost: true,
       power: true,
-      totalMinted: true // minted so far
+      totalMinted: true, // minted so far
+      mintLimitType: true
     },
     orderBy: { name: 'asc' }
   })
+
+  // "Override Daily Gift Limits": how many of each item this user has bought today.
+  const overrides = await getHolidayDailyOverrides(prisma, itemIds, now)
+  const boughtToday = new Map(await Promise.all(
+    [...overrides].map(async ([ctoonId, o]) =>
+      [ctoonId, await countCmartPurchasesSince(prisma, me.id, ctoonId, o.windowStart)])
+  ))
 
   const shopCtoons = ctoons.map(c => ({
     id: c.id,
@@ -58,7 +67,10 @@ export default defineEventHandler(async (event) => {
     assetPath: c.assetPath,
     ...ogGtoonDisplay(c),
     price: c.price,
-    quantity: c.quantity,
+    // An override ignores a time-based cToon's minting window, so it never reads as sold out.
+    quantity: overrides.has(c.id) && c.mintLimitType === 'timeBased' ? null : c.quantity,
+    dailyLimit: overrides.get(c.id)?.limit ?? null,
+    boughtToday: boughtToday.get(c.id) ?? 0,
     minted: c.totalMinted ?? 0,
     inCmart: c.inCmart,
     isGtoon: c.isGtoon,

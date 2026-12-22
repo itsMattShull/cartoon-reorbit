@@ -4,6 +4,7 @@
 // Lives here rather than inside server/workers/mint.worker.js so it can be called directly (the worker
 // opens a BullMQ connection on import), which is how tests/mintCtoon.db.test.js exercises it.
 import { getSaleDailyWindowStart } from './centralTime.js'
+import { getHolidayDailyOverride, countCmartPurchasesSince } from './holidayDailyLimit.js'
 
 export async function processMintJob(job, prisma) {
     const { userId, ctoonId, isSpecial = false, effectivePrice, userPackId = null, method = null } = job.data
@@ -29,10 +30,14 @@ export async function processMintJob(job, prisma) {
         })
       : null
 
+    // A holiday daily-limit override replaces every other purchase limit, the Sale's included
+    // (the Sale price still applies). See server/utils/holidayDailyLimit.js.
+    const holidayOverride = !isSpecial ? await getHolidayDailyOverride(prisma, ctoonId) : null
+
     // ───────────────────── Time-based mint window guard ─────────────────────
     // Special mints (code redemption, cZone capture) bypass this guard so
     // admins can award time-based cToons regardless of the mint window.
-    if (!isSpecial && ctoon.mintLimitType === 'timeBased' && ctoon.mintEndDate) {
+    if (!isSpecial && !holidayOverride && ctoon.mintLimitType === 'timeBased' && ctoon.mintEndDate) {
       if (new Date(ctoon.mintEndDate) <= new Date()) {
         // After the minting window closes the mint-end job finalizes the quantity
         // (changes it away from TIME_BASED_CAP).  Only hard-block while the sentinel
@@ -117,7 +122,7 @@ export async function processMintJob(job, prisma) {
     // Per-user limit enforcement. An active Sale's per-day limit fully replaces the
     // cToon's normal perUserLimit / timeBasedLimitCount checks for the duration of
     // the sale (see the atomic SaleDailyPurchase counter inside the transaction below).
-    if (!isSpecial && !activeSale) {
+    if (!isSpecial && !activeSale && !holidayOverride) {
       if (ctoon.mintLimitType === 'timeBased') {
         // ── Time-based release purchase limits (replaces 48h perUserLimit for this type) ──
         // Resolve limit: per-cToon override first, then rarity defaults from global config,
@@ -225,13 +230,15 @@ export async function processMintJob(job, prisma) {
 
       const mintNumber = updatedCtoon.totalMinted
       // Sold-out guard (rolls back the increment if exceeded)
-      if (updatedCtoon.quantity !== null && mintNumber > updatedCtoon.quantity) {
+      // A time-based cToon's quantity only reflects its minting window, which an override ignores.
+      const ignoreQuantity = holidayOverride && ctoon.mintLimitType === 'timeBased'
+      if (!ignoreQuantity && updatedCtoon.quantity !== null && mintNumber > updatedCtoon.quantity) {
         throw new Error('cToon sold out')
       }
 
       // Window-aware cap (non-special mints only)
       // Skip two-phase logic for time-based cToons (they don't have initial/final windows)
-      if (!isSpecial && ctoon.mintLimitType !== 'timeBased' && updatedCtoon.quantity !== null && updatedCtoon.releaseDate) {
+      if (!isSpecial && !holidayOverride && ctoon.mintLimitType !== 'timeBased' && updatedCtoon.quantity !== null && updatedCtoon.releaseDate) {
         const qty = Number(updatedCtoon.quantity)
         const initialCapFromPct = Math.max(1, Math.floor((qty * Number(initialPercent)) / 100))
         const initialCap = Math.min(
@@ -258,7 +265,16 @@ export async function processMintJob(job, prisma) {
       // The window is a rolling 24h period anchored to the Sale's own startAt
       // (not the global 8pm CST reset), so the limit always resets exactly
       // 24h after the sale began, regardless of when a user happens to buy.
-      if (activeSale) {
+      // Holiday override limit. Counted here, after the totalMinted increment has row-locked this
+      // cToon, so concurrent buys can't both slip under the limit.
+      if (holidayOverride) {
+        const bought = await countCmartPurchasesSince(tx, userId, ctoonId, holidayOverride.windowStart)
+        if (bought >= holidayOverride.limit) {
+          throw new Error(`Daily limit reached — you can buy ${holidayOverride.limit} of this cToon per day during this event (resets at 8pm CST)`)
+        }
+      }
+
+      if (activeSale && !holidayOverride) {
         const windowStart = getSaleDailyWindowStart(activeSale.sale.startAt)
         const counter = await tx.saleDailyPurchase.upsert({
           where: {
