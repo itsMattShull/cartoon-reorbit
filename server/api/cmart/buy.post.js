@@ -1,6 +1,7 @@
 // server/api/buy.post.js
 import { prisma } from '@/server/prisma'
 import { mintQueue } from '../../utils/queues'
+import { getHolidayDailyOverride } from '../../utils/holidayDailyLimit'
 import { QueueEvents } from 'bullmq'
 import { createError, readBody } from 'h3'
 
@@ -71,15 +72,18 @@ export default defineEventHandler(async (event) => {
       throw createError({ statusCode: 404, statusMessage: 'cToon not for sale, get hacked noob.' })
     }
 
+    // A holiday daily-limit override also lifts the release date and minting window.
+    const holidayOverride = activeHolidayItem ? await getHolidayDailyOverride(prisma, ctoonId, now) : null
+
     // Release window gating (two-phase) — a Sale bypasses this the same way inCmart does.
-    if (!activeSaleItem && ctoon.releaseDate && new Date(ctoon.releaseDate).getTime() > now.getTime()) {
+    if (!activeSaleItem && !holidayOverride && ctoon.releaseDate && new Date(ctoon.releaseDate).getTime() > now.getTime()) {
       throw createError({ statusCode: 403, statusMessage: 'cToon not released yet.  Quit being a cheater.' })
     }
 
     const TIME_BASED_CAP = 999999999
 
     // Time-based mint window guard
-    if (ctoon.mintLimitType === 'timeBased' && ctoon.mintEndDate) {
+    if (!holidayOverride && ctoon.mintLimitType === 'timeBased' && ctoon.mintEndDate) {
       if (new Date(ctoon.mintEndDate) <= now) {
         // After the minting window closes, allow clearance purchases as long as the
         // mint-end job has finalized the quantity (i.e., it's no longer the
@@ -100,6 +104,11 @@ export default defineEventHandler(async (event) => {
         // Time-based cToons never use two-phase logic — during the window the
         // sentinel (999999999) is effectively unlimited; after the window closes
         // the finalized quantity is enforced by the sold-out check below.
+      } else if (holidayOverride) {
+        // No release phases during an override; only the total quantity applies.
+        if (ctoon.totalMinted >= ctoon.quantity) {
+          throw createError({ statusCode: 410, statusMessage: 'cToon already sold out.' })
+        }
       } else {
         // Standard two-phase logic for defined-limit cToons
         let initialPercent = 75

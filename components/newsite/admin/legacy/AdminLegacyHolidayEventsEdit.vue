@@ -9,6 +9,44 @@
         ← Back to Holiday Events
       </NuxtLink>
       <h1 class="text-base font-semibold">Edit Holiday Event</h1>
+      <button
+        v-if="!pending && !error"
+        type="button"
+        class="ml-auto px-3 py-1.5 text-xs font-semibold rounded-md border bg-white hover:bg-gray-50"
+        @click="openLimitModal"
+      >
+        Override Daily Gift Limits
+        <span :class="dailyLimit ? 'text-green-700' : 'text-gray-500'">({{ dailyLimit ? `On: ${dailyLimit}/day` : 'Off' }})</span>
+      </button>
+    </div>
+
+    <div
+      v-if="limitModalOpen"
+      class="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4"
+      @click.self="limitModalOpen = false"
+      @keydown.esc="limitModalOpen = false"
+    >
+      <form class="w-full max-w-sm rounded-lg bg-white p-4 space-y-3 shadow-xl" role="dialog" aria-modal="true" aria-labelledby="limit-title" @submit.prevent="saveLimit">
+        <h2 id="limit-title" class="text-sm font-semibold">Override Daily Gift Limits</h2>
+        <p class="text-[11px] text-gray-600">
+          While this event runs, each user can buy each Holiday Item this many times per day (resets at 8pm CST).
+          This replaces the cToons' own purchase limits, release dates and minting windows.
+        </p>
+        <label class="flex items-center gap-2 text-xs font-medium">
+          <input v-model="limitEnabled" type="checkbox" /> Override is on
+        </label>
+        <label class="flex flex-col gap-1 text-xs font-medium">
+          Buys per item, per user, per day
+          <input v-model.number="limitInput" type="number" min="1" max="999" step="1" :disabled="!limitEnabled" :required="limitEnabled" class="border rounded-md px-2 py-1.5 text-sm disabled:bg-gray-100" />
+        </label>
+        <p v-if="limitError" class="text-[11px] text-red-600">{{ limitError }}</p>
+        <div class="flex justify-end gap-2">
+          <button type="button" class="px-3 py-1.5 text-xs border rounded-md hover:bg-gray-50" @click="limitModalOpen = false">Cancel</button>
+          <button type="submit" :disabled="limitSaving" class="px-3 py-1.5 text-xs font-semibold rounded-md text-white bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400">
+            {{ limitSaving ? 'Saving…' : 'Save' }}
+          </button>
+        </div>
+      </form>
     </div>
 
     <!-- Status -->
@@ -254,6 +292,39 @@ const poolIds     = ref([])
 const poolWeights = ref({})
 
 const saving = ref(false)
+
+// "Override Daily Gift Limits" — saved on its own, separately from the event form.
+const dailyLimit     = ref(eventData.value?.dailyLimitOverride ?? null)
+const limitModalOpen = ref(false)
+const limitEnabled   = ref(false)
+const limitInput     = ref(1)
+const limitSaving    = ref(false)
+const limitError     = ref('')
+
+function openLimitModal() {
+  limitEnabled.value = dailyLimit.value != null
+  limitInput.value   = dailyLimit.value ?? 1
+  limitError.value   = ''
+  limitModalOpen.value = true
+}
+
+async function saveLimit() {
+  limitSaving.value = true
+  limitError.value = ''
+  try {
+    const res = await $fetch(`/api/admin/holiday-events/${id}/daily-limit`, {
+      method: 'PUT',
+      body: { dailyLimit: limitEnabled.value ? limitInput.value : null },
+      credentials: 'include'
+    })
+    dailyLimit.value = res.dailyLimitOverride
+    limitModalOpen.value = false
+  } catch (err) {
+    limitError.value = err?.data?.statusMessage || 'Failed to save'
+  } finally {
+    limitSaving.value = false
+  }
+}
 
 // Init
 onMounted(() => {
