@@ -96,3 +96,21 @@ export function computeCollectionWorth(ctoons, auctionRefs, tradeRefs) {
 
   return { itemCount, distinctCount, totals, priced }
 }
+
+/**
+ * Single best-known value estimate for one cToon — for display/sort (e.g. the cZone builder's
+ * "sort by value" picker), not for the summed totals above. Same preference order
+ * computeCollectionWorth already applies per metric, collapsed into one number: its own auction
+ * average if backed by enough sales (MIN_SAMPLE_SIZE), else its trade average under the same bar,
+ * else its last individual auction sale, else its face/cMart price, else null — a cToon with no
+ * pricing basis at all sorts last rather than looking worthless next to a genuinely free one.
+ */
+export function pickBestEstimatedValue(ctoonId, auctionRefs, tradeRefs, facePrice, lastAuctionSoldPrice) {
+  const auctionRef = auctionRefs.get(ctoonId)
+  if (auctionRef && auctionRef.pricedVolume >= MIN_SAMPLE_SIZE && auctionRef.avgPrice != null) return auctionRef.avgPrice
+  const tradeRef = tradeRefs.get(ctoonId)
+  if (tradeRef && tradeRef.pricedVolume >= MIN_SAMPLE_SIZE && tradeRef.avgPrice != null) return tradeRef.avgPrice
+  if (lastAuctionSoldPrice != null) return lastAuctionSoldPrice
+  if (facePrice != null && facePrice > 0) return facePrice
+  return null
+}
