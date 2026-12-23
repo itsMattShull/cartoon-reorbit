@@ -1159,6 +1159,47 @@ test('parseMemberBody: rejects out-of-range epic-feel numeric fields', () => {
   assert.equal(parseMemberBody({ ...baseMemberBody, raidPhaseAttackChanceStep: 1.5 }, undefined).ok, false) // must be an integer
 })
 
+// ── Party-size HP/reward scaling (parseMemberBody) ───────────────────────────────────────────
+
+test('parseMemberBody: raidSizeScalingEnabled defaults true and raidSizeScalingMinPercent defaults 50 on create when omitted', () => {
+  const result = parseMemberBody(baseMemberBody, undefined)
+  assert.equal(result.ok, true)
+  assert.equal(result.data.raidSizeScalingEnabled, true)
+  assert.equal(result.data.raidSizeScalingMinPercent, 50)
+})
+
+test('parseMemberBody: accepts raidSizeScalingEnabled explicitly off with a custom minPercent', () => {
+  const result = parseMemberBody({ ...baseMemberBody, raidSizeScalingEnabled: false, raidSizeScalingMinPercent: 25 }, undefined)
+  assert.equal(result.ok, true)
+  assert.equal(result.data.raidSizeScalingEnabled, false)
+  assert.equal(result.data.raidSizeScalingMinPercent, 25)
+})
+
+test('parseMemberBody: rejects a non-boolean raidSizeScalingEnabled', () => {
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidSizeScalingEnabled: 'yes' }, undefined).ok, false)
+})
+
+test('parseMemberBody: rejects an out-of-range raidSizeScalingMinPercent', () => {
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidSizeScalingMinPercent: 0 }, undefined).ok, false)
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidSizeScalingMinPercent: 101 }, undefined).ok, false)
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidSizeScalingMinPercent: 1.5 }, undefined).ok, false)
+})
+
+test('parseMemberBody: an update omitting raidSizeScalingEnabled/MinPercent falls back to the existing row, not the create default', () => {
+  // Built from a successful create parse (rather than hand-rolled) so every field parseMemberBody
+  // might read off `existing` is present and already valid — baseMemberBody itself only carries
+  // the fields a bare create needs, several of which (critChanceAgainstPercent, rank, ...) fall
+  // back to the schema DEFAULT on create but to `existing.<field>` verbatim on update, with no
+  // `?? dflt` safety net the way this file's own new field()-based fields get.
+  const created = parseMemberBody(baseMemberBody, undefined)
+  assert.equal(created.ok, true)
+  const existing = { ...created.data, id: 'm1', raidSizeScalingEnabled: false, raidSizeScalingMinPercent: 10, hasBattles: false }
+  const result = parseMemberBody({ ...baseMemberBody }, existing)
+  assert.equal(result.ok, true)
+  assert.equal(result.data.raidSizeScalingEnabled, false)
+  assert.equal(result.data.raidSizeScalingMinPercent, 10)
+})
+
 test('parseMemberBody: rejects an ultimate telegraph window that is not strictly shorter than its own round interval, only while the ultimate is enabled', () => {
   const tooLong = { ...baseMemberBody, raidUltimateEnabled: true, raidUltimateEveryRounds: 5, raidUltimateTelegraphRounds: 5 }
   assert.equal(parseMemberBody(tooLong, undefined).ok, false)

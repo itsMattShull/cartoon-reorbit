@@ -78,6 +78,13 @@
               <span class="w-16 flex-shrink-0 text-right tabular-nums">{{ raid.enemyHpRemaining }}/{{ raid.enemyMaxHp }}</span>
               <span v-for="d in enemyFloatingDamage" :key="d.id" class="cr-dmg-float" :class="{ 'cr-dmg-float-crit': d.crit }">-{{ d.amount }}</span>
             </div>
+            <!-- Only ever meaningful once combat has actually started — raid.sizeScalePercent is
+                 just a 100 placeholder for the whole FORMING phase (see startCombat's own comment
+                 in cmoonRaidSocket.js for why it can't be decided before the final party size is
+                 known), so this never flashes a wrong/premature number while still forming up. -->
+            <p v-if="raid.status !== 'FORMING' && raid.sizeScalePercent < 100" class="cr-scale-note">
+              Scaled to {{ raid.sizeScalePercent }}% difficulty for a party of {{ raid.participants.length }}/{{ raid.maxParticipants }}.
+            </p>
           </div>
 
           <!-- Fixed-height reserved slot, not a flow-height one — a taunt can pop up mid-fight
@@ -1506,6 +1513,7 @@ onUnmounted(() => {
 .cr-link-btn:disabled { color: #9ca3af; border-color: #e5e7eb; cursor: not-allowed; }
 .cr-link-btn:disabled:hover { background: none; }
 .cr-solo-disabled-note { font-size: 11px; color: #6b7280; font-style: italic; width: 100%; margin: 0; }
+.cr-scale-note { font-size: 11px; color: #6b7280; font-style: italic; margin: 0; }
 
 .cr-lobby-controls { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .cr-keepopen-toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #374151; cursor: pointer; }

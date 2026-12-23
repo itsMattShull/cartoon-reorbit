@@ -984,6 +984,22 @@
                 </label>
                 <p class="text-[10px] text-gray-500 mt-1">Purely cosmetic — announces when the boss drops under 90/75/50/25/10% HP. No gameplay effect.</p>
               </div>
+
+              <div class="pt-2 border-t mt-2">
+                <label class="flex items-center gap-2">
+                  <input type="checkbox" v-model="memberForm.raidSizeScalingEnabled" />
+                  <span class="text-[11px] font-medium">Scale down for smaller parties</span>
+                </label>
+                <p class="text-[10px] text-gray-500 mt-1">
+                  Addresses "waiting for a full party takes too long" / "starting below the limit is too hard": shrinks this boss's
+                  HP, cMoon points, and every non-gated prize's drop chance together, the fewer players are actually in the party
+                  when combat starts versus the max participants above. A full party always gets 100% either way.
+                </p>
+                <div v-if="memberForm.raidSizeScalingEnabled" class="mt-1">
+                  <label class="block text-[10px] mb-0.5">Minimum % at party size 1 (1-100)</label>
+                  <input v-model.number="memberForm.raidSizeScalingMinPercent" type="number" min="1" max="100" class="w-24 border rounded px-2 py-1 text-xs" />
+                </div>
+              </div>
             </div>
           </div>
           <p v-else-if="memberForm.isRaidBoss" class="text-[11px] text-amber-600">This member is marked as a raid boss but is no longer Final Boss rank — switch it back to Final Boss to keep raid mode, or it will be turned off on save.</p>
@@ -1232,6 +1248,7 @@
               <div v-for="r in editingMemberRewards" :key="r.id" class="flex items-center gap-2 text-[11px] bg-gray-50 rounded px-2 py-1">
                 <span class="flex-1 min-w-0 break-words">
                   {{ rewardLabel(r) }} — {{ r.dropChancePercent }}% chance<span v-if="r.rewardType === 'CTOON' || r.rewardType === 'PACK'"> · x{{ r.quantity }}</span>
+                  <span v-if="r.requiresFullParty" class="text-purple-700 font-medium"> · full party only</span>
                 </span>
                 <button type="button" class="text-red-600 hover:underline flex-shrink-0" :disabled="deletingRewardId === r.id" @click="removeReward(r)">
                   {{ deletingRewardId === r.id ? 'Removing…' : 'Remove' }}
@@ -1264,7 +1281,16 @@
                 <label class="block text-[11px] font-medium mb-1">Points (1-5000)</label>
                 <input v-model.number="rewardForm.pointsAmount" type="number" min="1" max="5000" class="w-full border rounded px-2 py-1" />
               </div>
+              <div v-if="memberForm.isRaidBoss" class="flex-shrink-0">
+                <label class="flex items-center gap-1.5">
+                  <input type="checkbox" v-model="rewardForm.requiresFullParty" />
+                  <span class="text-[11px] font-medium">Full party only</span>
+                </label>
+              </div>
             </div>
+            <p v-if="memberForm.isRaidBoss && rewardForm.requiresFullParty" class="text-[10px] text-gray-500">
+              This prize is excluded from the roll entirely unless the raid reached this boss's full max participants — never just less likely.
+            </p>
 
             <p v-if="rewardForm.rewardType === 'POINTS'" class="text-[11px] text-gray-500">
               Plain site points, separate from the cMoon points on win above — not tied to any cMoon team.
@@ -2649,6 +2675,7 @@ const emptyMemberForm = () => ({
   raidUltimateEnabled: false, raidUltimateEveryRounds: 12, raidUltimateBaseDamage: 2, raidUltimateTelegraphRounds: 1,
   raidTeamComboEnabled: false, raidTeamComboMinHitters: 3, raidTeamComboBonusDamage: 2,
   raidDamageBonus: 0, raidMilestonesEnabled: false,
+  raidSizeScalingEnabled: true, raidSizeScalingMinPercent: 50,
 })
 const memberForm = reactive(emptyMemberForm())
 const memberPreviewImageSrc = computed(() => memberPendingFilePreviewUrl.value || memberSavedImagePath.value || '')
@@ -2738,6 +2765,7 @@ function startEditMember(m) {
     raidTeamComboEnabled: !!m.raidTeamComboEnabled,
     raidTeamComboMinHitters: m.raidTeamComboMinHitters ?? 3, raidTeamComboBonusDamage: m.raidTeamComboBonusDamage ?? 2,
     raidDamageBonus: m.raidDamageBonus ?? 0, raidMilestonesEnabled: !!m.raidMilestonesEnabled,
+    raidSizeScalingEnabled: m.raidSizeScalingEnabled !== false, raidSizeScalingMinPercent: m.raidSizeScalingMinPercent ?? 50,
   })
   memberSavedImagePath.value = m.imagePath || ''
   for (const s of SOUND_SLOTS) memberSoundState[s.key].savedPath = m[s.field] || ''
@@ -2890,6 +2918,7 @@ async function saveMember() {
     ['raidTeamComboMinHitters', 2, 8, 'Team combo minimum hitters'],
     ['raidTeamComboBonusDamage', 1, 100, 'Team combo bonus damage'],
     ['raidDamageBonus', 0, 50, 'Raid damage bonus'],
+    ['raidSizeScalingMinPercent', 1, 100, 'Party-size scaling minimum %'],
   ]
   const epicFeelValues = {}
   for (const [key, min, max, label] of epicFeelFields) {
@@ -2946,6 +2975,7 @@ async function saveMember() {
       raidUltimateEnabled: memberForm.raidUltimateEnabled,
       raidTeamComboEnabled: memberForm.raidTeamComboEnabled,
       raidMilestonesEnabled: memberForm.raidMilestonesEnabled,
+      raidSizeScalingEnabled: memberForm.raidSizeScalingEnabled,
       ...epicFeelValues,
     }
     let id = memberForm.id
@@ -3082,7 +3112,7 @@ const rewardFormError = ref('')
 const deletingRewardId = ref('')
 const rewardCtoonSearch = ref('')
 
-const emptyRewardForm = () => ({ rewardType: 'CTOON', ctoonId: '', avatarId: '', backgroundId: '', packId: '', dropChancePercent: 10, quantity: 1, pointsAmount: 100 })
+const emptyRewardForm = () => ({ rewardType: 'CTOON', ctoonId: '', avatarId: '', backgroundId: '', packId: '', dropChancePercent: 10, quantity: 1, pointsAmount: 100, requiresFullParty: false })
 const rewardForm = reactive(emptyRewardForm())
 
 function resetRewardForm() {
@@ -3126,7 +3156,7 @@ async function addReward() {
     rewardFormError.value = 'Drop chance must be between 0 and 100.'
     return
   }
-  const body = { rewardType: rewardForm.rewardType, dropChancePercent }
+  const body = { rewardType: rewardForm.rewardType, dropChancePercent, requiresFullParty: !!rewardForm.requiresFullParty }
   if (rewardForm.rewardType === 'CTOON') {
     if (!rewardForm.ctoonId) { rewardFormError.value = 'Pick a cToon.'; return }
     body.ctoonId = rewardForm.ctoonId

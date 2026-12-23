@@ -706,6 +706,38 @@ export function splitRaidPoints(participantIds, pointsAwarded) {
   return new Map(participantIds.map((userId, i) => [userId, base + (i < remainder ? 1 : 0)]))
 }
 
+// Party-size difficulty/reward scale — see CMoonEnemyMember.raidSizeScalingEnabled's own schema
+// comment. Linearly interpolates from `minScalePercent` at party size 1 up to 100% once the party
+// reaches (or somehow exceeds) `maxParticipants` — the one admin-authored curve both
+// cmoonRaidSocket.js's startCombat (boss HP) and resolveCMoonRaidOutcome (cMoonPointsReward and
+// every non-gated CMoonEnemyReward row's dropChancePercent) scale by, so "how much easier/
+// less-lucrative is a smaller party" is defined in exactly one place. A cap of 1 (every raid is
+// trivially "full" at size 1) always returns 100 — nothing to interpolate between.
+export function computeRaidSizeScalePercent(partySize, maxParticipants, minScalePercent) {
+  const size = Math.max(1, Math.round(Number(partySize)) || 1)
+  const cap = Math.max(1, Math.round(Number(maxParticipants)) || 1)
+  if (cap <= 1 || size >= cap) return 100
+  const min = Math.min(100, Math.max(1, Math.round(Number(minScalePercent)) || 100))
+  const fraction = (size - 1) / (cap - 1)
+  return Math.round(min + (100 - min) * fraction)
+}
+
+// Applies this raid's own party-size reward scaling/gating (see computeRaidSizeScalePercent just
+// above and CMoonEnemyMember.raidSizeScalingEnabled's own schema comment) to a WIN's reward-row
+// pool, right before rollEnemyRewards rolls it — pulled out as its own pure function (rather than
+// inlined in resolveCMoonRaidOutcome) so the gate/scale logic is unit-testable without spinning up
+// a real raid. A CMoonEnemyReward.requiresFullParty row is excluded outright for an under-size
+// party — never merely less likely, unlike every other row — and every remaining row's
+// dropChancePercent is scaled by `sizeScalePercent` (a no-op at 100, which is what a raid with
+// scaling disabled or a full party always passes).
+export function filterAndScaleRaidRewardRows(rewardRows, { reachedFullParty, sizeScalePercent }) {
+  return (rewardRows || [])
+    .filter(row => reachedFullParty || !row.requiresFullParty)
+    .map(row => sizeScalePercent < 100
+      ? { ...row, dropChancePercent: (Number(row.dropChancePercent) || 0) * sizeScalePercent / 100 }
+      : row)
+}
+
 // Where a participant's rank sits on the global tier ladder (1-based), from the full tier list
 // ({ id, sortOrder }). Tiers are ordered by sortOrder, which need not be contiguous. Returns 0
 // when the tier isn't found (no rank yet, or a tier deleted since).

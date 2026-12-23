@@ -45,6 +45,9 @@ const EPIC_FEEL_BODY = {
   raidUltimateEnabled: true, raidUltimateEveryRounds: 15, raidUltimateBaseDamage: 11, raidUltimateTelegraphRounds: 2,
   raidTeamComboEnabled: true, raidTeamComboMinHitters: 5, raidTeamComboBonusDamage: 13,
   raidDamageBonus: 8, raidMilestonesEnabled: true,
+  // Party-size HP/reward scaling — same "snapshotted admin toggle+value, round-trips through
+  // PUT/GET unchanged" shape as every epic-feel field above, just added after they shipped.
+  raidSizeScalingEnabled: false, raidSizeScalingMinPercent: 35,
 }
 
 run('PUT persists every epic-feel field, and GET\'s list response includes all of them unchanged', async () => {

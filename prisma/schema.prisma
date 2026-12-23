@@ -8285,6 +8285,30 @@ model CMoonEnemyMember {
   // progress visibly reads as progress instead of a flat grind.
   raidMilestonesEnabled Boolean @default(false)
 
+  // Party-size difficulty scaling: addresses the two most common raid complaints ("waiting for a
+  // full party takes too long" and "starting below the party limit is too hard") by shrinking
+  // this boss's effective maxHp — and, in lockstep, its cMoonPointsReward and every non-gated
+  // CMoonEnemyReward row's dropChancePercent (see that model's requiresFullParty below) — the
+  // fewer players are actually in the party when combat starts, relative to maxParticipants
+  // above. Computed once per raid (see computeRaidSizeScalePercent in cmoonEnemyRaid.js, applied
+  // in cmoonRaidSocket.js's startCombat) and snapshotted as raid.sizeScalePercent, same
+  // "snapshotted once, never retroactive" discipline every other raid-boss column here already
+  // follows. Every percent-based mechanic downstream (phases/milestones/enrage, all keyed off
+  // raid.enemyStats.maxHp) keeps working unmodified, since scaling maxHp itself redefines what
+  // "100%" means for this one fight rather than starting the boss pre-damaged. Default true (not
+  // false, unlike every other opt-in raid knob on this model) because this is a direct fix for a
+  // reported live-game pain point, meant to take effect for every existing raid boss without
+  // requiring an admin to revisit each one individually — see minPercent's own comment for why
+  // shipping this still changes nothing at full party size.
+  raidSizeScalingEnabled    Boolean @default(true)
+  // 1-100: the HP/reward percent at party size 1 (linearly interpolated up to 100% at
+  // maxParticipants — see computeRaidSizeScalePercent). 100 would make this column a no-op; the
+  // default of 50 is a deliberate middle ground (a solo/duo raid is noticeably easier and less
+  // lucrative, never trivial or worthless) chosen since there's no pre-existing value to
+  // reproduce. A party AT OR ABOVE maxParticipants always gets the full 100% regardless of this
+  // value — this only ever governs how much WORSE things get as the party shrinks.
+  raidSizeScalingMinPercent Int     @default(50)
+
   faction        CMoonEnemyFaction               @relation(fields: [factionId], references: [id], onDelete: Cascade)
   rewards        CMoonEnemyReward[]
   captureRewards CMoonEnemyCaptureReward[]
@@ -8412,6 +8436,17 @@ model CMoonEnemyReward {
   packId            String?
   dropChancePercent Float                @default(10) // 0-100, rolled independently per row
   quantity          Int                  @default(1) // cToon/pack copy count OR points amount (POINTS); ignored for avatar/background
+  // Reserves this prize for a raid that reached its boss's full maxParticipants — see
+  // CMoonEnemyMember.raidSizeScalingEnabled's own comment for the companion "everything else
+  // scales down smoothly" mechanic this complements. Checked ONLY at raid resolution
+  // (resolveCMoonRaidOutcome in cmoonRaidSocket.js, against that raid's own final participant
+  // count); a row with this set is simply excluded from the roll entirely for an under-size
+  // party, rather than having its dropChancePercent merely reduced like every other row's. Never
+  // consulted for a SOLO win (action.post.js) or this model's capture-reward cousin below — a
+  // raid boss is never fought solo (see isRaidBoss's own comment), so this column is meaningless
+  // outside a raid context and simply ignored there. False (the default) preserves every existing
+  // row's current behavior exactly — an admin must deliberately mark a prize max-difficulty-only.
+  requiresFullParty Boolean              @default(false)
   createdAt         DateTime             @default(now())
   updatedAt         DateTime             @updatedAt
 
