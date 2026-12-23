@@ -109,34 +109,46 @@
           same way). The same attack can be assigned to several cMoons/factions at once.
         </p>
         <div class="space-y-2">
-          <div v-for="a in specialAttacks" :key="a.id" class="bg-white rounded border p-3 flex items-center gap-3 flex-wrap">
-            <div class="min-w-0 flex-1">
-              <div class="font-semibold break-words">{{ a.name }}</div>
-              <div v-if="a.description" class="text-[11px] text-gray-600 break-words">{{ a.description }}</div>
-              <div class="text-[11px] text-gray-600">
-                {{ SPECIAL_ATTACK_EFFECT_LABELS[a.effectType] }} ({{ a.amount }})
-                <span v-if="a.effectType === 'REFLECT_DAMAGE'"> · {{ a.reflectPercent }}% reflected</span>
-                <span v-if="a.effectType === 'SIPHON_HEALTH'"> · heals caster {{ a.siphonPercent }}% of damage dealt</span>
-                <span v-if="a.effectType === 'POISON_OPPONENT'"> · {{ a.poisonDurationRounds }} round(s)</span>
-                <span v-if="a.effectType === 'CLEANSE_SELF' && a.cleanseAlsoHeals"> · also heals {{ a.amount }} HP</span>
-                <span v-if="(a.effectType === 'HEAL_SELF' || a.effectType === 'SIPHON_HEALTH' || a.effectType === 'CLEANSE_SELF') && a.healsAllies"> · heals the whole party in raids</span>
-                <span v-if="a.effectType === 'REVIVE_ALLY'"> · {{ a.healsAllies ? 'revives EVERY knocked-out ally' : 'revives one random knocked-out ally' }} with {{ a.amount }} HP</span>
-                <span> · needs {{ a.requiredHitStreak }} hit streak</span>
-                <span v-if="a.accuracyPercent < 100"> · {{ a.accuracyPercent }}% accuracy</span>
-                <span v-if="a.playerChoice"> · player choice</span>
-                <span v-if="a.cmoonUsageCount || a.enemyFactionUsageCount">
-                  · used by {{ a.cmoonUsageCount }} cMoon(s), {{ a.enemyFactionUsageCount }} faction(s)
-                </span>
+          <div v-for="a in specialAttacks" :key="a.id" class="bg-white rounded border overflow-hidden">
+            <div class="p-3 flex items-center gap-3 flex-wrap cursor-pointer" @click="toggleSpecialAttackExpanded(a.id)">
+              <span
+                class="text-gray-400 transition-transform flex-shrink-0 inline-block"
+                :class="expandedSpecialAttackId === a.id ? 'rotate-90' : ''"
+              >▸</span>
+              <div class="min-w-0 flex-1">
+                <div class="font-semibold break-words">{{ a.name }}</div>
+                <div class="text-[11px] text-gray-600">
+                  {{ SPECIAL_ATTACK_EFFECT_LABELS[a.effectType] }} ({{ a.amount }})
+                  <span v-if="a.cmoonUsageCount || a.enemyFactionUsageCount">
+                    · used by {{ a.cmoonUsageCount }} cMoon(s), {{ a.enemyFactionUsageCount }} faction(s)
+                  </span>
+                </div>
+              </div>
+              <div class="flex items-center gap-3 flex-shrink-0" @click.stop>
+                <button type="button" class="text-indigo-600 hover:underline" @click="startEditSpecialAttack(a)">Edit</button>
+                <button
+                  type="button" class="text-red-600 hover:underline disabled:opacity-40 disabled:cursor-not-allowed"
+                  :disabled="(a.cmoonUsageCount > 0 || a.enemyFactionUsageCount > 0) || deletingSpecialAttackId === a.id"
+                  :title="(a.cmoonUsageCount > 0 || a.enemyFactionUsageCount > 0) ? 'Reassign every cMoon/faction using it first' : ''"
+                  @click="removeSpecialAttack(a)"
+                >{{ deletingSpecialAttackId === a.id ? 'Deleting…' : 'Delete' }}</button>
               </div>
             </div>
-            <div class="flex items-center gap-3 flex-shrink-0">
-              <button type="button" class="text-indigo-600 hover:underline" @click="startEditSpecialAttack(a)">Edit</button>
-              <button
-                type="button" class="text-red-600 hover:underline disabled:opacity-40 disabled:cursor-not-allowed"
-                :disabled="(a.cmoonUsageCount > 0 || a.enemyFactionUsageCount > 0) || deletingSpecialAttackId === a.id"
-                :title="(a.cmoonUsageCount > 0 || a.enemyFactionUsageCount > 0) ? 'Reassign every cMoon/faction using it first' : ''"
-                @click="removeSpecialAttack(a)"
-              >{{ deletingSpecialAttackId === a.id ? 'Deleting…' : 'Delete' }}</button>
+
+            <div v-if="expandedSpecialAttackId === a.id" class="border-t bg-gray-50 p-3 text-[11px] text-gray-700 space-y-1">
+              <p v-if="a.description" class="break-words">{{ a.description }}</p>
+              <p v-else class="text-gray-500">No description set.</p>
+              <p class="break-words">
+                <span v-if="a.effectType === 'REFLECT_DAMAGE'">Reflects {{ a.reflectPercent }}% of the damage back.</span>
+                <span v-if="a.effectType === 'SIPHON_HEALTH'">Heals the caster {{ a.siphonPercent }}% of the damage dealt.</span>
+                <span v-if="a.effectType === 'POISON_OPPONENT'">Lasts {{ a.poisonDurationRounds }} round(s).</span>
+                <span v-if="a.effectType === 'CLEANSE_SELF' && a.cleanseAlsoHeals">Also heals {{ a.amount }} HP.</span>
+                <span v-if="(a.effectType === 'HEAL_SELF' || a.effectType === 'SIPHON_HEALTH' || a.effectType === 'CLEANSE_SELF') && a.healsAllies">Heals the whole party in raids.</span>
+                <span v-if="a.effectType === 'REVIVE_ALLY'">{{ a.healsAllies ? 'Revives EVERY knocked-out ally' : 'Revives one random knocked-out ally' }} with {{ a.amount }} HP.</span>
+                Needs {{ a.requiredHitStreak }} hit streak.
+                <span v-if="a.accuracyPercent < 100">{{ a.accuracyPercent }}% accuracy.</span>
+                <span v-if="a.playerChoice">Player choice.</span>
+              </p>
             </div>
           </div>
           <p v-if="!loading && !specialAttacks.length" class="text-gray-500">No special attacks yet.</p>
@@ -1685,8 +1697,13 @@ const SPECIAL_ATTACK_EFFECT_HELP = {
   CATCH_ATTEMPT: "Deals no damage. Gives a chance to CAPTURE the target enemy instead of fighting it — only works in a SOLO battle, and only against an enemy toggled \"Catchable\" with a nonzero catch rate (set on that enemy's own member page, not here). Amount and Accuracy percent are both ignored — the only roll that matters is the target's own catch rate. Fires and announces with no effect in a raid or PvP, same as the raid-only effects above do in solo.",
 }
 
-// ── Special attack edit modal (library list stays always visible; only the create/edit form
-// moved off the page into a modal) ───────────────────────────────────────────────────────
+// ── Special attack accordion + edit modal (each row collapses to just its name/effect
+// one-liner, same as the Elements/Factions accordions below — expand to see the full
+// description/effect breakdown; the create/edit form itself lives in a modal) ────────────
+const expandedSpecialAttackId = ref('')
+function toggleSpecialAttackExpanded(id) {
+  expandedSpecialAttackId.value = expandedSpecialAttackId.value === id ? '' : id
+}
 const showSpecialAttackModal = ref(false)
 function startNewSpecialAttack() {
   resetSpecialAttackForm()
