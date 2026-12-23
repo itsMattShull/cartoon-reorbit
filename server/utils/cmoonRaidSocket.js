@@ -103,7 +103,7 @@ import {
   effectiveHitStreakThreshold,
   detectPhaseBreakpointsCrossed, applyPhaseEscalation, countLandedPartyHits, shouldEnrageTrigger, applyEnrageEscalation,
   isUltimateFireRound, isUltimateTelegraphRound, shouldTeamComboTrigger, detectMilestonesCrossed,
-  computeRaidSizeScalePercent, filterAndScaleRaidRewardRows,
+  computeRaidSizeScalePercent, filterAndScaleRaidRewardRows, resolveRaidDifficultyPercent,
 } from './cmoonEnemyRaid.js'
 import * as raidRedis from './cmoonRaidRedisState.js'
 import { buildRaidBattleReport } from './cmoonRaidBattleReport.js'
@@ -403,6 +403,13 @@ function publicRaidView(raid) {
     // enemyHpRemaining above already reflect the scaled value either way, with no separate field
     // needed for THAT part.
     sizeScalePercent: raid.sizeScalePercent ?? 100,
+    // Easy/Medium/Hard — null for a boss with tiers disabled, or a raid predating this feature.
+    // combinedScalePercent is the TOTAL percent (this tier's own baseline × sizeScalePercent
+    // above), same "100 before combat starts" placeholder discipline as sizeScalePercent itself;
+    // the client uses difficultyTier for the badge/label and combinedScalePercent for the actual
+    // "scaled to N%" note, replacing sizeScalePercent there once a boss has tiers on.
+    difficultyTier: raid.difficultyTier ?? null,
+    combinedScalePercent: raid.combinedScalePercent ?? 100,
     // Lobby controls (see cmoonraid:toggleKeepOpen/forceStart/voteSpeedUp below) — whether the
     // leader has paused the join-window countdown, and how many current participants have voted
     // to speed the countdown up to 5 seconds.
@@ -767,8 +774,16 @@ function startCombat(io, raid) {
   raid.sizeScalePercent = raid.raidSizeScalingEnabled
     ? computeRaidSizeScalePercent(raid.participants.size, raid.maxParticipants, raid.raidSizeScalingMinPercent)
     : 100
-  if (raid.sizeScalePercent < 100) {
-    const scaledMaxHp = Math.max(1, Math.round(raid.enemyStats.maxHp * raid.sizeScalePercent / 100))
+  // Difficulty tier (raid.difficultyPercent, resolved at cmoonraid:start — see this file's own
+  // comment there) STACKS with the party-size percent just above, multiplicatively: a tier's own
+  // percent is the ceiling, party-size further discounts it for an under-full party within that
+  // tier — see CMoonEnemyMember.raidDifficultyTiersEnabled's own schema comment. 100 for every
+  // raid whose boss has tiers disabled (the only state any pre-existing raid can be in), making
+  // this identical to sizeScalePercent alone and leaving every raid boss without this feature
+  // completely unaffected.
+  raid.combinedScalePercent = Math.round(raid.sizeScalePercent * raid.difficultyPercent / 100)
+  if (raid.combinedScalePercent < 100) {
+    const scaledMaxHp = Math.max(1, Math.round(raid.enemyStats.maxHp * raid.combinedScalePercent / 100))
     raid.enemyStats = { ...raid.enemyStats, maxHp: scaledMaxHp }
     raid.enemyHpRemaining = scaledMaxHp
   }
@@ -1581,21 +1596,24 @@ async function resolveCMoonRaidOutcome(io, raid, outcome) {
       where: { enemyMemberId: raid.enemyMemberId },
       include: { ctoon: { select: { quantity: true, name: true } } },
     })
-    // Party-size reward scaling/gating — see filterAndScaleRaidRewardRows's own comment. Scales
-    // by the SAME percent raid.enemyStats.maxHp was scaled by at combat start
-    // (raid.sizeScalePercent, 100 when scaling is off or the party reached the cap — a no-op
-    // either way).
-    const eligibleRows = filterAndScaleRaidRewardRows(rewardRows, { reachedFullParty, sizeScalePercent: raid.sizeScalePercent })
+    // Party-size AND difficulty-tier reward scaling/gating — see filterAndScaleRaidRewardRows's
+    // own comment. Scales by the SAME combined percent raid.enemyStats.maxHp was scaled by at
+    // combat start (raid.combinedScalePercent, 100 when both scalings are off/at max — a no-op
+    // either way), and gates requiresMinDifficulty rows against this raid's own difficultyTier.
+    const eligibleRows = filterAndScaleRaidRewardRows(rewardRows, {
+      reachedFullParty, sizeScalePercent: raid.combinedScalePercent, difficultyTier: raid.difficultyTier,
+    })
     const hitRewards = rollEnemyRewards(eligibleRows)
     grantable = buildGrantableReward(hitRewards)
   }
   let pointsAwarded = outcome === 'WIN' ? Math.max(0, Number(raid.enemyStats.cMoonPointsReward) || 0) : 0
-  // Same party-size scaling as the reward rolls above, applied BEFORE the solo-bonus multiplier
-  // below so the two compose rather than collide: this reflects "a smaller party faced an easier
-  // fight, so it's worth less," while the solo bonus (if any) is a separate, pre-existing,
-  // admin-controlled incentive for soloing layered multiplicatively on top of that.
-  if (pointsAwarded > 0 && raid.sizeScalePercent < 100) {
-    pointsAwarded = Math.round(pointsAwarded * raid.sizeScalePercent / 100)
+  // Same combined party-size/difficulty scaling as the reward rolls above, applied BEFORE the
+  // solo-bonus multiplier below so the two compose rather than collide: this reflects "a smaller
+  // or easier-tier party faced an easier fight, so it's worth less," while the solo bonus (if
+  // any) is a separate, pre-existing, admin-controlled incentive for soloing layered
+  // multiplicatively on top of that.
+  if (pointsAwarded > 0 && raid.combinedScalePercent < 100) {
+    pointsAwarded = Math.round(pointsAwarded * raid.combinedScalePercent / 100)
   }
   // A raid that resolved with exactly ONE participant (started solo and nobody joined in time, or
   // the leader force-started alone — see cmoonraid:forceStart) earns the admin-configured solo
@@ -1988,6 +2006,11 @@ export async function restoreCMoonRaids() {
     raid.raidSizeScalingEnabled ??= false
     raid.raidSizeScalingMinPercent ??= 100
     raid.sizeScalePercent ??= 100
+    // Same "predates this feature -> null/100, never a fresh default" reasoning as the
+    // size-scaling backfill just above.
+    raid.difficultyTier ??= null
+    raid.difficultyPercent ??= 100
+    raid.combinedScalePercent ??= 100
     raids.set(raidId, raid)
     for (const uid of raid.participants.keys()) raidByUser.set(uid, raidId)
   }
@@ -2018,7 +2041,7 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
   })
   socket.on(EV('lobbyUnsubscribe'), () => { socket.leave(LOBBY_ROOM) })
 
-  socket.on(EV('start'), async ({ enemyMemberId, isPrivate } = {}) => {
+  socket.on(EV('start'), async ({ enemyMemberId, isPrivate, difficultyTier } = {}) => {
     const me = await resolveSocketUser(socket)
     if (!me) return socket.emit(EV('error'), { message: 'Not authenticated' })
     try {
@@ -2084,6 +2107,18 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
       if (!enemyMember.isRaidBoss) {
         return socket.emit(EV('error'), { message: 'This enemy is not a raid boss' })
       }
+      // Easy/Medium/Hard — the whole-lobby choice the INITIATOR makes right here, once, for
+      // everyone who later joins (see CMoonEnemyMember.raidDifficultyTiersEnabled's own schema
+      // comment). A boss with tiers off ignores whatever the client sent — never errors on it,
+      // since a stale client that still shows a picker for a boss an admin just turned tiers off
+      // for should still be able to start a (now single-difficulty) raid. A boss WITH tiers on
+      // defaults a missing/invalid pick to HARD (today's only difficulty) rather than rejecting
+      // the request outright — the same "a stale client is still a safe fallback" reasoning
+      // isPrivate's own resolution just above already uses.
+      const VALID_DIFFICULTY_TIERS = ['EASY', 'MEDIUM', 'HARD']
+      const resolvedDifficultyTier = enemyMember.raidDifficultyTiersEnabled
+        ? (VALID_DIFFICULTY_TIERS.includes(difficultyTier) ? difficultyTier : 'HARD')
+        : null
       const bossLoreRiddle = await getActiveBossLoreRiddle(db, enemyMember.id)
       const availability = checkRaidBossAvailability({ ...enemyMember, riddleGateSolved: !bossLoreRiddle || !!bossLoreRiddle.solvedAt })
       if (!availability.available) return socket.emit(EV('error'), { message: availability.message })
@@ -2237,6 +2272,16 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
         // Set for real in startCombat — 100 (no scaling) here is just the pre-combat placeholder,
         // never read by anything before then.
         sizeScalePercent: 100,
+        // Easy/Medium/Hard — resolved just above (null for a boss with tiers disabled). Unlike
+        // sizeScalePercent, this doesn't need the final party size to know its own percent, so
+        // it's computed for real right here rather than left as a placeholder for startCombat —
+        // only the COMBINED percent (this tier's baseline × the eventual party-size percent,
+        // see startCombat below) waits for combat to actually begin.
+        difficultyTier: resolvedDifficultyTier,
+        difficultyPercent: resolveRaidDifficultyPercent(resolvedDifficultyTier, enemyMember),
+        // Set for real in startCombat (difficultyPercent × the eventual sizeScalePercent) — 100
+        // here is just the pre-combat placeholder, same as sizeScalePercent's own just above.
+        combinedScalePercent: 100,
         // Invite-only: never listed in the site-wide lobby, never notified/announced — see
         // CMoonEnemyRaid.isPrivate's own schema comment. Still joinable, cross-cMoon, by anyone
         // with the raid's own URL. Forced false regardless of what the client requested when an
@@ -2336,7 +2381,7 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
             data: {
               id: raidId, enemyMemberId, cMoonId: cMoon.id, status: 'FORMING',
               enemyHpRemaining: enemyMember.maxHp, joinDeadlineAt: new Date(raid.joinDeadlineAt),
-              isPrivate: raid.isPrivate, mapId: raid.mapId,
+              isPrivate: raid.isPrivate, mapId: raid.mapId, difficultyTier: raid.difficultyTier,
             },
           }),
           db.cMoonEnemyRaidParticipant.create({

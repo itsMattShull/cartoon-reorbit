@@ -618,6 +618,11 @@ export function serializeEnemyForClient(member, pityEmptyWinStreak = null, displ
     // points but every reward table's own drop chance does NOT take; catchRatePercent itself
     // stays server-side only.
     catchable: !!member.catchable,
+    // Whether this raid boss lets the lobby's own starter pick a difficulty (see
+    // CMoonEnemyMember.raidDifficultyTiersEnabled's own schema comment) — false/undefined for
+    // every non-raid-boss member. Drives whether CMoonBattlePopupHost.vue shows the Easy/Medium/
+    // Hard picker before the "Start Raid!" button; the percents themselves stay admin-only.
+    raidDifficultyTiersEnabled: !!member.raidDifficultyTiersEnabled,
     // This enemy's own cMoon Element badge (see CMoonElement's own schema comment) — name/color
     // only, for the ID-card display; null for a member with none assigned. The caller must have
     // included `member.element` for this to resolve (every current caller does, see

@@ -219,6 +219,16 @@ export const RAID_SIZE_SCALING_MIN_PERCENT_MIN = 1
 export const RAID_SIZE_SCALING_MIN_PERCENT_MAX = 100
 export const RAID_SIZE_SCALING_MIN_PERCENT_DEFAULT = 50
 
+// Player-selectable Easy/Medium/Hard difficulty tiers — see CMoonEnemyMember.
+// raidDifficultyTiersEnabled's own schema comment. Same 1-100 range as the size-scaling percent
+// above (and the same "stacks with it" relationship); Hard's own default of 100 DOES reproduce
+// today's only difficulty exactly, unlike Easy/Medium, which are new, retunable starting points.
+export const RAID_DIFFICULTY_PERCENT_MIN = 1
+export const RAID_DIFFICULTY_PERCENT_MAX = 100
+export const RAID_DIFFICULTY_EASY_PERCENT_DEFAULT = 50
+export const RAID_DIFFICULTY_MEDIUM_PERCENT_DEFAULT = 75
+export const RAID_DIFFICULTY_HARD_PERCENT_DEFAULT = 100
+
 // The only CMoonEnemyMember columns a battle-sound upload may target — shared between
 // cmoon-enemy-members/[id]/sound.post.js (which validates the client-sent `slot` field against
 // this set before ever touching Prisma's `data`) and the admin UI, so the two can't drift.
@@ -575,6 +585,10 @@ export function parseMemberBody(body, existing) {
   const raidMilestonesEnabled = field('raidMilestonesEnabled', true, false)
   const raidSizeScalingEnabled = field('raidSizeScalingEnabled', true, true)
   const raidSizeScalingMinPercent = field('raidSizeScalingMinPercent', false, RAID_SIZE_SCALING_MIN_PERCENT_DEFAULT)
+  const raidDifficultyTiersEnabled = field('raidDifficultyTiersEnabled', true, false)
+  const raidDifficultyEasyPercent = field('raidDifficultyEasyPercent', false, RAID_DIFFICULTY_EASY_PERCENT_DEFAULT)
+  const raidDifficultyMediumPercent = field('raidDifficultyMediumPercent', false, RAID_DIFFICULTY_MEDIUM_PERCENT_DEFAULT)
+  const raidDifficultyHardPercent = field('raidDifficultyHardPercent', false, RAID_DIFFICULTY_HARD_PERCENT_DEFAULT)
 
   if (!factionId) {
     return { ok: false, message: 'Faction is required' }
@@ -741,6 +755,14 @@ export function parseMemberBody(body, existing) {
   if (!isValidIntInRange(raidSizeScalingMinPercent, RAID_SIZE_SCALING_MIN_PERCENT_MIN, RAID_SIZE_SCALING_MIN_PERCENT_MAX)) {
     return { ok: false, message: `Party-size scaling minimum percent must be a whole number between ${RAID_SIZE_SCALING_MIN_PERCENT_MIN} and ${RAID_SIZE_SCALING_MIN_PERCENT_MAX}` }
   }
+  if (raidDifficultyTiersEnabled === null) return { ok: false, message: 'Raid difficulty tiers enabled must be true or false' }
+  for (const [value, label] of [
+    [raidDifficultyEasyPercent, 'Easy'], [raidDifficultyMediumPercent, 'Medium'], [raidDifficultyHardPercent, 'Hard'],
+  ]) {
+    if (!isValidIntInRange(value, RAID_DIFFICULTY_PERCENT_MIN, RAID_DIFFICULTY_PERCENT_MAX)) {
+      return { ok: false, message: `${label} difficulty percent must be a whole number between ${RAID_DIFFICULTY_PERCENT_MIN} and ${RAID_DIFFICULTY_PERCENT_MAX}` }
+    }
+  }
 
   return {
     ok: true,
@@ -757,6 +779,7 @@ export function parseMemberBody(body, existing) {
       raidTeamComboEnabled, raidTeamComboMinHitters, raidTeamComboBonusDamage,
       raidDamageBonus, raidMilestonesEnabled,
       raidSizeScalingEnabled, raidSizeScalingMinPercent,
+      raidDifficultyTiersEnabled, raidDifficultyEasyPercent, raidDifficultyMediumPercent, raidDifficultyHardPercent,
     },
   }
 }

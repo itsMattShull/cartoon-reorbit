@@ -8311,6 +8311,30 @@ model CMoonEnemyMember {
   // value — this only ever governs how much WORSE things get as the party shrinks.
   raidSizeScalingMinPercent Int     @default(50)
 
+  // Player-selectable Easy/Medium/Hard difficulty — a SEPARATE axis from the party-size scaling
+  // just above, which addresses "my party isn't full" rather than "I want an easier/harder
+  // fight on purpose." The raid's initiator picks one tier when starting (CMoonEnemyRaid.
+  // difficultyTier, see that column's own comment) — the whole lobby fights that one tier
+  // together, never chosen per-player. The two scales STACK multiplicatively (see
+  // resolveRaidDifficultyPercent/computeRaidSizeScalePercent in cmoonEnemyRaid.js): a tier's own
+  // percent is the ceiling a fight can reach, then the existing party-size discount further
+  // reduces it for an under-full party within that tier — e.g. Easy at a half-full party is
+  // Easy's own percent times party-size's own percent, not just whichever is lower. Opt-in and
+  // off by default (unlike raidSizeScalingEnabled above) — this is a bigger, more visible change
+  // to how a boss is fought than a smooth size-based discount, so an admin must deliberately turn
+  // it on and set percents for THIS boss before players see a picker at all; a boss with it off
+  // is fought exactly as before this feature existed, at a flat single difficulty.
+  raidDifficultyTiersEnabled Boolean @default(false)
+  // 1-100 each: the HP/reward percent for that tier, same curve-endpoint meaning
+  // raidSizeScalingMinPercent has at party size 1 — a party-size discount still applies on TOP of
+  // whichever of these three the player picked (see this field's own comment above). Hard
+  // defaults to 100 (today's single, only difficulty, unchanged) so turning tiers on and leaving
+  // Hard alone never changes what a player already experienced; Easy/Medium default to a gentler
+  // 50/75 since there's no pre-existing value to reproduce for them.
+  raidDifficultyEasyPercent   Int @default(50)
+  raidDifficultyMediumPercent Int @default(75)
+  raidDifficultyHardPercent   Int @default(100)
+
   faction        CMoonEnemyFaction               @relation(fields: [factionId], references: [id], onDelete: Cascade)
   rewards        CMoonEnemyReward[]
   captureRewards CMoonEnemyCaptureReward[]
@@ -8423,6 +8447,17 @@ model CMoonEnemyMemberTaunt {
   @@index([enemyMemberId, trigger, active])
 }
 
+// Player-selectable raid difficulty — see CMoonEnemyMember.raidDifficultyTiersEnabled's own
+// schema comment. Ordered EASY < MEDIUM < HARD for CMoonEnemyReward.requiresMinDifficulty's own
+// "at least this tier" gate (resolveRaidDifficultyPercent/filterAndScaleRaidRewardRows in
+// cmoonEnemyRaid.js compare by this ordering, not by percent, since an admin could in principle
+// set any tier's own percent to anything).
+enum CMoonRaidDifficultyTier {
+  EASY
+  MEDIUM
+  HARD
+}
+
 // One admin-configured possible prize for defeating a CMoonEnemyMember. Each row's chance is
 // rolled INDEPENDENTLY (not a normalized weighted pool like LottoPoolCtoon/HolidayEventPool) —
 // zero, one, or several rows can hit on the same win, matching "potential prizes" (never
@@ -8449,6 +8484,15 @@ model CMoonEnemyReward {
   // outside a raid context and simply ignored there. False (the default) preserves every existing
   // row's current behavior exactly — an admin must deliberately mark a prize max-difficulty-only.
   requiresFullParty Boolean              @default(false)
+  // Reserves this prize for a raid fought at or above a given difficulty tier (see
+  // CMoonEnemyMember.raidDifficultyTiersEnabled's own comment) — null (the default) means no
+  // gate, same "available at any tier, just scaled by that tier's percent" behavior every row
+  // had before this feature existed. Checked against the raid's own CMoonEnemyRaid.difficultyTier
+  // at resolution, same timing/scope as requiresFullParty just above (raid-only, never consulted
+  // for a solo win or capture reward). A raid for a boss with tiers disabled is always treated as
+  // the highest tier (HARD) for this check, so a row gated to HARD still drops normally once an
+  // admin turns tiers off again.
+  requiresMinDifficulty CMoonRaidDifficultyTier?
   createdAt         DateTime             @default(now())
   updatedAt         DateTime             @updatedAt
 
@@ -8826,6 +8870,12 @@ model CMoonEnemyRaid {
   // same "never retroactive mid-fight" discipline as every other admin-configured value here.
   // Null only for a raid created before this feature shipped.
   mapId            String?
+  // The initiator's own Easy/Medium/Hard pick at raid creation (see CMoonEnemyMember.
+  // raidDifficultyTiersEnabled's own schema comment) — null for a boss with tiers disabled (the
+  // only state every pre-existing raid/boss is in), snapshotted once and never changed once the
+  // lobby is open, same discipline as mapId/isPrivate above. The whole party fights this one
+  // tier together; there is no per-player difficulty.
+  difficultyTier   CMoonRaidDifficultyTier?
 
   enemyMember  CMoonEnemyMember            @relation(fields: [enemyMemberId], references: [id], onDelete: Restrict)
   cMoon        CMoon                       @relation(fields: [cMoonId], references: [id], onDelete: Cascade)

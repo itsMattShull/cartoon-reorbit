@@ -1,16 +1,17 @@
 // server/utils/cmoonAutoBalanceRequest.js
 //
-// Shared request parsing/validation for the two auto-balance endpoints (auto-balance-7hp.post.js,
-// auto-balance-27hp.post.js) — both accept the same shape (maxHp, optional windUpEnabled/
-// windUpMoves, optional teamSize), so this is the one place that shape is validated rather than
-// duplicated across both files.
+// Shared request parsing/validation for the single "Automate difficulty" auto-balance endpoint
+// (server/api/admin/cmoon-enemy-members/auto-balance.post.js). The benchmark party itself
+// (8 players, 27 hp, every one running a group-heal special — see cmoonRaidBalance.js's header
+// comment) is fixed, not admin input, so this only validates maxHp, the admin's own chosen target
+// win rate, and whatever wind-up moves are already in the member form.
 import { createError } from 'h3'
 
 const MAX_HP_MIN = 1
 const MAX_HP_MAX = 10000 // matches CMoonEnemyMember.maxHp's own admin-form bound
-const TEAM_SIZE_MIN = 4
-const TEAM_SIZE_MAX = 8
-const DEFAULT_TEAM_SIZE = 4
+const TARGET_WIN_RATE_MIN = 1
+const TARGET_WIN_RATE_MAX = 99
+const DEFAULT_TARGET_WIN_RATE = 25
 
 export function parseAutoBalanceBody(body) {
   const maxHp = Math.round(Number(body?.maxHp))
@@ -18,14 +19,13 @@ export function parseAutoBalanceBody(body) {
     throw createError({ statusCode: 400, statusMessage: `maxHp must be a whole number between ${MAX_HP_MIN} and ${MAX_HP_MAX}` })
   }
 
-  // Omitted entirely -> the original fixed 4-player comp (same default cmoonRaidBalance.js itself
-  // falls back to), so neither endpoint's behavior changes for an admin who never sees/uses the
-  // new team-size input.
-  let teamSize = DEFAULT_TEAM_SIZE
-  if (body?.teamSize !== undefined && body?.teamSize !== null && body?.teamSize !== '') {
-    teamSize = Math.round(Number(body.teamSize))
-    if (!Number.isFinite(teamSize) || teamSize < TEAM_SIZE_MIN || teamSize > TEAM_SIZE_MAX) {
-      throw createError({ statusCode: 400, statusMessage: `teamSize must be a whole number between ${TEAM_SIZE_MIN} and ${TEAM_SIZE_MAX}` })
+  // Omitted entirely -> the solver's own long-standing 25% default, same target every admin got
+  // before this field was ever exposed.
+  let targetWinRatePercent = DEFAULT_TARGET_WIN_RATE
+  if (body?.targetWinRatePercent !== undefined && body?.targetWinRatePercent !== null && body?.targetWinRatePercent !== '') {
+    targetWinRatePercent = Number(body.targetWinRatePercent)
+    if (!Number.isFinite(targetWinRatePercent) || targetWinRatePercent < TARGET_WIN_RATE_MIN || targetWinRatePercent > TARGET_WIN_RATE_MAX) {
+      throw createError({ statusCode: 400, statusMessage: `targetWinRatePercent must be a number between ${TARGET_WIN_RATE_MIN} and ${TARGET_WIN_RATE_MAX}` })
     }
   }
 
@@ -41,5 +41,5 @@ export function parseAutoBalanceBody(body) {
     }))
     .filter(m => Number.isFinite(m.occurrencePercent) && m.occurrencePercent > 0 && Number.isFinite(m.bonusAmount) && m.bonusAmount >= 0)
 
-  return { maxHp, teamSize, windUpMoves }
+  return { maxHp, targetWinRatePercent, windUpMoves }
 }

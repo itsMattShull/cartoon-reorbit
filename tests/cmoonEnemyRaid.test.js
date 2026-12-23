@@ -7,7 +7,7 @@ import {
   detectPhaseBreakpointsCrossed, applyPhaseEscalation, countLandedPartyHits,
   shouldEnrageTrigger, applyEnrageEscalation, isUltimateFireRound, isUltimateTelegraphRound,
   shouldTeamComboTrigger, detectMilestonesCrossed,
-  computeRaidSizeScalePercent, filterAndScaleRaidRewardRows,
+  computeRaidSizeScalePercent, filterAndScaleRaidRewardRows, resolveRaidDifficultyPercent,
 } from '../server/utils/cmoonEnemyRaid.js'
 import { SPECIAL_ACTION, PARALYZED_ACTION, HIT_STREAK_THRESHOLD, PLAYER_MAX_HP, NORMAL_HIT_DAMAGE, CRITICAL_HIT_DAMAGE, HEAL_ON_SUCCESSFUL_BLOCK } from '../server/utils/cmoonEnemyBattle.js'
 
@@ -938,4 +938,47 @@ test('filterAndScaleRaidRewardRows: sizeScalePercent 100 leaves rows untouched (
   const rows = [{ id: 'a', dropChancePercent: 20, requiresFullParty: false }]
   const result = filterAndScaleRaidRewardRows(rows, { reachedFullParty: true, sizeScalePercent: 100 })
   assert.equal(result[0], rows[0])
+})
+
+test('resolveRaidDifficultyPercent: 100 when tier or member is falsy', () => {
+  const member = { raidDifficultyEasyPercent: 50, raidDifficultyMediumPercent: 75, raidDifficultyHardPercent: 100 }
+  assert.equal(resolveRaidDifficultyPercent(null, member), 100)
+  assert.equal(resolveRaidDifficultyPercent('EASY', null), 100)
+})
+
+test('resolveRaidDifficultyPercent: looks up the matching column per tier', () => {
+  const member = { raidDifficultyEasyPercent: 40, raidDifficultyMediumPercent: 65, raidDifficultyHardPercent: 90 }
+  assert.equal(resolveRaidDifficultyPercent('EASY', member), 40)
+  assert.equal(resolveRaidDifficultyPercent('MEDIUM', member), 65)
+  assert.equal(resolveRaidDifficultyPercent('HARD', member), 90)
+})
+
+test('resolveRaidDifficultyPercent: out-of-range/garbage column values fall back to 100', () => {
+  assert.equal(resolveRaidDifficultyPercent('EASY', { raidDifficultyEasyPercent: 0 }), 100)
+  assert.equal(resolveRaidDifficultyPercent('EASY', { raidDifficultyEasyPercent: 101 }), 100)
+  assert.equal(resolveRaidDifficultyPercent('EASY', { raidDifficultyEasyPercent: NaN }), 100)
+  assert.equal(resolveRaidDifficultyPercent('EASY', {}), 100)
+})
+
+test('filterAndScaleRaidRewardRows: a requiresMinDifficulty row is excluded unless this raid\'s tier ranks at or above it', () => {
+  const rows = [
+    { id: 'any', dropChancePercent: 10, requiresMinDifficulty: null },
+    { id: 'easyPlus', dropChancePercent: 10, requiresMinDifficulty: 'EASY' },
+    { id: 'mediumPlus', dropChancePercent: 10, requiresMinDifficulty: 'MEDIUM' },
+    { id: 'hardOnly', dropChancePercent: 10, requiresMinDifficulty: 'HARD' },
+  ]
+  const atEasy = filterAndScaleRaidRewardRows(rows, { reachedFullParty: true, sizeScalePercent: 100, difficultyTier: 'EASY' })
+  assert.deepEqual(atEasy.map(r => r.id).sort(), ['any', 'easyPlus'])
+  const atMedium = filterAndScaleRaidRewardRows(rows, { reachedFullParty: true, sizeScalePercent: 100, difficultyTier: 'MEDIUM' })
+  assert.deepEqual(atMedium.map(r => r.id).sort(), ['any', 'easyPlus', 'mediumPlus'])
+  const atHard = filterAndScaleRaidRewardRows(rows, { reachedFullParty: true, sizeScalePercent: 100, difficultyTier: 'HARD' })
+  assert.deepEqual(atHard.map(r => r.id).sort(), ['any', 'easyPlus', 'hardOnly', 'mediumPlus'])
+})
+
+test('filterAndScaleRaidRewardRows: a null/missing difficultyTier (tiers off, or a pre-feature raid) behaves as HARD', () => {
+  const rows = [{ id: 'hardOnly', dropChancePercent: 10, requiresMinDifficulty: 'HARD' }]
+  const withoutTier = filterAndScaleRaidRewardRows(rows, { reachedFullParty: true, sizeScalePercent: 100 })
+  assert.deepEqual(withoutTier.map(r => r.id), ['hardOnly'])
+  const withNullTier = filterAndScaleRaidRewardRows(rows, { reachedFullParty: true, sizeScalePercent: 100, difficultyTier: null })
+  assert.deepEqual(withNullTier.map(r => r.id), ['hardOnly'])
 })

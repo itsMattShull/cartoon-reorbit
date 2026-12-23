@@ -83,3 +83,84 @@ run('POST rejects a non-boolean requiresFullParty', async () => {
   })
   assert.equal(post.status, 400)
 })
+
+// ── requiresMinDifficulty (Easy/Medium/Hard reward gate) — same inline-parsing pattern as
+// requiresFullParty above, see rewards.post.js's own comment on why it's not in parseRewardBody.
+
+run('POST persists requiresMinDifficulty, and GET\'s list response includes it on the right row', async () => {
+  const admin = await mkAdmin(prisma)
+  const member = await mkMember(prisma)
+  const pack = await prisma.pack.create({ data: { name: `Pack ${Math.random().toString(36).slice(2, 8)}`, price: 0 } })
+
+  const post = await api.call('post', `/api/admin/cmoon-enemy-members/${member.id}/rewards`, {
+    userId: admin.id,
+    body: { rewardType: 'PACK', packId: pack.id, dropChancePercent: 15, requiresMinDifficulty: 'MEDIUM' },
+  })
+  assert.equal(post.status, 200)
+
+  const list = await api.call('get', '/api/admin/cmoon-enemy-members', { userId: admin.id })
+  assert.equal(list.status, 200)
+  const row = list.body.members.find(m => m.id === member.id)
+  const reward = row.rewards.find(r => r.id === post.body.id)
+  assert.ok(reward, 'the created reward must be in the GET response')
+  assert.equal(reward.requiresMinDifficulty, 'MEDIUM')
+})
+
+run('POST defaults requiresMinDifficulty to null when omitted', async () => {
+  const admin = await mkAdmin(prisma)
+  const member = await mkMember(prisma)
+  const pack = await prisma.pack.create({ data: { name: `Pack ${Math.random().toString(36).slice(2, 8)}`, price: 0 } })
+
+  const post = await api.call('post', `/api/admin/cmoon-enemy-members/${member.id}/rewards`, {
+    userId: admin.id,
+    body: { rewardType: 'PACK', packId: pack.id, dropChancePercent: 15 },
+  })
+  assert.equal(post.status, 200)
+
+  const list = await api.call('get', '/api/admin/cmoon-enemy-members', { userId: admin.id })
+  const row = list.body.members.find(m => m.id === member.id)
+  const reward = row.rewards.find(r => r.id === post.body.id)
+  assert.equal(reward.requiresMinDifficulty, null)
+})
+
+run('POST rejects an invalid requiresMinDifficulty value', async () => {
+  const admin = await mkAdmin(prisma)
+  const member = await mkMember(prisma)
+  const pack = await prisma.pack.create({ data: { name: `Pack ${Math.random().toString(36).slice(2, 8)}`, price: 0 } })
+
+  const post = await api.call('post', `/api/admin/cmoon-enemy-members/${member.id}/rewards`, {
+    userId: admin.id,
+    body: { rewardType: 'PACK', packId: pack.id, dropChancePercent: 15, requiresMinDifficulty: 'NIGHTMARE' },
+  })
+  assert.equal(post.status, 400)
+})
+
+// ── Member-level difficulty-tier fields — same GET-response-mapping regression concern as
+// requiresFullParty's own first test above, for the four new CMoonEnemyMember columns.
+
+run('Member difficulty-tier fields round-trip through parseMemberBody\'s PUT and the members GET list', async () => {
+  const membersPut = (await import('../server/api/admin/cmoon-enemy-members/[id].put.js')).default
+  const putApi = await startApi([{ method: 'put', path: '/api/admin/cmoon-enemy-members/:id', handler: membersPut }])
+  try {
+    const admin = await mkAdmin(prisma)
+    const member = await mkMember(prisma)
+
+    const put = await putApi.call('put', `/api/admin/cmoon-enemy-members/${member.id}`, {
+      userId: admin.id,
+      body: {
+        factionId: member.factionId, name: member.name, maxHp: member.maxHp, battleMode: 'PER_PLAYER', rank: 'FINAL_BOSS',
+        raidDifficultyTiersEnabled: true, raidDifficultyEasyPercent: 40, raidDifficultyMediumPercent: 70, raidDifficultyHardPercent: 100,
+      },
+    })
+    assert.equal(put.status, 200)
+
+    const list = await api.call('get', '/api/admin/cmoon-enemy-members', { userId: admin.id })
+    const row = list.body.members.find(m => m.id === member.id)
+    assert.equal(row.raidDifficultyTiersEnabled, true)
+    assert.equal(row.raidDifficultyEasyPercent, 40)
+    assert.equal(row.raidDifficultyMediumPercent, 70)
+    assert.equal(row.raidDifficultyHardPercent, 100)
+  } finally {
+    await putApi.close()
+  }
+})

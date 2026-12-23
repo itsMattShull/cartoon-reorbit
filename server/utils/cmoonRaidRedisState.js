@@ -211,6 +211,14 @@ function serializeRaid(raid) {
     raidSizeScalingEnabled: raid.raidSizeScalingEnabled,
     raidSizeScalingMinPercent: raid.raidSizeScalingMinPercent,
     sizeScalePercent: raid.sizeScalePercent,
+    // Easy/Medium/Hard (see CMoonEnemyMember.raidDifficultyTiersEnabled's own schema comment) —
+    // same missing-field trap/reasoning as the party-size fields just above: difficultyTier is
+    // this specific raid's own choice (never re-derivable after the fact), and
+    // combinedScalePercent is the already-resolved payout multiplier resolveCMoonRaidOutcome
+    // reads at the end of the fight.
+    difficultyTier: raid.difficultyTier,
+    difficultyPercent: raid.difficultyPercent,
+    combinedScalePercent: raid.combinedScalePercent,
   }
 }
 

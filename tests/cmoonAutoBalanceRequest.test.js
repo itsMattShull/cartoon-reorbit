@@ -2,21 +2,21 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { parseAutoBalanceBody } from '../server/utils/cmoonAutoBalanceRequest.js'
 
-test('parses maxHp and defaults teamSize to 4 when omitted', () => {
+test('parses maxHp and defaults targetWinRatePercent to 25 when omitted', () => {
   const result = parseAutoBalanceBody({ maxHp: 150 })
   assert.equal(result.maxHp, 150)
-  assert.equal(result.teamSize, 4)
+  assert.equal(result.targetWinRatePercent, 25)
   assert.deepEqual(result.windUpMoves, [])
 })
 
-test('accepts an explicit teamSize within 4-8', () => {
-  assert.equal(parseAutoBalanceBody({ maxHp: 150, teamSize: 6 }).teamSize, 6)
-  assert.equal(parseAutoBalanceBody({ maxHp: 150, teamSize: '8' }).teamSize, 8)
+test('accepts an explicit targetWinRatePercent within 1-99', () => {
+  assert.equal(parseAutoBalanceBody({ maxHp: 150, targetWinRatePercent: 60 }).targetWinRatePercent, 60)
+  assert.equal(parseAutoBalanceBody({ maxHp: 150, targetWinRatePercent: '10' }).targetWinRatePercent, 10)
 })
 
-test('rejects an out-of-range teamSize instead of silently clamping it', () => {
-  assert.throws(() => parseAutoBalanceBody({ maxHp: 150, teamSize: 3 }), /teamSize/)
-  assert.throws(() => parseAutoBalanceBody({ maxHp: 150, teamSize: 9 }), /teamSize/)
+test('rejects an out-of-range targetWinRatePercent instead of silently clamping it', () => {
+  assert.throws(() => parseAutoBalanceBody({ maxHp: 150, targetWinRatePercent: 0 }), /targetWinRatePercent/)
+  assert.throws(() => parseAutoBalanceBody({ maxHp: 150, targetWinRatePercent: 100 }), /targetWinRatePercent/)
 })
 
 test('rejects a missing or out-of-range maxHp', () => {
