@@ -613,6 +613,9 @@ const items = computed(() => {
   const winwheelMax = Number(cfg.winwheelMaxDailySpins ?? 0)
   const lottoCountRaw = Number(cfg.lottoCountPerDay ?? 0)
 
+  const poolGames = ['Winball', 'ReOrbit Memory', ...(cfg.classicGames || [])]
+  const poolGamesText = `${poolGames.slice(0, -1).join(', ')} or ${poolGames.at(-1)}`
+
   const lottoText = lottoCountRaw === -1
     ? 'Try the lotto for points and exclusive cToons.'
     : `Try the lotto ${pluralize(lottoCountRaw, 'time')} for points and exclusive cToons.`
@@ -631,7 +634,7 @@ const items = computed(() => {
     {
       id: 'games',
       done: Boolean(st.gamePointsComplete),
-      text: `Play Winball or ReOrbit Memory to win up to ${dailyPointLimit} points.`
+      text: `Play ${poolGamesText} to win up to ${dailyPointLimit} points.`
     },
     {
       id: 'tko',

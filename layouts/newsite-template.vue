@@ -337,7 +337,7 @@ html.newsite-active [role="button"]:not([aria-disabled="true"]) {
        the modals cover the pill correctly — so without this the behaviour flips
        at 768px, which is exactly the class of bug the note above warns about.
        A permanently-visible unread badge would make it obvious. -->
-  <Onboarding v-if="!ctoonModalIsOpen && !auctionModalIsOpen && !isAdminRoute && !isOgGtoonsRoute" />
+  <Onboarding v-if="!ctoonModalIsOpen && !auctionModalIsOpen && !isAdminRoute && !isOgGtoonsRoute && !(isMobile && isClassicGameRoute)" />
   <CMoonSelectModal />
   <FullscreenEffectHost />
   <!-- December snow (utils/snow.js decides when/where). Lazy so the effect's code is never
@@ -360,6 +360,8 @@ const route = useRoute()
 const isAdminRoute = computed(() => route.path.startsWith('/admin'))
 // The OG gToons hub and match board don't show the floating "Daily" onboarding widget.
 const isOgGtoonsRoute = computed(() => route.path.startsWith('/gtoons-classic'))
+// On phones the widget would sit on top of the classic games' on-screen keys.
+const isClassicGameRoute = computed(() => route.path.startsWith('/classic/'))
 const { isOpen: ctoonModalIsOpen } = useCtoonModal()
 
 // December snow. Decided on the client only (the visitor's local date, plus their saved choice —

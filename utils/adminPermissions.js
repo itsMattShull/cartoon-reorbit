@@ -178,6 +178,7 @@ export const ADMIN_API_SEGMENT_PERMS = {
   favicon: ['homepage'],
   'flappy-image': ['games'],
   'fruitsamurai-image': ['games'],
+  'classic-game-config': ['games'],
   'game-config': ['games', 'globalSettings'],
   'game-ctoons': ['games'],
   'game-tile-image': ['games'],

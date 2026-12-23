@@ -1202,6 +1202,7 @@ model User {
   // Flappy Powerpuff
   flappyPowerpuffScores FlappyPowerpuffScore[]
   flappyPowerpuffPlays  FlappyPowerpuffPlay[]
+  classicGameClaims     ClassicGameClaim[]
 
   // ReOrbit Blackjack
   blackjackSessions BlackjackSession[]
@@ -2361,6 +2362,27 @@ model GameConfig {
   ogGtoonsWinPackId           String?
   ogGtoonsWinPackPerUserLimit Int?
   ogGtoonsWinPack             Pack?   @relation("OgGtoonsWinPack", fields: [ogGtoonsWinPackId], references: [id], onDelete: SetNull)
+
+  // — Classic games (utils/classicGames.js) —
+  // Off until an admin switches it on. `classicRewards` null means that game's defaults.
+  classicEnabled Boolean @default(false)
+  classicRewards Json?
+}
+
+// One paid milestone of a classic game. The unique key is what makes each milestone pay only
+// once per player per 8pm-Central window.
+model ClassicGameClaim {
+  id           String   @id @default(uuid())
+  userId       String
+  gameName     String
+  milestoneKey String
+  windowStart  DateTime
+  points       Int
+  createdAt    DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, gameName, windowStart, milestoneKey])
 }
 
 model GlobalGameConfig {
@@ -2437,6 +2459,11 @@ model GlobalGameConfig {
   gameTileFruitsamuraiImagePath        String?
   gameTilePokemonbattleImagePath       String?
   gameTileGtoonsclassicImagePath       String?
+  gameTileFoodbashImagePath            String?
+  gameTileOperationstartupImagePath    String?
+  gameTileCloneadoodledooImagePath     String?
+  gameTileGhostchaserImagePath         String?
+  gameTileMinigolfImagePath            String?
   // Account-dissolve "featured auction" rules: cToons matching any of these
   // rarities/series/sets are marked isFeatured when an account is dissolved.
   // Each is a JSON array of strings, edited via the "Edit Featured" modal on
