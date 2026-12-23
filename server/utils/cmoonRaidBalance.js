@@ -1,12 +1,12 @@
 // server/utils/cmoonRaidBalance.js
 //
-// Monte Carlo balance solver behind the admin "Automate stats for 7hp players" and
-// "Automate stats for 27hp players" buttons (see server/api/admin/cmoon-enemy-members/
-// auto-balance-7hp.post.js and auto-balance-27hp.post.js). Given an admin-chosen Max HP and team
-// size, finds attack chance / crit-from / crit-against values such that a party of that many
-// players, all at the tool's target HP, has roughly a 25% chance of beating the boss — both the
-// win-rate target and the two HP presets are the literal targets the feature was asked for, not
-// admin-adjustable; team size (4-8) is.
+// Monte Carlo balance solver behind the admin "Automate difficulty" button (see
+// server/api/admin/cmoon-enemy-members/auto-balance.post.js, and solveFullAutoBalance below).
+// Given an admin-chosen Max HP and target win rate, finds attack chance / crit-from / crit-against
+// values AND a full set of "epic feel" escalation values (phases/momentum/enrage/ultimate/
+// team-combo) such that a fixed, deliberately punishing benchmark party — 8 players at 27 HP,
+// every one of them running a special that heals the whole party instead of hitting the boss —
+// has roughly the admin's own chosen win rate against this boss.
 //
 // This is the same simulation technique used to investigate Chief Justice/Big Wig's real win
 // rates earlier in this project's history, now turned into a reusable solver. Pure, DB-free
@@ -49,6 +49,49 @@
 // accuracy is held at 100% (the convention every current boss uses) and baseDamage at 1 (already
 // the field's floor) — only attackChancePercent / critChanceFromPercent / critChanceAgainstPercent
 // are solved for.
+//
+// ── Epic-feel mechanics (opt-in via the `epicFeel` param) ─────────────────────────────────────
+// The original version of this file modeled NONE of the "epic feel" long-fight escalation
+// mechanics (phases/momentum/enrage/ultimate/team-combo/raidDamageBonus) at all — if an admin
+// enabled any of them after running auto-balance, the solved attack/crit values were silently
+// miscalibrated, since the real fight would escalate beyond what was solved for. `simulateRaidTrial`
+// now accepts an optional `epicFeel` bundle (shape: `{ phases, momentum, enrage, ultimate,
+// teamCombo, damageBonus }`, each sub-object `{ enabled, ...magnitudes }` matching the
+// CMoonEnemyMember column names) and, when passed, actually runs the SAME pure functions the real
+// engine uses (detectPhaseBreakpointsCrossed/applyPhaseEscalation/shouldEnrageTrigger/
+// applyEnrageEscalation/isUltimateFireRound/shouldTeamComboTrigger/countLandedPartyHits, all
+// imported from cmoonEnemyRaid.js) rather than reimplementing/duplicating logic that could drift
+// from the real one. `epicFeel` defaults to null (off), so every existing caller that never passes
+// it — including every test in tests/cmoonRaidBalance.test.js — gets the exact same RNG draw
+// sequence as before this was added.
+//
+// ── The "group heal" benchmark comp (opt-in via `comp: 'groupHeal'`) ──────────────────────────
+// `comp` defaults to 'mixed' (the original paralyze/flat_damage/siphon/raise_attack roster from
+// ROLE_TEMPLATES, unchanged). `solveFullAutoBalance` below instead simulates comp 'groupHeal': a
+// team of BENCHMARK_TEAM_SIZE players (8) at BENCHMARK_PLAYER_HP hp (27) who ALL picked a
+// HEAL_SELF-with-healsAllies-shaped special — this game's real "worst-case sustain, zero
+// special-driven boss damage" comp (every special heals the whole party instead of hitting the
+// boss; the party still chips away via plain ATTACKs while un-charged, same as any comp) — chosen
+// as the single admin-facing calibration target per the feature request ("an inputable, custom
+// success rate for a team of 8 players with 27 hp all using group heals"), replacing the old
+// "Automate stats for 7hp players" / "Automate stats for 27hp players" two-button, admin-picks-
+// team-size design (see solveFullAutoBalance's own comment below) with one button against one
+// fixed, deliberately punishing benchmark. `solveForTargetWinRate` itself is unchanged and still
+// exported/tested against the original 'mixed' comp — `comp`/`epicFeel` are additive parameters a
+// caller must opt into, not a replacement for its existing default behavior.
+
+import {
+  detectPhaseBreakpointsCrossed, applyPhaseEscalation, countLandedPartyHits,
+  shouldEnrageTrigger, applyEnrageEscalation, isUltimateFireRound, shouldTeamComboTrigger,
+} from './cmoonEnemyRaid.js'
+import {
+  RAID_PHASE_ATTACK_CHANCE_STEP_DEFAULT, RAID_PHASE_BASE_DAMAGE_STEP_DEFAULT,
+  RAID_PHASE_STAGGER_ROUNDS_DEFAULT, RAID_PHASE_STAGGER_DAMAGE_BONUS_DEFAULT,
+  RAID_MOMENTUM_HITS_TO_CHARGE_DEFAULT, RAID_MOMENTUM_DAMAGE_BONUS_DEFAULT, RAID_MOMENTUM_DURATION_ROUNDS_DEFAULT,
+  RAID_ENRAGE_AFTER_ROUNDS_DEFAULT, RAID_ENRAGE_ATTACK_CHANCE_STEP_DEFAULT, RAID_ENRAGE_BASE_DAMAGE_STEP_DEFAULT,
+  RAID_ULTIMATE_EVERY_ROUNDS_DEFAULT, RAID_ULTIMATE_BASE_DAMAGE_DEFAULT,
+  RAID_TEAM_COMBO_MIN_HITTERS_DEFAULT, RAID_TEAM_COMBO_BONUS_DAMAGE_DEFAULT,
+} from './cmoonEnemy.js'
 
 function rand() { return Math.random() }
 function randomLane() { return rand() < 0.5 ? 'HIGH' : 'LOW' }
@@ -68,11 +111,18 @@ const BOSS_AOE_DAMAGE = 3
 const BOSS_AOE_STREAK_THRESHOLD = 3
 const ROUND_LIMIT = 300
 
+// HEAL_SELF-with-healsAllies-shaped — the 'groupHeal' comp's only role (see this file's header
+// comment). 8 (a generous fraction of the benchmark's own 27 playerHp) and a 3-hit-streak charge
+// match the shape of every other role's magnitude/charge-speed above, not a special case.
+const GROUP_HEAL_AMOUNT = 8
+const GROUP_HEAL_STREAK_THRESHOLD = 3
+
 const STREAK_THRESHOLD_BY_ROLE = {
   paralyze: PARALYZE_STREAK_THRESHOLD,
   flat_damage: FLAT_DAMAGE_STREAK_THRESHOLD,
   siphon: SIPHON_STREAK_THRESHOLD,
   raise_attack: RAISE_STREAK_THRESHOLD,
+  group_heal: GROUP_HEAL_STREAK_THRESHOLD,
 }
 
 // Fixed per-size comps, not a generic generator — explicit so the exact comp at every team size
@@ -86,27 +136,58 @@ const ROLE_TEMPLATES = {
   8: ['paralyze', 'flat_damage', 'flat_damage', 'flat_damage', 'flat_damage', 'flat_damage', 'siphon', 'raise_attack'],
 }
 
-function buildRoles(teamSize) {
+// Benchmark comp for solveFullAutoBalance's single calibration target — see this file's header
+// comment. Team size is fixed at 8 (not admin-adjustable, unlike the original 'mixed' comp's
+// teamSize param), so BENCHMARK_TEAM_SIZE exists purely so solveFullAutoBalance never hardcodes
+// the literal `8` in two places that could drift apart.
+const BENCHMARK_TEAM_SIZE = 8
+const BENCHMARK_PLAYER_HP = 27
+
+// `comp` ('mixed', the default, or 'groupHeal') picks which roster buildRoles returns — see this
+// file's header comment for what each represents. 'mixed' is byte-for-byte unchanged from before
+// `comp` existed, so every pre-existing caller (which never passes it) is unaffected.
+function buildRoles(teamSize, comp = 'mixed') {
   const size = Math.max(4, Math.min(8, Math.round(Number(teamSize)) || 4))
+  if (comp === 'groupHeal') return Array(size).fill('group_heal')
   return ROLE_TEMPLATES[size]
 }
 
 /**
  * One simulated raid. `windUpMoves`: [{ occurrencePercent, bonusType: 'HEAL_PARTY'|'DAMAGE_ENEMY',
  * bonusAmount }] — each checked independently per round (first match wins), same semantics as the
- * real engine. `teamSize` (4-8, defaults to 4) picks the comp from ROLE_TEMPLATES above. Returns
+ * real engine. `teamSize` (4-8, defaults to 4) and `comp` ('mixed' default, or 'groupHeal') pick
+ * the roster from buildRoles above. `epicFeel` (see this file's header comment; defaults to null,
+ * meaning none of this block runs and every RNG draw matches the pre-epicFeel version exactly) is
+ * `{ phases, momentum, enrage, ultimate, teamCombo, damageBonus }`, each sub-object
+ * `{ enabled, ...magnitudes }` named exactly like the matching CMoonEnemyMember columns. Returns
  * 'WIN' | 'WIPE' | 'TIMEOUT'.
  */
-export function simulateRaidTrial({ bossHp, attackChancePercent, critChanceFromPercent, critChanceAgainstPercent, playerHp, windUpMoves = [], teamSize = 4 }) {
-  const attackChance = attackChancePercent / 100
+export function simulateRaidTrial({
+  bossHp, attackChancePercent, critChanceFromPercent, critChanceAgainstPercent, playerHp,
+  windUpMoves = [], teamSize = 4, comp = 'mixed', epicFeel = null,
+}) {
   const critFrom = critChanceFromPercent / 100
   const critAgainst = critChanceAgainstPercent / 100
 
-  const players = buildRoles(teamSize).map(role => ({ hp: playerHp, maxHp: playerHp, streak: 0, charged: false, alive: true, role }))
-  let boss = bossHp, bossStreak = 0, paralyzedRoundsLeft = 0, partyRaiseRoundsLeft = 0, rounds = 0
+  const players = buildRoles(teamSize, comp).map(role => ({ hp: playerHp, maxHp: playerHp, streak: 0, charged: false, alive: true, role }))
+  let boss = bossHp
+  const bossMaxHp = bossHp
+  let bossStreak = 0, paralyzedRoundsLeft = 0, partyRaiseRoundsLeft = 0, rounds = 0
+
+  // Mutable boss combat stats — only ever touched when epicFeel is passed (phases/enrage escalate
+  // them in place, exactly like the real engine's raid.enemyStats; see the phases/enrage block at
+  // the bottom of the loop). Reading attackChance off here every round rather than once outside
+  // the loop is what lets an escalation actually take effect mid-fight.
+  const enemyStats = { attackChancePercent, baseDamage: 1 }
+  const phasesFired = []
+  let phaseStaggerTurnsLeft = 0
+  let momentumHitsAccumulated = 0
+  let momentumTurnsLeft = 0
+  let enrageTriggered = false
 
   while (boss > 0 && players.some(p => p.alive) && rounds < ROUND_LIMIT) {
     rounds++
+    const bossHpBeforeRound = boss
 
     let telegraph = null
     if (paralyzedRoundsLeft === 0 && windUpMoves.length) {
@@ -117,6 +198,7 @@ export function simulateRaidTrial({ bossHp, attackChancePercent, critChanceFromP
     }
     const isTelegraph = !!telegraph
 
+    const attackChance = enemyStats.attackChancePercent / 100
     let bossAction
     if (paralyzedRoundsLeft > 0) { bossAction = { type: 'PARALYZED' }; paralyzedRoundsLeft-- }
     else if (isTelegraph) bossAction = { type: 'ATTACK', lane: randomLane() }
@@ -125,6 +207,19 @@ export function simulateRaidTrial({ bossHp, attackChancePercent, critChanceFromP
 
     let bossHitSomeone = false
     let paralyzeLandedThisRound = false
+    // Permanent (damageBonus) plus whichever of the two round-scoped buffs (phase stagger,
+    // momentum) is currently active — mirrors closeRound's own partyAtkBonus sum in
+    // cmoonRaidSocket.js exactly, minus the RAISE_ALLY_ATTACK/LOWER_OPPONENT_ATTACK terms this
+    // sim already tracks separately via critAgainst/effectiveCritAgainst below. 0 whenever
+    // epicFeel is null, so this never changes a no-epicFeel trial's damage numbers.
+    const partyAtkBonus = epicFeel
+      ? (epicFeel.damageBonus || 0)
+        + (phaseStaggerTurnsLeft > 0 ? epicFeel.phases.staggerDamageBonus : 0)
+        + (momentumTurnsLeft > 0 ? epicFeel.momentum.damageBonus : 0)
+      : 0
+    // Same shape as resolveRaidRound's own perParticipant rows — only built/consulted when
+    // epicFeel is present (momentum/team-combo below are the only readers).
+    const landedThisRound = []
 
     for (const p of players) {
       if (!p.alive) continue
@@ -159,14 +254,21 @@ export function simulateRaidTrial({ bossHp, attackChancePercent, critChanceFromP
           // cast while the buff is already active changes nothing — the streak cost above is
           // still paid either way, same as every other role's cast.
           if (partyRaiseRoundsLeft <= 0) partyRaiseRoundsLeft = RAISE_DURATION_ROUNDS
+        } else if (p.role === 'group_heal') {
+          // HEAL_SELF with healsAllies: true — heals every alive party member, never the boss.
+          // This comp's entire reason to exist: zero special-driven boss damage (see this file's
+          // header comment), so there is no boss-damage branch here at all, unlike every other role.
+          for (const other of players) if (other.alive) other.hp = Math.min(other.maxHp, other.hp + GROUP_HEAL_AMOUNT)
         }
+        landedThisRound.push({ enemyHit: false })
         if (bossAction.type === 'ATTACK') {
           const isCrit = rand() < critFrom
-          p.hp -= isCrit ? 2 : 1
+          p.hp -= isCrit ? enemyStats.baseDamage * 2 : enemyStats.baseDamage
           bossHitSomeone = true
         }
       } else {
         const pIsAttack = action.type === 'ATTACK'
+        let landedOnBoss = false
         if (pIsAttack) {
           const blockedByBoss = bossAction.type === 'BLOCK' && bossAction.lane === action.lane
           if (!blockedByBoss) {
@@ -175,17 +277,19 @@ export function simulateRaidTrial({ bossHp, attackChancePercent, critChanceFromP
             // RAISE_ALLY_ATTACK effect's "for the whole side" scope.
             const effectiveCritAgainst = partyRaiseRoundsLeft > 0 ? Math.min(1, critAgainst + RAISE_CRIT_BONUS) : critAgainst
             const isCrit = rand() < effectiveCritAgainst
-            boss -= isCrit ? 2 : 1
+            boss -= (isCrit ? 2 : 1) + partyAtkBonus
             p.streak++
             const threshold = STREAK_THRESHOLD_BY_ROLE[p.role]
             if (p.streak >= threshold) { p.charged = true; p.streak = threshold }
+            landedOnBoss = true
           }
         }
+        landedThisRound.push({ enemyHit: landedOnBoss })
         if (bossAction.type === 'ATTACK') {
           const blockedByPlayer = action.type === 'BLOCK' && action.lane === bossAction.lane
           if (!blockedByPlayer) {
             const isCrit = rand() < critFrom
-            p.hp -= isCrit ? 2 : 1
+            p.hp -= isCrit ? enemyStats.baseDamage * 2 : enemyStats.baseDamage
             bossHitSomeone = true
           }
         }
@@ -216,6 +320,44 @@ export function simulateRaidTrial({ bossHp, attackChancePercent, critChanceFromP
     if (bossStreak >= BOSS_AOE_STREAK_THRESHOLD) {
       for (const p of players) { if (p.alive) { p.hp -= BOSS_AOE_DAMAGE; if (p.hp <= 0) { p.hp = 0; p.alive = false } } }
       bossStreak = 0
+    }
+
+    // ── Epic feel — reuses the real engine's own pure functions (cmoonEnemyRaid.js), never a
+    // reimplementation, and entirely skipped (zero extra rand() calls, zero state touched) when
+    // epicFeel is null — see this function's own doc comment above. Same relative ordering
+    // closeRound uses: team-combo/momentum (this round's landed-hit tally) before ultimate/
+    // enrage/phases (each a permanent or periodic escalation evaluated at round's end).
+    if (epicFeel) {
+      if (epicFeel.teamCombo?.enabled && shouldTeamComboTrigger(landedThisRound, epicFeel.teamCombo.minHitters)) {
+        boss -= epicFeel.teamCombo.bonusDamage
+      }
+      let momentumCharged = false
+      if (epicFeel.momentum?.enabled) {
+        momentumHitsAccumulated += countLandedPartyHits(landedThisRound)
+        if (momentumHitsAccumulated >= epicFeel.momentum.hitsToCharge) {
+          momentumHitsAccumulated = 0
+          momentumTurnsLeft = epicFeel.momentum.durationRounds
+          momentumCharged = true
+        }
+      }
+      if (phaseStaggerTurnsLeft > 0) phaseStaggerTurnsLeft--
+      if (momentumTurnsLeft > 0 && !momentumCharged) momentumTurnsLeft--
+
+      if (epicFeel.ultimate?.enabled && isUltimateFireRound(rounds, epicFeel.ultimate.everyRounds)) {
+        for (const p of players) { if (p.alive) { p.hp -= epicFeel.ultimate.baseDamage; if (p.hp <= 0) { p.hp = 0; p.alive = false } } }
+      }
+      if (epicFeel.enrage?.enabled && shouldEnrageTrigger(rounds, epicFeel.enrage.afterRounds, enrageTriggered)) {
+        applyEnrageEscalation({ enemyStats, raidEnrageAttackChanceStep: epicFeel.enrage.attackChanceStep, raidEnrageBaseDamageStep: epicFeel.enrage.baseDamageStep })
+        enrageTriggered = true
+      }
+      if (epicFeel.phases?.enabled) {
+        const crossed = detectPhaseBreakpointsCrossed(bossHpBeforeRound, boss, bossMaxHp, phasesFired)
+        for (const bp of crossed) {
+          phasesFired.push(bp)
+          applyPhaseEscalation({ enemyStats, raidPhaseAttackChanceStep: epicFeel.phases.attackChanceStep, raidPhaseBaseDamageStep: epicFeel.phases.baseDamageStep })
+        }
+        if (crossed.length) phaseStaggerTurnsLeft = epicFeel.phases.staggerRounds
+      }
     }
 
     if (boss <= 0) return 'WIN'
@@ -260,13 +402,17 @@ const DEFAULT_CRIT_AGAINST = 10
  * Solves for attackChancePercent / critChanceFromPercent / critChanceAgainstPercent such that a
  * `teamSize`-player, all-`playerHp`hp party (the "decent comp" above, from buildRoles) hits
  * ~targetWinRatePercent against `bossHp`. windUpMoves reflects whatever the admin has currently
- * entered for this boss (may be empty). `teamSize` is clamped to 4-8 by buildRoles.
+ * entered for this boss (may be empty). `teamSize` is clamped to 4-8 by buildRoles. `comp`
+ * ('mixed' default) and `epicFeel` (null default) are additive — see this file's header comment
+ * and simulateRaidTrial's own doc comment; omitting both reproduces this function's exact
+ * pre-existing behavior.
  * Returns { attackChancePercent, critChanceFromPercent, critChanceAgainstPercent,
  * attackAccuracyPercent: 100, baseDamage: 1, playerHp, teamSize, achievedWinRatePercent,
  * targetReached }.
  */
 export function solveForTargetWinRate({
   bossHp, windUpMoves = [], targetWinRatePercent = 25, playerHp = 7, teamSize = 4,
+  comp = 'mixed', epicFeel = null,
   searchTrials = 6000, finalTrials = 30000, tolerancePercent = 1.5,
 }) {
   const hp = Math.max(1, Number(bossHp) || 1)
@@ -274,7 +420,7 @@ export function solveForTargetWinRate({
 
   const evalFor = (attackChancePercent, critChanceFromPercent, critChanceAgainstPercent) => (value, trials = searchTrials) =>
     estimateWinRate({
-      bossHp: hp, playerHp, teamSize, windUpMoves: moves,
+      bossHp: hp, playerHp, teamSize, comp, epicFeel, windUpMoves: moves,
       attackChancePercent: attackChancePercent === null ? value : attackChancePercent,
       critChanceFromPercent: critChanceFromPercent === null ? value : critChanceFromPercent,
       critChanceAgainstPercent: critChanceAgainstPercent === null ? value : critChanceAgainstPercent,
@@ -301,7 +447,7 @@ export function solveForTargetWinRate({
   }
 
   const finalWinRate = estimateWinRate({
-    bossHp: hp, playerHp, teamSize, windUpMoves: moves,
+    bossHp: hp, playerHp, teamSize, comp, epicFeel, windUpMoves: moves,
     attackChancePercent: attackChance, critChanceFromPercent: critFrom, critChanceAgainstPercent: critAgainst,
   }, finalTrials)
 
@@ -314,11 +460,109 @@ export function solveForTargetWinRate({
     // Echoed back (not derived from any solved lever) purely so a caller rendering this result
     // doesn't need to separately remember which HP preset/team size it asked for.
     playerHp,
-    teamSize: buildRoles(teamSize).length,
+    teamSize: buildRoles(teamSize, comp).length,
     achievedWinRatePercent: Math.round(finalWinRate * 10) / 10,
     // A little looser than the per-step tolerance: the final check re-samples at higher trial
     // count, so a config that converged during search can still land just outside the per-step
     // band by chance — this is "close enough to report as a real success," not a second search.
     targetReached: Math.abs(finalWinRate - targetWinRatePercent) <= tolerancePercent * 2,
+  }
+}
+
+// Every epic-feel magnitude here is that mechanic's own CMoonEnemyMember schema default (see
+// cmoonEnemy.js) — the same values a brand-new member already starts with before any auto-balance
+// runs, not a bespoke HP-scaled formula. raidDamageBonus is left at its default of 0 (off):
+// unlike the other five, it has no detect/trigger condition of its own — it's a flat, permanent
+// buff to the party the whole fight, with no natural "reasonable magnitude" to infer from an HP
+// target the way a periodic/one-time escalation's step size can be, so it stays a manual knob.
+function defaultEpicFeelBundle() {
+  return {
+    phases: {
+      enabled: true,
+      attackChanceStep: RAID_PHASE_ATTACK_CHANCE_STEP_DEFAULT,
+      baseDamageStep: RAID_PHASE_BASE_DAMAGE_STEP_DEFAULT,
+      staggerRounds: RAID_PHASE_STAGGER_ROUNDS_DEFAULT,
+      staggerDamageBonus: RAID_PHASE_STAGGER_DAMAGE_BONUS_DEFAULT,
+    },
+    momentum: {
+      enabled: true,
+      hitsToCharge: RAID_MOMENTUM_HITS_TO_CHARGE_DEFAULT,
+      damageBonus: RAID_MOMENTUM_DAMAGE_BONUS_DEFAULT,
+      durationRounds: RAID_MOMENTUM_DURATION_ROUNDS_DEFAULT,
+    },
+    enrage: {
+      enabled: true,
+      afterRounds: RAID_ENRAGE_AFTER_ROUNDS_DEFAULT,
+      attackChanceStep: RAID_ENRAGE_ATTACK_CHANCE_STEP_DEFAULT,
+      baseDamageStep: RAID_ENRAGE_BASE_DAMAGE_STEP_DEFAULT,
+    },
+    ultimate: {
+      enabled: true,
+      everyRounds: RAID_ULTIMATE_EVERY_ROUNDS_DEFAULT,
+      baseDamage: RAID_ULTIMATE_BASE_DAMAGE_DEFAULT,
+    },
+    teamCombo: {
+      enabled: true,
+      minHitters: RAID_TEAM_COMBO_MIN_HITTERS_DEFAULT,
+      bonusDamage: RAID_TEAM_COMBO_BONUS_DAMAGE_DEFAULT,
+    },
+    damageBonus: 0,
+  }
+}
+
+/**
+ * The single "Automate difficulty" tool this file's header comment describes — replaces the old
+ * per-HP-preset buttons. Solves attack/crit chances AND enables every epic-feel mechanic at its
+ * own schema-default magnitude (see defaultEpicFeelBundle above), all calibrated TOGETHER against
+ * one fixed, deliberately punishing benchmark: BENCHMARK_TEAM_SIZE (8) players at
+ * BENCHMARK_PLAYER_HP (27) hp, every one of them running the 'groupHeal' comp (a special that
+ * heals the whole party instead of ever hitting the boss) — the exact comp the feature request
+ * named ("a team of 8 players with 27 hp all using group heals"). Only `bossHp` and
+ * `targetWinRatePercent` are admin inputs; everything else about the benchmark is fixed so the
+ * tool's result is reproducible and comparable across bosses.
+ * Returns solveForTargetWinRate's own fields, PLUS the matching CMoonEnemyMember epic-feel column
+ * names (raidPhasesEnabled, raidPhaseAttackChanceStep, ... ) so a caller can spread this directly
+ * into an admin review form — never auto-saved, same review-before-save convention the old
+ * per-HP-preset buttons already used.
+ *
+ * This benchmark comp's self-sustain (8 heals a round, each undoing a full attack's worth of
+ * damage) combined with several escalations firing on fixed round/HP-percent thresholds makes the
+ * achieved win rate a genuinely chunky (occasionally non-monotonic in bossHp) function rather than
+ * a smooth curve attackChance/critFrom alone produce — the same reason `targetReached` exists:
+ * when a given Max HP lands on an awkward step, this honestly reports its best effort rather than
+ * lying, and the admin's practical remedy (same as the old tool) is to nudge Max HP and re-run.
+ */
+export function solveFullAutoBalance({
+  bossHp, windUpMoves = [], targetWinRatePercent = 25,
+  searchTrials = 6000, finalTrials = 30000, tolerancePercent = 1.5,
+}) {
+  const epicFeel = defaultEpicFeelBundle()
+  const solved = solveForTargetWinRate({
+    bossHp, windUpMoves, targetWinRatePercent,
+    playerHp: BENCHMARK_PLAYER_HP, teamSize: BENCHMARK_TEAM_SIZE, comp: 'groupHeal', epicFeel,
+    searchTrials, finalTrials, tolerancePercent,
+  })
+
+  return {
+    ...solved,
+    raidPhasesEnabled: true,
+    raidPhaseAttackChanceStep: epicFeel.phases.attackChanceStep,
+    raidPhaseBaseDamageStep: epicFeel.phases.baseDamageStep,
+    raidPhaseStaggerRounds: epicFeel.phases.staggerRounds,
+    raidPhaseStaggerDamageBonus: epicFeel.phases.staggerDamageBonus,
+    raidMomentumEnabled: true,
+    raidMomentumHitsToCharge: epicFeel.momentum.hitsToCharge,
+    raidMomentumDamageBonus: epicFeel.momentum.damageBonus,
+    raidMomentumDurationRounds: epicFeel.momentum.durationRounds,
+    raidEnrageEnabled: true,
+    raidEnrageAfterRounds: epicFeel.enrage.afterRounds,
+    raidEnrageAttackChanceStep: epicFeel.enrage.attackChanceStep,
+    raidEnrageBaseDamageStep: epicFeel.enrage.baseDamageStep,
+    raidUltimateEnabled: true,
+    raidUltimateEveryRounds: epicFeel.ultimate.everyRounds,
+    raidUltimateBaseDamage: epicFeel.ultimate.baseDamage,
+    raidTeamComboEnabled: true,
+    raidTeamComboMinHitters: epicFeel.teamCombo.minHitters,
+    raidTeamComboBonusDamage: epicFeel.teamCombo.bonusDamage,
   }
 }

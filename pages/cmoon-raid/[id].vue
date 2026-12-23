@@ -78,12 +78,20 @@
               <span class="w-16 flex-shrink-0 text-right tabular-nums">{{ raid.enemyHpRemaining }}/{{ raid.enemyMaxHp }}</span>
               <span v-for="d in enemyFloatingDamage" :key="d.id" class="cr-dmg-float" :class="{ 'cr-dmg-float-crit': d.crit }">-{{ d.amount }}</span>
             </div>
-            <!-- Only ever meaningful once combat has actually started — raid.sizeScalePercent is
-                 just a 100 placeholder for the whole FORMING phase (see startCombat's own comment
-                 in cmoonRaidSocket.js for why it can't be decided before the final party size is
-                 known), so this never flashes a wrong/premature number while still forming up. -->
-            <p v-if="raid.status !== 'FORMING' && raid.sizeScalePercent < 100" class="cr-scale-note">
-              Scaled to {{ raid.sizeScalePercent }}% difficulty for a party of {{ raid.participants.length }}/{{ raid.maxParticipants }}.
+            <!-- difficultyTier is knowable (and shown) from the moment the raid is created — see
+                 cmoonraid:start's own comment in cmoonRaidSocket.js for why that one doesn't need
+                 to wait for combat to start, unlike the party-size percent below it. -->
+            <p v-if="raid.difficultyTier" class="cr-scale-note">
+              Difficulty: {{ raid.difficultyTier === 'EASY' ? 'Easy' : (raid.difficultyTier === 'MEDIUM' ? 'Medium' : 'Hard') }}
+            </p>
+            <!-- Only ever meaningful once combat has actually started — raid.combinedScalePercent
+                 is just a 100 placeholder for the whole FORMING phase (see startCombat's own
+                 comment in cmoonRaidSocket.js for why it can't be decided before the final party
+                 size is known), so this never flashes a wrong/premature number while still
+                 forming up. Uses the COMBINED (difficulty × party-size) percent, not
+                 sizeScalePercent alone, so a tiers-enabled boss shows its real total scale. -->
+            <p v-if="raid.status !== 'FORMING' && raid.combinedScalePercent < 100" class="cr-scale-note">
+              Scaled to {{ raid.combinedScalePercent }}% difficulty for a party of {{ raid.participants.length }}/{{ raid.maxParticipants }}.
             </p>
           </div>
 

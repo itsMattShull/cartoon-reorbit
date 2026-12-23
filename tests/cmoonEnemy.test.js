@@ -1200,6 +1200,54 @@ test('parseMemberBody: an update omitting raidSizeScalingEnabled/MinPercent fall
   assert.equal(result.data.raidSizeScalingMinPercent, 10)
 })
 
+// ── Easy/Medium/Hard difficulty tiers (parseMemberBody) ──────────────────────────────────────
+
+test('parseMemberBody: raidDifficultyTiersEnabled defaults false and percents default 50/75/100 on create when omitted', () => {
+  const result = parseMemberBody(baseMemberBody, undefined)
+  assert.equal(result.ok, true)
+  assert.equal(result.data.raidDifficultyTiersEnabled, false)
+  assert.equal(result.data.raidDifficultyEasyPercent, 50)
+  assert.equal(result.data.raidDifficultyMediumPercent, 75)
+  assert.equal(result.data.raidDifficultyHardPercent, 100)
+})
+
+test('parseMemberBody: accepts raidDifficultyTiersEnabled explicitly on with custom percents', () => {
+  const result = parseMemberBody({
+    ...baseMemberBody, raidDifficultyTiersEnabled: true,
+    raidDifficultyEasyPercent: 30, raidDifficultyMediumPercent: 60, raidDifficultyHardPercent: 90,
+  }, undefined)
+  assert.equal(result.ok, true)
+  assert.equal(result.data.raidDifficultyTiersEnabled, true)
+  assert.equal(result.data.raidDifficultyEasyPercent, 30)
+  assert.equal(result.data.raidDifficultyMediumPercent, 60)
+  assert.equal(result.data.raidDifficultyHardPercent, 90)
+})
+
+test('parseMemberBody: rejects a non-boolean raidDifficultyTiersEnabled', () => {
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidDifficultyTiersEnabled: 'yes' }, undefined).ok, false)
+})
+
+test('parseMemberBody: rejects an out-of-range difficulty percent on any of the three tiers', () => {
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidDifficultyEasyPercent: 0 }, undefined).ok, false)
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidDifficultyMediumPercent: 101 }, undefined).ok, false)
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidDifficultyHardPercent: 1.5 }, undefined).ok, false)
+})
+
+test('parseMemberBody: an update omitting difficulty-tier fields falls back to the existing row, not the create default', () => {
+  const created = parseMemberBody(baseMemberBody, undefined)
+  assert.equal(created.ok, true)
+  const existing = {
+    ...created.data, id: 'm1', hasBattles: false,
+    raidDifficultyTiersEnabled: true, raidDifficultyEasyPercent: 35, raidDifficultyMediumPercent: 55, raidDifficultyHardPercent: 95,
+  }
+  const result = parseMemberBody({ ...baseMemberBody }, existing)
+  assert.equal(result.ok, true)
+  assert.equal(result.data.raidDifficultyTiersEnabled, true)
+  assert.equal(result.data.raidDifficultyEasyPercent, 35)
+  assert.equal(result.data.raidDifficultyMediumPercent, 55)
+  assert.equal(result.data.raidDifficultyHardPercent, 95)
+})
+
 test('parseMemberBody: rejects an ultimate telegraph window that is not strictly shorter than its own round interval, only while the ultimate is enabled', () => {
   const tooLong = { ...baseMemberBody, raidUltimateEnabled: true, raidUltimateEveryRounds: 5, raidUltimateTelegraphRounds: 5 }
   assert.equal(parseMemberBody(tooLong, undefined).ok, false)

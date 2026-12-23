@@ -115,9 +115,9 @@ export function useCMoonRaidSocket() {
     })
   }
 
-  function startRaid(enemyMemberId, { isPrivate = false } = {}) {
+  function startRaid(enemyMemberId, { isPrivate = false, difficultyTier = null } = {}) {
     lastError.value = ''
-    socket.emit('cmoonraid:start', { enemyMemberId, isPrivate })
+    socket.emit('cmoonraid:start', { enemyMemberId, isPrivate, difficultyTier })
   }
   function joinRaid(raidId) {
     lastError.value = ''
