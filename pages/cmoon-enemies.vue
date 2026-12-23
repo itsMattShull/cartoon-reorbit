@@ -53,16 +53,22 @@
               <p class="enroster-unlock-req">{{ m.unlockRequirement }}</p>
             </template>
             <template v-else>
-              <div class="enroster-portrait">
+              <button
+                type="button"
+                class="enroster-portrait enroster-portrait-clickable"
+                :aria-label="`View possible drops for ${m.name}`"
+                @click="openDrops(m)"
+              >
                 <img v-if="m.imagePath" :src="m.imagePath" alt="" />
                 <span v-else class="enroster-no-art">No art</span>
                 <span v-if="m.defeated" class="enroster-defeated-badge" title="Defeated">✔</span>
                 <span v-if="m.isRaidBoss" class="enroster-raid-badge" title="Raid boss">⚔</span>
-              </div>
+                <span class="enroster-info-badge" title="View possible drops">i</span>
+              </button>
               <span class="enroster-name">{{ m.name }}</span>
               <span v-if="m.rank" class="enroster-rank-badge" :class="'enroster-rank-' + m.rank">{{ RANK_LABELS[m.rank] }}</span>
               <p class="enroster-stats">{{ m.maxHp }} HP · +{{ m.cMoonPointsReward }} pts</p>
-              <p v-if="m.timesDefeated > 0" class="enroster-tally">Defeated {{ m.timesDefeated }}x</p>
+              <p v-if="tallyLine(m)" class="enroster-tally">{{ tallyLine(m) }}</p>
               <p v-if="isNearlyDefeated(m)" class="enroster-enrage-tag">⚡ Nearly defeated!</p>
             </template>
           </div>
@@ -71,10 +77,18 @@
 
       <p v-if="!factions.length" class="enroster-empty">No enemies have been set up yet — check back soon.</p>
     </template>
+
+    <CMoonEnemyDropsModal
+      v-if="dropsMemberId"
+      :member-id="dropsMemberId"
+      @close="dropsMemberId = ''"
+    />
   </div>
 </template>
 
 <script setup>
+import CMoonEnemyDropsModal from '@/components/newsite/CMoonEnemyDropsModal.vue'
+
 definePageMeta({
   layout: 'newsite-template',
   middleware: 'newsite',
@@ -97,6 +111,22 @@ const personalRaidWinCount = ref(0)
 const personalRaidLossCount = ref(0)
 const favoriteEnemy = ref(null)
 const recentCommunityKills = ref([])
+const dropsMemberId = ref('')
+
+function openDrops(m) {
+  dropsMemberId.value = m.id
+}
+
+// "Defeated Nx · Lost Nx · Captured Nx" — replaces the old defeated-only tally, same per-member
+// counts for a raid boss as any other member (see enemies.get.js's own comment on why those
+// tallies are never raidId-filtered). Omits any count that's still 0 rather than showing "0x".
+function tallyLine(m) {
+  const parts = []
+  if (m.timesDefeated > 0) parts.push(`Defeated ${m.timesDefeated}x`)
+  if (m.timesLost > 0) parts.push(`Lost ${m.timesLost}x`)
+  if (m.timesCaptured > 0) parts.push(`Captured ${m.timesCaptured}x`)
+  return parts.join(' · ')
+}
 
 const { data, error } = await useFetch('/api/cmoon/enemies')
 if (error.value) {
@@ -215,6 +245,39 @@ function isNearlyDefeated(m) {
 .enroster-no-art { font-size: 9px; color: rgba(255, 255, 255, 0.4); }
 .enroster-portrait-locked { background: rgba(0, 0, 0, 0.45); }
 .enroster-lock-icon { font-size: 22px; filter: grayscale(1) brightness(0.7); }
+
+/* The unlocked portrait is a real <button> (view-drops affordance) rather than a <div> — reset
+   the native button chrome back to look exactly like the plain portrait it replaces. */
+.enroster-portrait-clickable {
+  border: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.enroster-portrait-clickable:hover,
+.enroster-portrait-clickable:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.5);
+  outline-offset: 1px;
+}
+.enroster-info-badge {
+  position: absolute;
+  bottom: 2px;
+  left: 2px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  font-style: italic;
+  font-family: Georgia, 'Times New Roman', serif;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
 
 .enroster-defeated-badge {
   position: absolute;

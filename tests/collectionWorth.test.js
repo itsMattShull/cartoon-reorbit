@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { computeCollectionWorth } from '../server/utils/collectionWorth.js'
+import { computeCollectionWorth, pickBestEstimatedValue } from '../server/utils/collectionWorth.js'
 import { MIN_SAMPLE_SIZE } from '../server/utils/economyValuation.js'
 
 test('computeCollectionWorth sums face value straightforwardly', () => {
@@ -57,6 +57,25 @@ test('a cToon with no face price and no sales contributes 0, not NaN', () => {
   assert.equal(totals.avgAuctionSold, 0)
   assert.equal(totals.avgTraded, 0)
   assert.equal(totals.lastAuctionSold, 0)
+})
+
+test('pickBestEstimatedValue prefers a priced auction average over trade, last-sold, and face', () => {
+  const auction = new Map([['a', { avgPrice: 900, pricedVolume: MIN_SAMPLE_SIZE }]])
+  const trade = new Map([['a', { avgPrice: 700, pricedVolume: MIN_SAMPLE_SIZE }]])
+  assert.equal(pickBestEstimatedValue('a', auction, trade, 100, 500), 900)
+})
+
+test('pickBestEstimatedValue falls back to a priced trade average when auction is too thin', () => {
+  const auction = new Map([['a', { avgPrice: 900, pricedVolume: MIN_SAMPLE_SIZE - 1 }]])
+  const trade = new Map([['a', { avgPrice: 700, pricedVolume: MIN_SAMPLE_SIZE }]])
+  assert.equal(pickBestEstimatedValue('a', auction, trade, 100, 500), 700)
+})
+
+test('pickBestEstimatedValue falls back to the last auction sale, then face price, then null', () => {
+  assert.equal(pickBestEstimatedValue('a', new Map(), new Map(), 100, 500), 500)
+  assert.equal(pickBestEstimatedValue('a', new Map(), new Map(), 75, null), 75)
+  assert.equal(pickBestEstimatedValue('a', new Map(), new Map(), 0, null), null)
+  assert.equal(pickBestEstimatedValue('a', new Map(), new Map(), null, null), null)
 })
 
 test('zero-quantity entries are skipped without corrupting distinctCount', () => {

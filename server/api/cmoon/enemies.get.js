@@ -8,6 +8,7 @@
 // spoil by poking the network tab before it's actually unlocked.
 import { defineEventHandler, createError } from 'h3'
 import { prisma as db } from '@/server/prisma'
+import { isEnemyMemberLocked } from '@/server/utils/cmoonEnemy'
 
 export default defineEventHandler(async (event) => {
   const userId = event.context.userId
@@ -30,14 +31,26 @@ export default defineEventHandler(async (event) => {
     },
   })
 
-  // One grouped query for every member's personal win tally, not a per-member count() loop — same
-  // "single grouped query" discipline server/api/admin/cmoons.get.js's own _count usage follows.
-  const winTallies = await db.cMoonEnemyBattle.groupBy({
-    by: ['enemyMemberId'],
-    where: { userId, outcome: 'WIN' },
+  // One grouped query for every member's personal win/loss/capture tally, not a per-member
+  // count() loop — same "single grouped query" discipline server/api/admin/cmoons.get.js's own
+  // _count usage follows. Grouping by outcome too (instead of three separate WIN/LOSS/CAPTURED
+  // queries) so the roster can show "Defeated Nx · Lost Nx · Captured Nx" per member, including
+  // raid bosses (a raid credits one synthetic row per participant for a shared kill — see
+  // CMoonEnemyBattle.raidId's own schema comment — so this is never raidId-filtered, same as the
+  // old WIN-only query it replaces).
+  const tallies = await db.cMoonEnemyBattle.groupBy({
+    by: ['enemyMemberId', 'outcome'],
+    where: { userId, outcome: { in: ['WIN', 'LOSS', 'CAPTURED'] } },
     _count: { _all: true },
   })
-  const winsByMember = new Map(winTallies.map(t => [t.enemyMemberId, t._count._all]))
+  const winsByMember = new Map()
+  const lossesByMember = new Map()
+  const capturesByMember = new Map()
+  for (const t of tallies) {
+    const target = t.outcome === 'WIN' ? winsByMember : t.outcome === 'LOSS' ? lossesByMember : capturesByMember
+    target.set(t.enemyMemberId, t._count._all)
+  }
+  const winTallies = tallies.filter(t => t.outcome === 'WIN')
 
   // Personal summary strip at the top of the page — every number here is read off data this
   // endpoint (or a sibling query shaped exactly like its own existing ones) already touches, no
@@ -98,7 +111,7 @@ export default defineEventHandler(async (event) => {
         // A raid boss's own gate is solo-only (see personalWinCount's own comment above) — every
         // other member keeps the combined count.
         const myWinCount = m.isRaidBoss ? personalSoloWinCount : personalWinCount
-        const locked = myWinCount < m.minPriorDefeats
+        const locked = isEnemyMemberLocked(m, { personalWinCount, personalSoloWinCount })
         if (locked) {
           const remaining = m.minPriorDefeats - myWinCount
           return {
@@ -125,6 +138,8 @@ export default defineEventHandler(async (event) => {
           maxHp: m.maxHp,
           cMoonPointsReward: m.cMoonPointsReward,
           timesDefeated: winsByMember.get(m.id) || 0,
+          timesLost: lossesByMember.get(m.id) || 0,
+          timesCaptured: capturesByMember.get(m.id) || 0,
           defeated,
           // Only meaningful for a SHARED_POOL member (a PER_PLAYER one has no server-wide "current"
           // HP to speak of — every player's own fight starts fresh). Already in hand from the same

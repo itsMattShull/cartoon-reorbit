@@ -45,6 +45,7 @@ import {
   RAID_DAMAGE_BONUS_MIN, RAID_DAMAGE_BONUS_MAX, RAID_DAMAGE_BONUS_DEFAULT,
   parseElementShiftBody, isValidElementShiftTrigger, isValidElementShiftValue, ELEMENT_SHIFT_TRIGGERS,
   ELEMENT_SHIFT_ROUND_MIN, ELEMENT_SHIFT_ROUND_MAX, ELEMENT_SHIFT_HP_PERCENT_MIN, ELEMENT_SHIFT_HP_PERCENT_MAX,
+  isEnemyMemberLocked,
 } from '../server/utils/cmoonEnemy.js'
 
 const baseMemberBody = {
@@ -1158,6 +1159,47 @@ test('parseMemberBody: rejects out-of-range epic-feel numeric fields', () => {
   assert.equal(parseMemberBody({ ...baseMemberBody, raidPhaseAttackChanceStep: 1.5 }, undefined).ok, false) // must be an integer
 })
 
+// ── Party-size HP/reward scaling (parseMemberBody) ───────────────────────────────────────────
+
+test('parseMemberBody: raidSizeScalingEnabled defaults true and raidSizeScalingMinPercent defaults 50 on create when omitted', () => {
+  const result = parseMemberBody(baseMemberBody, undefined)
+  assert.equal(result.ok, true)
+  assert.equal(result.data.raidSizeScalingEnabled, true)
+  assert.equal(result.data.raidSizeScalingMinPercent, 50)
+})
+
+test('parseMemberBody: accepts raidSizeScalingEnabled explicitly off with a custom minPercent', () => {
+  const result = parseMemberBody({ ...baseMemberBody, raidSizeScalingEnabled: false, raidSizeScalingMinPercent: 25 }, undefined)
+  assert.equal(result.ok, true)
+  assert.equal(result.data.raidSizeScalingEnabled, false)
+  assert.equal(result.data.raidSizeScalingMinPercent, 25)
+})
+
+test('parseMemberBody: rejects a non-boolean raidSizeScalingEnabled', () => {
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidSizeScalingEnabled: 'yes' }, undefined).ok, false)
+})
+
+test('parseMemberBody: rejects an out-of-range raidSizeScalingMinPercent', () => {
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidSizeScalingMinPercent: 0 }, undefined).ok, false)
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidSizeScalingMinPercent: 101 }, undefined).ok, false)
+  assert.equal(parseMemberBody({ ...baseMemberBody, raidSizeScalingMinPercent: 1.5 }, undefined).ok, false)
+})
+
+test('parseMemberBody: an update omitting raidSizeScalingEnabled/MinPercent falls back to the existing row, not the create default', () => {
+  // Built from a successful create parse (rather than hand-rolled) so every field parseMemberBody
+  // might read off `existing` is present and already valid — baseMemberBody itself only carries
+  // the fields a bare create needs, several of which (critChanceAgainstPercent, rank, ...) fall
+  // back to the schema DEFAULT on create but to `existing.<field>` verbatim on update, with no
+  // `?? dflt` safety net the way this file's own new field()-based fields get.
+  const created = parseMemberBody(baseMemberBody, undefined)
+  assert.equal(created.ok, true)
+  const existing = { ...created.data, id: 'm1', raidSizeScalingEnabled: false, raidSizeScalingMinPercent: 10, hasBattles: false }
+  const result = parseMemberBody({ ...baseMemberBody }, existing)
+  assert.equal(result.ok, true)
+  assert.equal(result.data.raidSizeScalingEnabled, false)
+  assert.equal(result.data.raidSizeScalingMinPercent, 10)
+})
+
 test('parseMemberBody: rejects an ultimate telegraph window that is not strictly shorter than its own round interval, only while the ultimate is enabled', () => {
   const tooLong = { ...baseMemberBody, raidUltimateEnabled: true, raidUltimateEveryRounds: 5, raidUltimateTelegraphRounds: 5 }
   assert.equal(parseMemberBody(tooLong, undefined).ok, false)
@@ -1240,4 +1282,21 @@ test('parseElementShiftBody: rejects a missing/invalid trigger, missing toElemen
   assert.equal(parseElementShiftBody({ trigger: 'ROUND', value: 5, toElementId: '' }).ok, false)
   assert.equal(parseElementShiftBody({ trigger: 'HP_PERCENT', value: 150, toElementId: 'x' }).ok, false)
   assert.equal(parseElementShiftBody({ trigger: 'ROUND', value: 0, toElementId: 'x' }).ok, false)
+})
+
+test('isEnemyMemberLocked: a non-raid-boss member reads the combined win count', () => {
+  const member = { isRaidBoss: false, minPriorDefeats: 5 }
+  assert.equal(isEnemyMemberLocked(member, { personalWinCount: 4, personalSoloWinCount: 10 }), true)
+  assert.equal(isEnemyMemberLocked(member, { personalWinCount: 5, personalSoloWinCount: 0 }), false)
+})
+
+test('isEnemyMemberLocked: a raid boss member reads the solo-only win count instead', () => {
+  const member = { isRaidBoss: true, minPriorDefeats: 5 }
+  // A high combined count (padded by raid wins) must NOT unlock a raid boss on its own.
+  assert.equal(isEnemyMemberLocked(member, { personalWinCount: 20, personalSoloWinCount: 4 }), true)
+  assert.equal(isEnemyMemberLocked(member, { personalWinCount: 0, personalSoloWinCount: 5 }), false)
+})
+
+test('isEnemyMemberLocked: a 0 minPriorDefeats member is never locked', () => {
+  assert.equal(isEnemyMemberLocked({ isRaidBoss: false, minPriorDefeats: 0 }, { personalWinCount: 0, personalSoloWinCount: 0 }), false)
 })
