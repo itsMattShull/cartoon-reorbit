@@ -14,7 +14,7 @@
 // it is super-admin only and cannot be granted.
 export const ADMIN_PERMISSION_KEYS = [
   'analytics', 'collectionAnalytics', 'setAnalytics', 'packAnalytics', 'cMoonEnemyAnalytics', 'checkUserMints', 'retention',
-  'manageUsers', 'manageEmails', 'manageUserHp', 'manageCollection', 'cheatFinder', 'checkCheating', 'cheatingTool', 'handicapRedeems',
+  'manageUsers', 'devSignups', 'manageEmails', 'manageUserHp', 'manageCollection', 'cheatFinder', 'checkCheating', 'cheatingTool', 'handicapRedeems',
   'suspiciousActivity', 'deviceFingerprints', 'vpn-queue', 'initiateTrade', 'tradeReversal', 'tradeAuctionBans', 'myOrbitModeration',
   'ctoons', 'ctoonsBulkUpload', 'submittedCtoons', 'ctoonSuggestions', 'starterSets', 'packs',
   'backgrounds', 'avatarCatalog', 'czoneSearch', 'czoneContest', 'homepage', 'announcements', 'ads', 'tutorial',
@@ -166,6 +166,7 @@ export const ADMIN_API_SEGMENT_PERMS = {
   'czone-search-logs': ['czoneSearchLogs'],
   'czone-searches': ['czoneSearch', 'czoneSearchLogs'],
   dev: ['production'],
+  'dev-signup-allowlist': ['devSignups'],
   'device-fingerprint-logs': ['deviceFingerprints'],
   'dissolve-featured-config': ['dissolveQueue'],
   'dissolve-misfires': ['dissolveQueue'],
@@ -408,7 +409,7 @@ export function adminScopeDenial (scope, rawPath, method = 'GET') {
 export const STANDARD_SUB_ADMIN_WITHHELD = [
   'manageUsers', 'manageEmails', 'manageUserHp', 'initiateTrade', 'production', 'cheatingTool', 'checkCheating', 'codes',
   'auctions', 'dissolveQueue', 'globalSettings', 'myOrbitModeration', 'handicapRedeems', 'tradeReversal',
-  'tradeAuctionBans', 'auctionAdministration'
+  'tradeAuctionBans', 'auctionAdministration', 'devSignups'
 ]
 
 export const ADMIN_PERMISSION_PRESETS = [

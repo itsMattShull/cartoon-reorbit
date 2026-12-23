@@ -2,6 +2,7 @@ import jwt from 'jsonwebtoken'
 import { getCookie, deleteCookie } from 'h3'
 import { POST_LOGIN_COOKIE, safePostLoginPath } from '@/server/utils/postLoginRedirect'
 import { prisma } from '@/server/prisma'
+import { isDevSignupRestricted, isUsernameAllowlisted } from '@/server/utils/devSignupGate'
 
 // Utility: parse a Discord “snowflake” ID into its creation Date
 function parseDiscordSnowflake(snowflake) {
@@ -102,6 +103,14 @@ export default defineEventHandler(async (event) => {
   }), discordUser.id)
   if (activeRowForSuspension?.suspendedUntil && activeRowForSuspension.suspendedUntil > new Date()) {
     return sendRedirect(event, `/join-discord?suspended=1&until=${encodeURIComponent(activeRowForSuspension.suspendedUntil.toISOString())}`)
+  }
+
+  // 🚫 dev.cartoonreorbit.com: no active account means this login would create one, which only
+  // allowlisted usernames may do. Checked before the guild auto-join so that someone turned away
+  // is not added to the Discord server either. No session cookie, no user row: just the homepage.
+  if (!activeRowForSuspension && isDevSignupRestricted(event)) {
+    const allowed = await timed('dev sign-up allowlist', () => isUsernameAllowlisted(prisma, discordUser.username), discordUser.id)
+    if (!allowed) return sendRedirect(event, '/')
   }
 
   // 3) Best-effort auto-join to guild

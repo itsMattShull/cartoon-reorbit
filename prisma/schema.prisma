@@ -4920,6 +4920,15 @@ model ScavengerTriggerLog {
   @@index([triggerSource, createdAt])
 }
 
+// Discord usernames allowed to create an account on dev.cartoonreorbit.com (see
+// server/utils/devSignupGate.js). discordUsername is stored lowercased, without "@".
+model DevSignupAllowlist {
+  id              String   @id @default(uuid())
+  discordUsername String   @unique
+  addedBy         String? // admin username snapshot; the full audit trail is AdminChangeLog
+  createdAt       DateTime @default(now())
+}
+
 // ── Admin change auditing ─────────────────────────────────────────────
 model AdminChangeLog {
   id             String   @id @default(uuid())
