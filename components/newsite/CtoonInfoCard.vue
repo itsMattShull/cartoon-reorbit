@@ -556,40 +556,47 @@
            top rather than a separate tab, same click-the-number-to-pop-a-list ask). Clicking a
            username here closes the infocard and opens a new trade with that player pre-selected,
            same /trade?username= deep link the Owners tab already uses elsewhere in this
-           file. Only usernames ever reach the client (server/api/ctoon/[id]/wishlisted-by.get.js)
-           — never a WishlistItem id or that player's own offeredPoints figure. -->
-      <div v-if="showWishlistedBy" class="ctic-displayed-in-overlay" @click.self="closeWishlistedBy">
+           file. Usernames and point offers reach the client
+           (server/api/ctoon/[id]/wishlisted-by.get.js) — never a WishlistItem id. -->
+      <div v-if="showWishlistedBy" class="ctic-displayed-in-overlay ctic-wl-overlay" @click.self="closeWishlistedBy">
         <div class="ctic-displayed-in-panel">
-          <div class="ctic-displayed-in-head">
-            <span>Wishlisted by</span>
+          <div class="ctic-displayed-in-head ctic-wl-head">
+            <div class="ctic-wl-heading">
+              <span class="ctic-wl-title">Wishlisted by</span>
+              <span v-if="!wishlistedByLoading && wishlistedByItems.length" class="ctic-wl-hint">Select a player to start a trade</span>
+            </div>
             <button class="ctic-close-x" aria-label="Close" @click="closeWishlistedBy">✕</button>
           </div>
-          <div class="ctic-displayed-in-body">
+          <div v-if="!wishlistedByLoading && wishlistedByItems.length" class="ctic-wl-cols" aria-hidden="true">
+            <span>Player</span>
+            <span>Points offered</span>
+          </div>
+          <div class="ctic-displayed-in-body ctic-wl-body">
             <div v-if="wishlistedByLoading" class="ctic-owners-list">
-              <div v-for="i in 5" :key="`wb-skel-${i}`" class="ctic-owner-row ctic-skel-tile">
-                <div class="ctic-skel-line" style="width:120px;height:11px"></div>
+              <div v-for="i in 5" :key="`wb-skel-${i}`" class="ctic-wl-row ctic-skel-tile">
+                <div class="ctic-skel-line" style="width:120px;height:13px"></div>
+                <div class="ctic-skel-line" style="width:64px;height:13px"></div>
               </div>
             </div>
             <div v-else-if="wishlistedByError" class="ctic-error">{{ wishlistedByError }}</div>
             <div v-else-if="!wishlistedByItems.length" class="ctic-empty">Not on anyone's wishlist yet.</div>
             <template v-else>
               <ul class="ctic-owners-list">
-                <li
-                  v-for="(item, i) in wishlistedByItems"
-                  :key="`${item.username}-${i}`"
-                  class="ctic-displayed-in-row"
-                >
+                <li v-for="(item, i) in wishlistedByItems" :key="`${item.username}-${i}`">
+                  <!-- The whole row is the link, so it is an easy tap target on a phone. -->
                   <NuxtLink
                     :to="{ path: '/trade', query: { username: item.username } }"
-                    class="ctic-owner-link"
-                    :aria-label="`Start a trade with ${item.username}`"
+                    class="ctic-wl-row ctic-wl-row--link"
+                    :aria-label="`Start a trade with ${item.username}, ${item.offeredPoints > 0 ? `offering ${item.offeredPoints.toLocaleString()} points` : 'no offer set'}`"
                     @click="close"
                   >
-                    {{ item.username }}
+                    <span class="ctic-wl-name">{{ item.username }}</span>
+                    <span v-if="item.offeredPoints > 0" class="ctic-wl-offer">{{ item.offeredPoints.toLocaleString() }} <span class="ctic-wl-unit">pts</span></span>
+                    <span v-else class="ctic-wl-offer ctic-wl-offer--none">No offer set</span>
                   </NuxtLink>
                 </li>
               </ul>
-              <p v-if="wishlistedByHasMore" class="ctic-sub">Showing the first {{ wishlistedByItems.length }} — there are more.</p>
+              <p v-if="wishlistedByHasMore" class="ctic-sub ctic-wl-more">Showing the first {{ wishlistedByItems.length }} — there are more.</p>
             </template>
           </div>
         </div>
@@ -1768,6 +1775,69 @@ function formatDate(value) {
   min-height: 0;
 }
 
+/* ── "Wishlisted by" overlay — reuses the "Displayed in cZones" shell above ── */
+.ctic-wl-overlay { align-items: stretch; background: #0d2a4d; }
+.ctic-wl-head { margin-bottom: 0; padding-left: 12px; }
+.ctic-wl-heading { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ctic-wl-title { font-size: 1.05rem; line-height: 1.3; }
+.ctic-wl-hint {
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.7);
+}
+.ctic-wl-cols {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px 6px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.7);
+}
+.ctic-wl-body { scrollbar-width: thin; }
+.ctic-wl-body > .ctic-empty,
+.ctic-wl-body > .ctic-error { padding: 0 12px; font-size: 0.9rem; }
+.ctic-wl-head + .ctic-wl-body { padding-top: 10px; }
+.ctic-wl-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 8px 12px;
+  box-sizing: border-box;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 0.95rem;
+  line-height: 1.3;
+}
+/* .ctic-skel-tile stacks its lines; keep the loading rows shaped like the real ones. */
+.ctic-wl-row.ctic-skel-tile { flex-direction: row; }
+.ctic-wl-row--link { color: inherit; text-decoration: none; }
+.ctic-wl-row--link:hover { background: rgba(255, 255, 255, 0.16); }
+.ctic-wl-row--link:hover .ctic-wl-name { text-decoration: underline; }
+.ctic-wl-row--link:focus-visible { outline: 2px solid #93c5fd; outline-offset: -2px; }
+.ctic-wl-name {
+  min-width: 0;
+  font-weight: 600;
+  color: #bfdbfe;
+  overflow-wrap: anywhere;
+}
+.ctic-wl-offer {
+  flex-shrink: 0;
+  font-weight: 700;
+  color: #86efac;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ctic-wl-unit { font-size: 0.8rem; font-weight: 500; }
+.ctic-wl-offer--none {
+  font-size: 0.85rem;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.7);
+}
+.ctic-wl-more { margin: 10px 12px 0; }
+
 .ctic-tradeable-badge {
   background: #d1fae5;
   color: #065f46;
@@ -2082,6 +2152,17 @@ function formatDate(value) {
 .ctic-panel--cmoon .ctic-owner-link { color: var(--cm-link-text); }
 .ctic-panel--cmoon .ctic-owner-link:hover { opacity: 0.82; }
 .ctic-panel--cmoon .ctic-owner-value { color: var(--cm-success); }
+
+.ctic-panel--cmoon .ctic-wl-overlay { background: var(--cm-bg); }
+.ctic-panel--cmoon .ctic-wl-head { border-bottom-color: var(--cm-hairline); }
+.ctic-panel--cmoon .ctic-wl-hint,
+.ctic-panel--cmoon .ctic-wl-cols,
+.ctic-panel--cmoon .ctic-wl-offer--none { color: var(--cm-text-muted); }
+.ctic-panel--cmoon .ctic-wl-row { background: var(--cm-tile-bg); }
+.ctic-panel--cmoon .ctic-wl-row--link:hover { opacity: 0.82; }
+.ctic-panel--cmoon .ctic-wl-row--link:focus-visible { outline-color: var(--cm-focus-ring); }
+.ctic-panel--cmoon .ctic-wl-name { color: var(--cm-link-text); }
+.ctic-panel--cmoon .ctic-wl-offer:not(.ctic-wl-offer--none) { color: var(--cm-success); }
 
 .ctic-panel--cmoon .ctic-suggest-intro { color: var(--cm-text-muted); }
 .ctic-panel--cmoon .ctic-input {
