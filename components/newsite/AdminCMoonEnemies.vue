@@ -170,18 +170,22 @@
           with a 2-second cooldown per player.
         </p>
         <div class="space-y-2">
-          <div v-for="m in quickChatMessages" :key="m.id" class="bg-white rounded border p-3 flex items-center gap-3 flex-wrap">
-            <div class="min-w-0 flex-1 font-semibold break-words">{{ m.text }}</div>
+          <select v-model="selectedQuickChatViewId" class="w-full border rounded px-2 py-1.5">
+            <option value="">{{ quickChatMessages.length ? 'Select a quick-chat message to view/edit…' : 'No quick-chat messages yet' }}</option>
+            <option v-for="m in quickChatMessages" :key="m.id" :value="m.id">{{ m.text }}</option>
+          </select>
+
+          <div v-if="selectedQuickChatView" class="bg-white rounded border p-3 flex items-center gap-3 flex-wrap">
+            <div class="min-w-0 flex-1 font-semibold break-words">{{ selectedQuickChatView.text }}</div>
             <div class="flex items-center gap-3 flex-shrink-0">
-              <button type="button" class="text-indigo-600 hover:underline" @click="startEditQuickChat(m)">Edit</button>
+              <button type="button" class="text-indigo-600 hover:underline" @click="startEditQuickChat(selectedQuickChatView)">Edit</button>
               <button
                 type="button" class="text-red-600 hover:underline disabled:opacity-40 disabled:cursor-not-allowed"
-                :disabled="deletingQuickChatId === m.id"
-                @click="removeQuickChat(m)"
-              >{{ deletingQuickChatId === m.id ? 'Deleting…' : 'Delete' }}</button>
+                :disabled="deletingQuickChatId === selectedQuickChatView.id"
+                @click="removeQuickChat(selectedQuickChatView)"
+              >{{ deletingQuickChatId === selectedQuickChatView.id ? 'Deleting…' : 'Delete' }}</button>
             </div>
           </div>
-          <p v-if="!loading && !quickChatMessages.length" class="text-gray-500">No quick-chat messages yet.</p>
         </div>
       </section>
 
@@ -2164,10 +2168,13 @@ async function removeSpecialAttack(a) {
 }
 
 // ── Quick chat (CMoonQuickChatMessage) — admin-configurable canned lines a player can fire off
-// in a raid lobby or live battle (see components/newsite/CMoonQuickChat.vue). A flat global list,
-// same modal-for-create/edit pattern as special attacks above, but with only two fields so there's
-// no accordion here — the collapsed row already shows everything there is to show.
+// in a raid lobby or live battle (see components/newsite/CMoonQuickChat.vue). Same dropdown-picker
+// pattern as special attacks above — one <select> listing every message by text, picking one shows
+// its own detail panel below — rather than a row per message. The create/edit form itself still
+// lives in a modal (showQuickChatModal below), unchanged.
 const QUICK_CHAT_TEXT_MAX_LENGTH = 40
+const selectedQuickChatViewId = ref('')
+const selectedQuickChatView = computed(() => quickChatMessages.value.find(m => m.id === selectedQuickChatViewId.value) || null)
 const quickChatSaving = ref(false)
 const quickChatFormError = ref('')
 const deletingQuickChatId = ref('')
@@ -2210,8 +2217,12 @@ async function saveQuickChat() {
     if (quickChatForm.id) {
       await $fetch(`/api/admin/cmoon-quick-chat-messages/${quickChatForm.id}`, { method: 'PUT', body })
     } else {
-      await $fetch('/api/admin/cmoon-quick-chat-messages', { method: 'POST', body })
+      const res = await $fetch('/api/admin/cmoon-quick-chat-messages', { method: 'POST', body })
+      quickChatForm.id = res.id
     }
+    // Select it in the dropdown so saving (create or edit alike) shows its own detail panel
+    // right away instead of leaving the picker back at the placeholder.
+    selectedQuickChatViewId.value = quickChatForm.id
     resetQuickChatForm()
     await load()
   } catch (e) {
@@ -2227,6 +2238,7 @@ async function removeQuickChat(m) {
   try {
     await $fetch(`/api/admin/cmoon-quick-chat-messages/${m.id}`, { method: 'DELETE' })
     if (quickChatForm.id === m.id) resetQuickChatForm()
+    if (selectedQuickChatViewId.value === m.id) selectedQuickChatViewId.value = ''
     await load()
   } catch (e) {
     loadError.value = e?.data?.statusMessage || 'Failed to delete quick-chat message'
