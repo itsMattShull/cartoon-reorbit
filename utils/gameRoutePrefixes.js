@@ -9,6 +9,7 @@ export const GAME_ROUTE_PREFIXES = [
   '/asteroid',
   '/blackjack',
   '/edrps',
+  '/fastflurrious',
   '/flappypowerpuff',
   '/fruitsamurai',
   '/guessctoon',

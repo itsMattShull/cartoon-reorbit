@@ -72,6 +72,10 @@
         <img v-if="tiles.fruitsamurai" :src="tiles.fruitsamurai" alt="Fruit Samurai" class="tile-img" />
         <span v-else>Fruit Samurai</span>
       </NuxtLink>
+      <NuxtLink to="/fastflurrious" class="quadrant quadrant--fastflurrious">
+        <img v-if="tiles.fastflurrious" :src="tiles.fastflurrious" alt="Fast and Flurrious" class="tile-img" />
+        <span v-else>Fast and Flurrious</span>
+      </NuxtLink>
       <NuxtLink v-if="!isHidden('pokemonbattle')" to="/pokemonbattle" class="quadrant quadrant--pokemonbattle">
         <img v-if="tiles.pokemonbattle" :src="tiles.pokemonbattle" alt="Pokemon: Fire, Water, Grass!" class="tile-img" />
         <span v-else>Pokemon: Fire, Water, Grass!</span>
@@ -104,7 +108,7 @@ const isHidden = (slot) => hidden.value.has(slot)
 // those pinned `1fr` rows had no space to divide and collapsed toward 0px -- tiles were still in
 // the DOM, just rendered at ~0 height, which looked identical to a game "not showing up". Reading
 // the var back inside the stylesheet keeps the cascade -- and the mobile override -- intact.
-const TOTAL_TILES = 16
+const TOTAL_TILES = 17
 const gridStyle = computed(() => ({
   '--total-rows': Math.ceil((TOTAL_TILES - hidden.value.size) / 2)
 }))
@@ -204,6 +208,7 @@ const gridStyle = computed(() => ({
 .quadrant--edrps         { background: #b8321f; }
 .quadrant--pokemonbattle { background: #2a75bb; }
 .quadrant--fruitsamurai  { background: #6d1f4a; }
+.quadrant--fastflurrious { background: #3f8fc4; }
 .quadrant--gtoonsclassic { background: #3a7d44; }
 
 /* Hover is emulated on touch devices and sticks after a tap, leaving a tile permanently

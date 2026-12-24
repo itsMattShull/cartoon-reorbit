@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The Powerpuff Girls: Fast and Flurrious - HTML5</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%;
+      background: #0b1a2b;
+      font-family: "Segoe UI", Arial, Helvetica, sans-serif;
+      color: #eaf2fb;
+      overflow: hidden;
+    }
+    body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+    #title {
+      font-size: clamp(14px, 2.4vw, 22px); font-weight: 700; letter-spacing: .3px;
+      color: #ffd23f; text-shadow: 0 2px 6px rgba(0,0,0,.6);
+    }
+    #title small { display:block; font-size:.55em; font-weight:400; color:#9fc2e6; letter-spacing:0; }
+    #stage-wrap {
+      position: relative;
+      aspect-ratio: 432 / 330;
+      /* Embedded in pages/fastflurrious.vue: fill the frame, letterboxed to the 432x330 stage. */
+      width: min(100vw, 100vh * 432 / 330);
+            background: #80d5ff;
+      overflow: hidden;
+    }
+    #stage {
+      display: block; width: 100%; height: 100%;
+      image-rendering: auto;
+      touch-action: none; /* mobile: swipes/double-taps drive the game, not the page */
+    }
+    #stage-hud {
+      position: absolute; left: 0; top: 0; width: 432px; height: 330px;
+      transform-origin: 0 0; pointer-events: none; overflow: hidden;
+    }
+    #stage-hud .swoof-hud { position:absolute; pointer-events:auto; box-sizing:border-box;
+      line-height:1.15; white-space:pre-wrap; overflow:hidden; border:none; background:transparent;
+      color:#f0f0f0; font-family:Arial,Helvetica,sans-serif; margin:0; padding:0; cursor:default; }
+    #stage-hud button.swoof-hud { cursor:pointer; background:rgba(255,255,255,.08);
+      border:1px solid rgba(255,255,255,.35); color:#fff; }
+    #stage-hud button.swoof-hud:hover { background:rgba(255,255,255,.18); }
+    #stage-hud input.swoof-hud, #stage-hud textarea.swoof-hud { background:rgba(0,0,0,.35);
+      border:1px solid rgba(255,255,255,.25); color:#fff; padding:2px 4px; }
+    #hint { font-size: clamp(11px, 1.4vw, 13px); color: #9fc2e6; text-align:center; }
+    #hint b { color:#ffd23f; }
+    #loading {
+      position: absolute; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 14px;
+      background: rgba(6,13,22,.86); z-index: 5; transition: opacity .4s ease;
+    }
+    #loading.hidden { opacity: 0; pointer-events: none; }
+    .spinner { width: 46px; height: 46px; border: 5px solid rgba(255,255,255,.2);
+      border-top-color: #ffd23f; border-radius: 50%; animation: spin 1s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #loading p { color:#cfe3f7; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <div id="stage-wrap">
+    <canvas id="stage" width="432" height="330" aria-label="Fast and Flurrious"></canvas>
+    <div id="stage-hud" aria-hidden="false"></div>
+    <div id="loading"><div class="spinner"></div><p>Loading slopes</p></div>
+  </div>
+
+  <script src="faf-maps.js?v=21"></script>
+  <script src="swoof.js?v=21"></script>
+  <script src="timeline-data.js?v=21"></script>
+  <script src="bundle.js?v=21"></script>
+  <script src="touch-controls.js?v=21"></script>
+  <script>
+    // Hide the loading overlay once the runtime has painted a few frames.
+    (function () {
+      var el = document.getElementById('loading');
+      var start = Date.now();
+      var v = document.getElementById('ver');
+      if (v) {
+        var n = (window.__FAF_MAPS ? Object.keys(window.__FAF_MAPS).length : 0);
+        if (window.__fafPatched && n > 0) { v.textContent = 'build v21 - patch ok - ' + n + ' maps'; }
+        else if (window.__fafPatched) { v.textContent = 'v21 but 0 maps loaded (cache?)'; v.style.color = '#ff6b6b'; }
+        else { v.textContent = 'OLD build (cache!) - close & relaunch'; v.style.color = '#ff6b6b'; v.style.fontWeight = '700'; }
+      }
+      function tick() {
+        var done = (window.Swoof || window.swoof) && (Date.now() - start > 900);
+        if (done) { el.classList.add('hidden'); }
+        else if (Date.now() - start < 12000) { requestAnimationFrame(tick); }
+        else { el.classList.add('hidden'); }
+      }
+      requestAnimationFrame(tick);
+    })();
+  </script>
+  <script>
+    // Keep the game keys from doing browser things. Space would otherwise
+    // scroll the page or re-activate the last-focused menu button, and the
+    // arrows would scroll too. The canvas is the only thing that matters.
+    (function () {
+      var GAME_KEYS = { 32: 1, 37: 1, 38: 1, 39: 1, 40: 1 };
+      window.addEventListener('keydown', function (e) {
+        if (GAME_KEYS[e.keyCode]) e.preventDefault();
+      }, false);
+    })();
+  </script>
+  <script>
+    // v21 diagnostics: phones have no devtools, so surface JS errors and a
+    // "stuck" state dump right on the page — readable and typeable.
+    (function () {
+      var box = null;
+      function show(msg) {
+        try {
+          if (!box) {
+            box = document.createElement('div');
+            box.id = 'diag';
+            box.style.cssText = 'position:fixed;left:8px;right:8px;bottom:8px;z-index:9999;' +
+              'max-height:45vh;overflow:auto;background:rgba(110,0,0,.93);color:#ffd7d7;' +
+              'font:12px/1.5 Consolas,monospace;padding:8px 10px;border-radius:8px;' +
+              'border:1px solid #ff6b6b;white-space:pre-wrap;user-select:text;-webkit-user-select:text;';
+            document.body.appendChild(box);
+          }
+          box.textContent += msg + '\n';
+        } catch (_) {}
+      }
+      window.addEventListener('error', function (e) {
+        show('JS ERROR: ' + ((e && (e.message || (e.error && e.error.message))) || '?') +
+          (e && e.lineno ? '  (line ' + e.lineno + ')' : ''));
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        var r = e && e.reason;
+        show('PROMISE ERROR: ' + ((r && (r.message || String(r))) || '?'));
+      });
+      var firstStuck = 0, shownStuck = false;
+      setInterval(function () {
+        try {
+          var s = window.__fafStatus;
+          if (!s || !s.found) { firstStuck = 0; return; }
+          if (s.cameraOn) { firstStuck = 0; shownStuck = false; return; }
+          if (!firstStuck) { firstStuck = Date.now(); return; }
+          if (!shownStuck && Date.now() - firstStuck > 15000) {
+            shownStuck = true;
+            var c = document.getElementById('stage');
+            show('STUCK - run never started (15s):\n' + JSON.stringify(s) +
+              '\ncanvas: ' + (c ? c.width + 'x' + c.height : 'none') +
+              '\nnet: ' + (navigator.onLine ? 'online' : 'OFFLINE') +
+              '\nUA: ' + String(navigator.userAgent).slice(0, 100));
+          }
+        } catch (_) {}
+      }, 1000);
+    })();
+  </script>
+</body>
+</html>
