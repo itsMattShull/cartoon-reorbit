@@ -556,8 +556,8 @@
            top rather than a separate tab, same click-the-number-to-pop-a-list ask). Clicking a
            username here closes the infocard and opens a new trade with that player pre-selected,
            same /trade?username= deep link the Owners tab already uses elsewhere in this
-           file. Only usernames ever reach the client (server/api/ctoon/[id]/wishlisted-by.get.js)
-           — never a WishlistItem id or that player's own offeredPoints figure. -->
+           file. Usernames and point offers reach the client
+           (server/api/ctoon/[id]/wishlisted-by.get.js) — never a WishlistItem id. -->
       <div v-if="showWishlistedBy" class="ctic-displayed-in-overlay" @click.self="closeWishlistedBy">
         <div class="ctic-displayed-in-panel">
           <div class="ctic-displayed-in-head">
@@ -577,7 +577,7 @@
                 <li
                   v-for="(item, i) in wishlistedByItems"
                   :key="`${item.username}-${i}`"
-                  class="ctic-displayed-in-row"
+                  class="ctic-displayed-in-row ctic-wishlisted-by-row"
                 >
                   <NuxtLink
                     :to="{ path: '/trade', query: { username: item.username } }"
@@ -587,6 +587,7 @@
                   >
                     {{ item.username }}
                   </NuxtLink>
+                  <span class="ctic-owner-value">{{ item.offeredPoints > 0 ? `${item.offeredPoints.toLocaleString()} pts` : 'No offer set' }}</span>
                 </li>
               </ul>
               <p v-if="wishlistedByHasMore" class="ctic-sub">Showing the first {{ wishlistedByItems.length }} — there are more.</p>
@@ -1734,6 +1735,14 @@ function formatDate(value) {
   padding: 6px 10px;
   font-size: 0.8rem;
 }
+.ctic-wishlisted-by-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ctic-wishlisted-by-row .ctic-owner-link { min-width: 0; }
+.ctic-wishlisted-by-row .ctic-owner-value { flex-shrink: 0; }
 .ctic-displayed-in-overlay {
   position: absolute;
   inset: 0;
