@@ -8458,6 +8458,22 @@ model CMoonEnemyTaunt {
   @@index([factionId, trigger, active])
 }
 
+// Admin-configurable canned "quick chat" lines a player can fire off in a raid lobby or live
+// battle (see components/newsite/CMoonQuickChat.vue) — e.g. "I need heals!" — so the party can
+// coordinate without a free-text chat box to moderate. Global, not per-boss/faction: the same
+// short list is offered in every raid. No `active` flag like CMoonEnemyTaunt above — deleting a
+// message is the only "disable" an admin needs here, there's no separate "keep it but stop
+// offering it for now" case to support.
+model CMoonQuickChatMessage {
+  id        String   @id @default(uuid())
+  text      String
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([sortOrder])
+}
+
 // Same shape/trigger semantics as CMoonEnemyTaunt above, scoped to ONE enemy member instead of
 // its whole faction — lets an admin give a specific member its own unique line without it also
 // being said by every other member of that faction. An admin isn't forced to choose one or the

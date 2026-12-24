@@ -107,6 +107,7 @@ import {
 } from './cmoonEnemyRaid.js'
 import * as raidRedis from './cmoonRaidRedisState.js'
 import { buildRaidBattleReport } from './cmoonRaidBattleReport.js'
+import { createQuickChatCooldownTracker } from './cmoonQuickChat.js'
 
 const SWEEP_INTERVAL_MS = 2000
 // Safety valve for a FORMING raid stuck alone with solo queueing disabled for its cMoon (see
@@ -115,6 +116,11 @@ const SWEEP_INTERVAL_MS = 2000
 // for a few minutes, or whose connection briefly dropped, is never caught by it.
 const SOLO_FORMING_ABANDON_MS = 30 * 60 * 1000
 const EV = (name) => `cmoonraid:${name}`
+// Shared across every connection this process handles (see createQuickChatCooldownTracker's own
+// comment on why an in-memory Map, not Redis, is the right tradeoff here) — one tracker for the
+// whole module, not per-raid, since the 2-second cooldown is per PLAYER regardless of which raid
+// they're chatting in.
+const quickChatCooldown = createQuickChatCooldownTracker()
 const raidRoom = (raidId) => `cmoonraid:room:${raidId}`
 // Every socket with the Raid Boss Lobby open (see cmoonraid:lobbySubscribe) — gets the full open
 // raid list pushed whenever it changes.
@@ -2748,6 +2754,36 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
     p.specialAttack = pickEffectiveSpecialAttack(chosen, fallback)
     fireSync(raidId, raid)
     broadcast(io, raid, EV('state'))
+  })
+
+  // Lobby/live "quick chat" — fires one of the admin-configured CMoonQuickChatMessage lines to
+  // everyone currently in this raid's room (see that model's own schema comment). No status
+  // restriction (unlike setSpecialAttack above) — this is harmless chatter in FORMING OR
+  // IN_PROGRESS alike, nothing it could do needs locking down once combat starts. Rate-limited
+  // server-side via the shared quickChatCooldown tracker (2s/player) since a client could
+  // otherwise emit this directly over the socket regardless of its own button's disabled state;
+  // a request still inside the cooldown is silently dropped rather than erroring — the sender's
+  // own client already disables the button for that window, so this only ever fires for a
+  // bypassed/malicious client, which doesn't need an error echoed back to it.
+  socket.on(EV('quickChat'), async ({ raidId, messageId } = {}) => {
+    const me = await resolveSocketUser(socket)
+    if (!me) return socket.emit(EV('error'), { message: 'Not authenticated' })
+    const raid = raids.get(raidId)
+    if (!raid || !raid.participants.has(me.id)) {
+      return socket.emit(EV('error'), { message: 'You are not in this raid' })
+    }
+    const message = await db.cMoonQuickChatMessage.findUnique({
+      where: { id: String(messageId || '') },
+      select: { id: true, text: true },
+    })
+    if (!message) return socket.emit(EV('error'), { message: 'Unknown quick-chat message' })
+    // Checked AFTER validating messageId — a stale option (the admin deleted it after this
+    // player's list loaded) shouldn't burn their cooldown window for a request that broadcasts
+    // nothing.
+    if (!quickChatCooldown.tryConsume(me.id)) return
+    io.local.to(raidRoom(raidId)).emit(EV('quickChat'), {
+      id: randomUUID(), userId: me.id, username: me.username, text: message.text, at: Date.now(),
+    })
   })
 
   socket.on(EV('getState'), async ({ raidId }) => {

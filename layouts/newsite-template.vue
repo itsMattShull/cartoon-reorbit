@@ -346,6 +346,7 @@ html.newsite-active [role="button"]:not([aria-disabled="true"]) {
   <LazySnowEffect v-if="snowEnabled" :paused="ctoonModalIsOpen || auctionModalIsOpen" />
   <CMoonRewardModal />
   <CMoonBattlePopupHost />
+  <CMoonQuickChatHost />
   <MyOrbitWindow v-if="!isAdminRoute" />
 </template>
 
