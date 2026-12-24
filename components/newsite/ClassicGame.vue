@@ -4,6 +4,8 @@
   Everything here is scoped to this component; utils/classicGameHost.js keeps the code inside it.
 -->
 <template>
+  <!-- On upright phones the outer element gives the game only the height it needs. -->
+  <div class="cg-fit" :style="fit">
   <div ref="box" class="cg">
     <div v-once id="app">
       <div id="stage">
@@ -35,6 +37,7 @@
       </div>
     </div>
   </div>
+  </div>
 </template>
 
 <script setup>
@@ -51,6 +54,12 @@ const emit = defineEmits(['progress', 'failed'])
 const hasNameBox = ['operation-startup', 'ghost-chaser', 'mini-golf'].includes(props.slug)
 const hasHideButton = props.slug === 'food-bash'
 const hasPad = props.slug === 'operation-startup'
+// For fitting the box to the game: its stage's height as a share of the width, and the room its
+// sizing code keeps back for the buttons.
+const fit = {
+  '--stage-height': ['food-bash', 'clone-a-doodle-doo'].includes(props.slug) ? `${330 / 432 * 100}%` : `${400 / 600 * 100}%`,
+  '--button-room': hasHideButton ? '74px' : '54px'
+}
 
 const box = ref(null)
 let session = null
@@ -86,6 +95,21 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.cg-fit {
+  position: absolute;
+  inset: 0;
+}
+
+/*
+  The games are wider than tall, so on an upright phone a box filling the screen is mostly empty.
+  Make it the game's own height plus room for its buttons.
+*/
+@media (max-width: 768px) and (orientation: portrait) {
+  .cg-fit { position: relative; inset: auto; padding-bottom: calc(var(--stage-height) + var(--button-room)); }
+  /* The game adds .pads when it shows its on-screen arrows. */
+  .cg-fit:has(> .cg.pads) { padding-bottom: calc(var(--stage-height) + 268px); }
+}
+
 /* The box stands in for the game's own page, so its layout rules measure this box, not the window. */
 .cg {
   position: absolute;
@@ -94,7 +118,6 @@ onBeforeUnmount(() => {
   overscroll-behavior: none;
   container-type: size;
   border-radius: 8px;
-  background: #12161c;
   color: #e8ecf2;
   font: 600 16px system-ui, sans-serif;
   line-height: normal;
@@ -102,6 +125,9 @@ onBeforeUnmount(() => {
   user-select: none;
   -webkit-touch-callout: none;
 }
+
+/* The page shows around the game; full screen has no page behind it. */
+.cg:fullscreen { background: #12161c; }
 
 .cg,
 .cg * {
@@ -222,7 +248,7 @@ button:focus-visible { outline: 3px solid #ffd34d; outline-offset: 2px; }
 }
 #pad button.on { background: #ffd21f; color: #111; }
 
-@container (orientation: landscape) and (max-height: 520px) {
+@container (min-aspect-ratio: 3/2) and (max-height: 520px) {
   #app { flex-direction: row; }
   #bar,
   #bar.bar-tall { flex-direction: column; height: auto; }
@@ -242,7 +268,7 @@ button:focus-visible { outline: 3px solid #ffd34d; outline-offset: 2px; }
   #pad #act { width: 84px; height: 84px; }
 }
 
-@container (orientation: landscape) and (max-height: 520px) {
+@container (min-aspect-ratio: 3/2) and (max-height: 520px) {
   .cg.pads #bar { position: absolute; left: 10px; top: 10px; flex-direction: row; }
 }
 </style>

@@ -299,4 +299,10 @@ onBeforeUnmount(() => {
   .classic-game { flex: none; height: 75svh; }
   .classic-toast { white-space: normal; text-align: center; width: max-content; max-width: 90%; }
 }
+
+@media (max-width: 768px) and (orientation: portrait) {
+  /* The game sets its own height here, so the notice goes above it to stay off its buttons. */
+  .classic-game { height: auto; }
+  .classic-toast { top: 6px; bottom: auto; }
+}
 </style>
