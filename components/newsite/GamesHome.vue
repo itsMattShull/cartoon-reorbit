@@ -96,6 +96,10 @@
         <img v-if="tiles.minigolf" :src="tiles.minigolf" alt="Cartoon Cove Mini Golf" class="tile-img" />
         <span v-else>Cartoon Cove Mini Golf</span>
       </NuxtLink>
+      <NuxtLink v-if="!isHidden('battleblitz')" to="/classic/teen-titans-battle-blitz" class="quadrant quadrant--battleblitz">
+        <img v-if="tiles.battleblitz" :src="tiles.battleblitz" alt="Teen Titans Battle Blitz" class="tile-img" />
+        <span v-else>Teen Titans Battle Blitz</span>
+      </NuxtLink>
     </div>
   </div>
 </template>
@@ -124,7 +128,7 @@ const isHidden = (slot) => hidden.value.has(slot)
 // those pinned `1fr` rows had no space to divide and collapsed toward 0px -- tiles were still in
 // the DOM, just rendered at ~0 height, which looked identical to a game "not showing up". Reading
 // the var back inside the stylesheet keeps the cascade -- and the mobile override -- intact.
-const TOTAL_TILES = 21
+const TOTAL_TILES = 22
 const gridStyle = computed(() => ({
   '--total-rows': Math.ceil((TOTAL_TILES - hidden.value.size) / 2)
 }))
@@ -235,6 +239,7 @@ const gridStyle = computed(() => ({
 .quadrant--cloneadoodledoo  { background: #4a6b12; }
 .quadrant--ghostchaser      { background: #3b2a6b; }
 .quadrant--minigolf         { background: #0f6b5c; }
+.quadrant--battleblitz      { background: #44531a; }
 
 /* Hover is emulated on touch devices and sticks after a tap, leaving a tile permanently
    scaled and brightened. */

@@ -99,6 +99,7 @@ export function startClassicGame({ game, data }, box) {
     document: {
       getElementById: id => (id in data ? { textContent: data[id] } : box.querySelector(`#${id}`)),
       addEventListener: (type, fn, options) => listen(BOX_EVENTS.includes(type) ? box : document, type, fn, options),
+      createElement: name => document.createElement(name),
       documentElement: box,
       body: box,
       get hidden() { return document.hidden },
@@ -116,7 +117,9 @@ export function startClassicGame({ game, data }, box) {
         return (window.devicePixelRatio || 1) * scale
       },
       focus() {},
-      HOLD: false
+      HOLD: false,
+      // Battle Blitz's online play puts a shared random number source here.
+      RND: null
     },
     requestAnimationFrame: fn => window.requestAnimationFrame((time) => { if (alive) fn(time) }),
     setTimeout(fn, ms) {

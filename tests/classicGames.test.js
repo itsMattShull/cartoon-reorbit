@@ -20,7 +20,7 @@ function registered(slug) {
 }
 
 test('every classic game has its script, data and valid defaults', () => {
-  assert.equal(CLASSIC_GAMES.length, 5)
+  assert.equal(CLASSIC_GAMES.length, 6)
   for (const { slug } of CLASSIC_GAMES) {
     const game = registered(slug)
     assert.equal(typeof game.start, 'function', slug)
@@ -38,6 +38,8 @@ test('default milestones match what was agreed', () => {
     [5, 10, 15, 20, 25, 30, 35, 40, 45].map(n => `level-${n}`))
   assert.deepEqual(keys('ghost-chaser', defaultRewards('ghost-chaser')), ['survive-90', 'survive-120', 'survive-150', 'catch'])
   assert.deepEqual(keys('mini-golf', defaultRewards('mini-golf')), ['finish', 'strokes-28'])
+  assert.deepEqual(keys('teen-titans-battle-blitz', defaultRewards('teen-titans-battle-blitz')),
+    [1, 2, 3, 4, 5].map(n => `opponent-${n}`))
 })
 
 test('rows worth nothing are not milestones, and later clone levels need more time', () => {
@@ -138,6 +140,22 @@ test('mini golf reports a finished one-player round only', () => {
   const two = watch('mini-golf', { ROOT: { $f: 46, mygameboard: { _players: [player, player] } } })
   two.check()
   assert.deepEqual(two.take(), ['run-start'])
+})
+
+test('battle blitz reports each fight, and a win once', () => {
+  const game = { ROOT: { match: null } }
+  const { check, take } = watch('teen-titans-battle-blitz', game)
+  check()
+  assert.deepEqual(take(), [])
+  game.ROOT.match = { fight: {}, opponent: 2, won: false }
+  check()
+  game.ROOT.match.won = true
+  check()
+  check()
+  assert.deepEqual(take(), ['run-start', 'opponent-2'])
+  game.ROOT.match = { fight: {}, opponent: 2, won: false }
+  check()
+  assert.deepEqual(take(), ['run-start'])
 })
 
 test('methods a game adds to the built-ins are removed when it closes', () => {

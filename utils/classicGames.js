@@ -1,6 +1,6 @@
 // utils/classicGames.js
 //
-// The five "classic" games (public/classic-games/, run by components/newsite/ClassicGame.vue).
+// The "classic" games (public/classic-games/, run by components/newsite/ClassicGame.vue).
 // Shared by the server (what a milestone is worth), the admin tabs (what can be edited) and the
 // player page.
 //
@@ -12,6 +12,7 @@ export const CLONE_LEVELS = 45
 export const FOOD_BASH_FIGHTS = 4
 export const STARTUP_MISSIONS = 5
 export const MINI_GOLF_PAR = 28
+export const BATTLE_BLITZ_OPPONENTS = 5
 
 const MAX_POINTS = 100000
 const MAX_SECONDS = 3600
@@ -37,6 +38,10 @@ export const CLASSIC_GAMES = [
   {
     slug: 'mini-golf', gameName: 'MiniGolf', label: 'Cartoon Cove Mini Golf',
     tileSlot: 'minigolf', tileColumn: 'gameTileMinigolfImagePath'
+  },
+  {
+    slug: 'teen-titans-battle-blitz', gameName: 'TeenTitansBattleBlitz', label: 'Teen Titans Battle Blitz',
+    tileSlot: 'battleblitz', tileColumn: 'gameTileBattleblitzImagePath'
   }
 ]
 
@@ -63,6 +68,8 @@ export function defaultRewards(slug) {
       }
     case 'mini-golf':
       return { finishPoints: 40, finishMinSeconds: 60, bonuses: [{ strokes: MINI_GOLF_PAR, points: 20 }] }
+    case 'teen-titans-battle-blitz':
+      return { fights: [10, 10, 15, 15, 20].map(points => ({ points, minSeconds: 15 })) }
     default:
       return null
   }
@@ -134,6 +141,8 @@ function parse(slug, input) {
         bonuses
       }
     }
+    case 'teen-titans-battle-blitz':
+      return { fights: perRound(input?.fights, BATTLE_BLITZ_OPPONENTS, 'Fight') }
     default:
       throw new RewardError('Unknown game')
   }
@@ -197,6 +206,9 @@ export function milestonesFor(slug, rewards) {
           points: r.points, minSeconds: rewards.finishMinSeconds, strokes: r.strokes
         }))
       ]
+      break
+    case 'teen-titans-battle-blitz':
+      out = rewards.fights.map((r, i) => ({ key: `opponent-${i + 1}`, label: `Beat opponent ${i + 1}`, ...r }))
       break
   }
   return out.filter(m => m.points > 0)
