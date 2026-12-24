@@ -200,6 +200,25 @@ function serializeRaid(raid) {
     // above), which closeRound mutates in place when a shift fires.
     elementShifts: raid.elementShifts,
     firedElementShiftIds: raid.firedElementShiftIds,
+    // Party-size HP/reward scaling (see CMoonEnemyMember.raidSizeScalingEnabled's own schema
+    // comment) — same missing-field trap as every config/runtime field above. The two *Enabled/
+    // MinPercent config fields falling back to defaults on restart would be survivable, but
+    // sizeScalePercent is the ALREADY-RESOLVED value resolveCMoonRaidOutcome scales
+    // cMoonPointsReward/reward rolls by at the end of the fight — losing it would silently revert
+    // an in-flight scaled-down raid's eventual payout back to full price after a restart, even
+    // though its boss HP (already folded into enemyStats.maxHp/enemyHpRemaining above) stays
+    // correctly scaled either way.
+    raidSizeScalingEnabled: raid.raidSizeScalingEnabled,
+    raidSizeScalingMinPercent: raid.raidSizeScalingMinPercent,
+    sizeScalePercent: raid.sizeScalePercent,
+    // Easy/Medium/Hard (see CMoonEnemyMember.raidDifficultyTiersEnabled's own schema comment) —
+    // same missing-field trap/reasoning as the party-size fields just above: difficultyTier is
+    // this specific raid's own choice (never re-derivable after the fact), and
+    // combinedScalePercent is the already-resolved payout multiplier resolveCMoonRaidOutcome
+    // reads at the end of the fight.
+    difficultyTier: raid.difficultyTier,
+    difficultyPercent: raid.difficultyPercent,
+    combinedScalePercent: raid.combinedScalePercent,
   }
 }
 

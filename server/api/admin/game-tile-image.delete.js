@@ -1,5 +1,6 @@
 import { defineEventHandler, readBody, getRequestHeader, createError } from 'h3'
 import { prisma as db } from '@/server/prisma'
+import { CLASSIC_GAMES } from '@/utils/classicGames'
 import { logAdminChange } from '@/server/utils/adminChangeLog'
 
 const SLOT_FIELD = {
@@ -18,7 +19,8 @@ const SLOT_FIELD = {
   edrps:        'gameTileEdrpsImagePath',
   fruitsamurai: 'gameTileFruitsamuraiImagePath',
   pokemonbattle: 'gameTilePokemonbattleImagePath',
-  gtoonsclassic: 'gameTileGtoonsclassicImagePath'
+  gtoonsclassic: 'gameTileGtoonsclassicImagePath',
+  ...Object.fromEntries(CLASSIC_GAMES.map(g => [g.tileSlot, g.tileColumn]))
 }
 
 export default defineEventHandler(async (event) => {

@@ -706,6 +706,69 @@ export function splitRaidPoints(participantIds, pointsAwarded) {
   return new Map(participantIds.map((userId, i) => [userId, base + (i < remainder ? 1 : 0)]))
 }
 
+// Party-size difficulty/reward scale — see CMoonEnemyMember.raidSizeScalingEnabled's own schema
+// comment. Linearly interpolates from `minScalePercent` at party size 1 up to 100% once the party
+// reaches (or somehow exceeds) `maxParticipants` — the one admin-authored curve both
+// cmoonRaidSocket.js's startCombat (boss HP) and resolveCMoonRaidOutcome (cMoonPointsReward and
+// every non-gated CMoonEnemyReward row's dropChancePercent) scale by, so "how much easier/
+// less-lucrative is a smaller party" is defined in exactly one place. A cap of 1 (every raid is
+// trivially "full" at size 1) always returns 100 — nothing to interpolate between.
+export function computeRaidSizeScalePercent(partySize, maxParticipants, minScalePercent) {
+  const size = Math.max(1, Math.round(Number(partySize)) || 1)
+  const cap = Math.max(1, Math.round(Number(maxParticipants)) || 1)
+  if (cap <= 1 || size >= cap) return 100
+  const min = Math.min(100, Math.max(1, Math.round(Number(minScalePercent)) || 100))
+  const fraction = (size - 1) / (cap - 1)
+  return Math.round(min + (100 - min) * fraction)
+}
+
+// Player-selectable Easy/Medium/Hard difficulty — see CMoonEnemyMember.raidDifficultyTiersEnabled's
+// own schema comment. Ordered so a reward row's requiresMinDifficulty gate ("at least this tier")
+// compares by RANK, not by whatever percent an admin happens to have set for each tier — those two
+// ideas are independent (an admin could set Easy's own percent above Medium's and the gate should
+// still mean "harder tier required", not "higher percent required").
+const RAID_DIFFICULTY_TIER_ORDER = { EASY: 1, MEDIUM: 2, HARD: 3 }
+
+// This raid's own tier baseline percent — the ceiling computeRaidSizeScalePercent's own result
+// further discounts for an under-full party (see that function's own comment on how the two
+// stack). `tier` is raid.difficultyTier (null for a boss with tiers disabled, or a raid created
+// before this feature shipped); `member` is whatever CMoonEnemyMember-shaped object has the three
+// raidDifficulty*Percent columns — always returns 100 when tiers are off/unset, reproducing
+// "today's only difficulty" exactly for every raid that doesn't use this feature.
+export function resolveRaidDifficultyPercent(tier, member) {
+  if (!tier || !member) return 100
+  const key = { EASY: 'raidDifficultyEasyPercent', MEDIUM: 'raidDifficultyMediumPercent', HARD: 'raidDifficultyHardPercent' }[tier]
+  if (!key) return 100
+  const value = Math.round(Number(member[key]))
+  return Number.isFinite(value) && value >= 1 && value <= 100 ? value : 100
+}
+
+// Applies this raid's own party-size AND difficulty-tier reward scaling/gating (see
+// computeRaidSizeScalePercent/resolveRaidDifficultyPercent above, and CMoonEnemyMember.
+// raidSizeScalingEnabled's/raidDifficultyTiersEnabled's own schema comments) to a WIN's
+// reward-row pool, right before rollEnemyRewards rolls it — pulled out as its own pure function
+// (rather than inlined in resolveCMoonRaidOutcome) so the gate/scale logic is unit-testable
+// without spinning up a real raid. A CMoonEnemyReward.requiresFullParty row is excluded outright
+// for an under-size party, and a requiresMinDifficulty row is excluded outright unless this
+// raid's own `difficultyTier` ranks at or above it — both are hard gates, never merely less
+// likely, unlike every other row. `difficultyTier` of null/undefined (tiers disabled, or a raid
+// from before this feature existed) is treated as HARD — the only tier such a raid could ever be
+// "at least" — so a row gated to HARD still drops normally once an admin turns tiers back off.
+// Every remaining row's dropChancePercent is scaled by `sizeScalePercent` (a no-op at 100, which
+// is what a raid with scaling disabled or a full party at Hard always passes; the caller is
+// responsible for folding the difficulty percent into this same value — see cmoonRaidSocket.js's
+// own combinedScalePercent — since this function only knows about the FINAL number, not its
+// two separate sources).
+export function filterAndScaleRaidRewardRows(rewardRows, { reachedFullParty, sizeScalePercent, difficultyTier }) {
+  const effectiveTier = difficultyTier || 'HARD'
+  return (rewardRows || [])
+    .filter(row => reachedFullParty || !row.requiresFullParty)
+    .filter(row => !row.requiresMinDifficulty || RAID_DIFFICULTY_TIER_ORDER[effectiveTier] >= RAID_DIFFICULTY_TIER_ORDER[row.requiresMinDifficulty])
+    .map(row => sizeScalePercent < 100
+      ? { ...row, dropChancePercent: (Number(row.dropChancePercent) || 0) * sizeScalePercent / 100 }
+      : row)
+}
+
 // Where a participant's rank sits on the global tier ladder (1-based), from the full tier list
 // ({ id, sortOrder }). Tiers are ordered by sortOrder, which need not be contiguous. Returns 0
 // when the tier isn't found (no rank yet, or a tier deleted since).

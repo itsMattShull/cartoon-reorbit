@@ -3,6 +3,8 @@ import { prisma as db } from '@/server/prisma'
 import { getPokemonBattleAssets } from '@/server/utils/pokemonBattleAssets'
 import { getOgGtoonsConfig } from '@/server/utils/ogGtoonsConfig'
 import { getClashConfig } from '@/server/utils/clashConfig'
+import { CLASSIC_GAMES } from '@/utils/classicGames'
+import { enabledClassicGames } from '@/server/utils/classicGameClaims'
 
 export default defineEventHandler(async () => {
   const cfg = await db.globalGameConfig.findUnique({
@@ -23,7 +25,8 @@ export default defineEventHandler(async () => {
       gameTileEdrpsImagePath:        true,
       gameTileFruitsamuraiImagePath: true,
       gameTilePokemonbattleImagePath: true,
-      gameTileGtoonsclassicImagePath: true
+      gameTileGtoonsclassicImagePath: true,
+      ...Object.fromEntries(CLASSIC_GAMES.map(g => [g.tileColumn, true]))
     }
   })
 
@@ -38,7 +41,11 @@ export default defineEventHandler(async () => {
   // notice rather than an empty shell whenever a section is still open.
   const ogGtoonsFunctionallyOpen = og.matchmakingEnabled || og.gameEnabled || og.deckBuildingEnabled || og.leaderboardEnabled
   const clash = await getClashConfig()
+  // The classic games start off: no config row means hidden.
+  const classicOn = new Set((await enabledClassicGames(db)).map(g => g.gameName))
+
   const hidden = [
+    ...CLASSIC_GAMES.filter(g => !classicOn.has(g.gameName)).map(g => g.tileSlot),
     ...(clash.hidden ? ['clash'] : []),
     ...(config.enabled ? [] : ['pokemonbattle']),
     ...(og.gamesPageVisible && ogGtoonsFunctionallyOpen ? [] : ['gtoonsclassic'])
@@ -61,6 +68,7 @@ export default defineEventHandler(async () => {
     edrps:        cfg?.gameTileEdrpsImagePath         ?? null,
     fruitsamurai: cfg?.gameTileFruitsamuraiImagePath  ?? null,
     pokemonbattle: cfg?.gameTilePokemonbattleImagePath ?? null,
-    gtoonsclassic: cfg?.gameTileGtoonsclassicImagePath ?? null
+    gtoonsclassic: cfg?.gameTileGtoonsclassicImagePath ?? null,
+    ...Object.fromEntries(CLASSIC_GAMES.map(g => [g.tileSlot, cfg?.[g.tileColumn] ?? null]))
   }
 })

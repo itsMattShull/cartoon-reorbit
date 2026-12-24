@@ -46,9 +46,32 @@ export default defineEventHandler(async (event) => {
     if (!found) throw createError({ statusCode: 404, statusMessage: 'Reward pack not found' })
   }
 
+  // Reserves this prize for a raid that reached its boss's full maxParticipants — see
+  // CMoonEnemyReward.requiresFullParty's own schema comment. Parsed here rather than inside the
+  // shared parseRewardBody above (which capture-rewards.post.js and cmoon-pvp-rewards/index.post.js
+  // also call, against tables with no such column — adding it to that shared helper would make
+  // their own blind `...parsed.data` spreads below throw "unknown argument" on Prisma).
+  if (body?.requiresFullParty !== undefined && typeof body.requiresFullParty !== 'boolean') {
+    throw createError({ statusCode: 400, statusMessage: 'requiresFullParty must be true or false' })
+  }
+  const requiresFullParty = !!body?.requiresFullParty
+
+  // Reserves this prize for a raid fought at or above a given difficulty tier — see
+  // CMoonEnemyReward.requiresMinDifficulty's own schema comment. Same "parsed here, not in the
+  // shared parseRewardBody" reasoning as requiresFullParty just above (this column doesn't exist
+  // on capture-rewards.post.js's/cmoon-pvp-rewards/index.post.js's tables either).
+  const DIFFICULTY_TIERS = ['EASY', 'MEDIUM', 'HARD']
+  let requiresMinDifficulty = null
+  if (body?.requiresMinDifficulty !== undefined && body?.requiresMinDifficulty !== null && body?.requiresMinDifficulty !== '') {
+    if (!DIFFICULTY_TIERS.includes(body.requiresMinDifficulty)) {
+      throw createError({ statusCode: 400, statusMessage: `requiresMinDifficulty must be one of ${DIFFICULTY_TIERS.join(', ')}` })
+    }
+    requiresMinDifficulty = body.requiresMinDifficulty
+  }
+
   let created
   try {
-    created = await db.cMoonEnemyReward.create({ data: { enemyMemberId, ...parsed.data } })
+    created = await db.cMoonEnemyReward.create({ data: { enemyMemberId, ...parsed.data, requiresFullParty, requiresMinDifficulty } })
   } catch (err) {
     // The member or the prize existed at the checks above but was deleted by another admin
     // request before this write landed — same race affinity-levels.post.js's P2003 catch covers.
@@ -63,7 +86,7 @@ export default defineEventHandler(async (event) => {
     area: 'CMoonEnemyReward',
     key: `create:${created.id}`,
     prevValue: null,
-    newValue: { id: created.id, enemyMemberId, ...parsed.data },
+    newValue: { id: created.id, enemyMemberId, ...parsed.data, requiresFullParty, requiresMinDifficulty },
   })
 
   return { id: created.id }

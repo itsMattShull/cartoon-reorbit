@@ -28,6 +28,29 @@
           <option value="">All Series</option>
           <option v-for="s in seriesList" :key="s" :value="s">{{ s }}</option>
         </select>
+
+        <div class="czew-toggle-row">
+          <label class="czew-toggle">
+            <input type="checkbox" v-model="hideOgGtoons" />
+            <span>Hide OG gToons</span>
+          </label>
+          <label class="czew-toggle">
+            <input type="checkbox" v-model="hidePokemon" />
+            <span>Hide Pokémon</span>
+          </label>
+        </div>
+
+        <div class="czew-sort-row">
+          <select class="czew-select" v-model="sortField">
+            <option value="name">Name</option>
+            <option value="value">Value</option>
+            <option value="releaseDate">Release Date</option>
+            <option value="cMoon">cMoon</option>
+          </select>
+          <button class="czew-sort-dir" type="button" @click="sortAsc = !sortAsc">
+            {{ sortAsc ? '▲' : '▼' }}
+          </button>
+        </div>
       </div>
 
       <div class="czew-grid" ref="gridEl">
@@ -126,6 +149,7 @@
 
 <script setup>
 import CtoonImage from '@/components/CtoonImage.vue'
+import { isPokemonSeries } from '@/utils/pokemonSeriesAliases.js'
 defineEmits(['save', 'clear'])
 
 const cz = useNewSiteCzoneState()
@@ -196,6 +220,10 @@ const activeTab       = ref('ctoons')
 const search          = ref('')
 const activeRarities  = ref([])
 const selectedSeries  = ref('')
+const hideOgGtoons    = ref(false)
+const hidePokemon     = ref(false)
+const sortField       = ref('name') // name | value | releaseDate | cMoon
+const sortAsc         = ref(true)
 
 // ── Backgrounds: fetched the first time the Background tab is opened (not on entering build
 // mode) so the cToons tab isn't competing with a download the user may never look at. This
@@ -247,18 +275,48 @@ const seriesList = computed(() =>
   [...new Set(cz.value.collection.map(c => c.series).filter(Boolean))].sort()
 )
 
+// Sort key for one cToon under the current sortField — null/undefined means "no basis to sort
+// this one", which sortCompare always pushes to the end regardless of direction (an unpriced
+// item sorting to the top of "Value: high → low" would look backwards, same for "no cMoon").
+function sortKey(c, field) {
+  switch (field) {
+    case 'value':       return c.estimatedValue ?? null
+    case 'releaseDate': return c.releaseDate ? new Date(c.releaseDate).getTime() : null
+    case 'cMoon':       return c.cMoon?.name ? c.cMoon.name.toLowerCase() : null
+    case 'name':
+    default:             return (c.name || '').toLowerCase()
+  }
+}
+
+function sortCompare(a, b, field, asc) {
+  const va = sortKey(a, field)
+  const vb = sortKey(b, field)
+  if (va == null && vb == null) return 0
+  if (va == null) return 1
+  if (vb == null) return -1
+  if (va < vb) return asc ? -1 : 1
+  if (va > vb) return asc ? 1 : -1
+  return 0
+}
+
 const filteredCollection = computed(() => {
   const q = search.value.toLowerCase()
   const rs = activeRarities.value
   const s  = selectedSeries.value
   const placed = placedToonKeys.value
+  const hideOg = hideOgGtoons.value
+  const hidePkm = hidePokemon.value
+  const field = sortField.value
+  const asc = sortAsc.value
   return cz.value.collection.filter(c => {
     if (placed.has(toonKey(c)))                               return false
     if (q  && !(c.name   || '').toLowerCase().includes(q))    return false
     if (rs.length && !rs.includes((c.rarity || '').toLowerCase())) return false
     if (s  && c.series !== s)                                  return false
+    if (hideOg && c.isOgGtoon)                                 return false
+    if (hidePkm && isPokemonSeries(c.series))                  return false
     return true
-  })
+  }).sort((a, b) => sortCompare(a, b, field, asc))
 })
 
 // ── Progressive rendering of the cToon grid ───────────────────
@@ -293,7 +351,7 @@ watch(sentinelEl, (el, prev) => {
 })
 
 // A changed filter is a new list: start again from the first page, scrolled to the top.
-watch([search, activeRarities, selectedSeries], () => {
+watch([search, activeRarities, selectedSeries, hideOgGtoons, hidePokemon, sortField, sortAsc], () => {
   visibleCount.value = hasIO ? PAGE_SIZE : Infinity
   if (gridEl.value) gridEl.value.scrollTop = 0
 }, { deep: true })
@@ -481,6 +539,44 @@ function selectBg(bg) {
   padding: 3px 6px; outline: none; cursor: pointer;
 }
 .czew-select option { background: #1a3a58; color: #fff; }
+
+/* ── Hide toggles ── */
+.czew-toggle-row { display: flex; flex-wrap: wrap; gap: 6px 10px; }
+
+.czew-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  user-select: none;
+}
+.czew-toggle input {
+  accent-color: var(--OrbitLightBlue);
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.czew-toggle span {
+  font-size: 0.68rem;
+  font-weight: bold;
+  color: rgba(255,255,255,0.75);
+}
+.czew-toggle:hover span { color: #fff; }
+
+/* ── Sort ── */
+.czew-sort-row { display: flex; gap: 4px; }
+
+.czew-sort-dir {
+  background: rgba(0,0,0,0.25);
+  border: 1px solid rgba(255,255,255,0.15);
+  border-radius: 6px;
+  color: #fff;
+  font-size: 0.75rem;
+  padding: 2px 7px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
 
 /* ── cToon grid ── */
 .czew-grid {

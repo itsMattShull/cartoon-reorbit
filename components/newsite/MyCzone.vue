@@ -1883,7 +1883,11 @@ async function toggleBuild() {
     cz.value.buildMode = true
     mobileSidebarCollapsed.value = false
     if (username) {
-      $fetch(`/api/collection/${username}`)
+      // includeValue: the build sidebar's "sort by value" option (CzoneEdit.vue) needs each
+      // item's estimated trade/auction value — the only one of this endpoint's four call sites
+      // that does, so it's opt-in server-side (server/api/collection/[username].get.js) to keep
+      // Trade.vue's own/partner collection fetches from paying for it.
+      $fetch(`/api/collection/${username}`, { query: { includeValue: '1' } })
         .then(data => { if (session === buildSession) cz.value.collection = Array.isArray(data) ? data : [] })
         .catch(e => { console.error('MyCzone: failed to load collection', e) })
         .finally(() => { if (session === buildSession) cz.value.loadingCollection = false })

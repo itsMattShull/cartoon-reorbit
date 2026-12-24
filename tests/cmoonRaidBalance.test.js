@@ -1,6 +1,6 @@
 import test, { beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { solveForTargetWinRate, estimateWinRate, simulateRaidTrial } from '../server/utils/cmoonRaidBalance.js'
+import { solveForTargetWinRate, estimateWinRate, simulateRaidTrial, solveFullAutoBalance } from '../server/utils/cmoonRaidBalance.js'
 
 // Lower trial counts than the admin endpoint's own defaults, trading a little precision for
 // test-suite speed. The solver's own `targetReached` flag is the real guard against silently
@@ -140,4 +140,82 @@ test('a 27hp party is meaningfully tankier than a 7hp party against the same bos
   const winRate7 = estimateWinRate({ ...params, playerHp: 7 }, 20000)
   const winRate27 = estimateWinRate({ ...params, playerHp: 27 }, 20000)
   assert.ok(winRate27 > winRate7, `expected 27hp win rate (${winRate27}) > 7hp win rate (${winRate7})`)
+})
+
+// ── comp: 'groupHeal' and epicFeel — additive extensions (see cmoonRaidBalance.js's header
+// comment). Every test above this point passes neither, locking in that omitting them reproduces
+// this file's pre-existing behavior byte-for-byte; the tests below cover the new surface itself.
+
+test('comp "groupHeal" builds a roster of group_heal roles, one per teamSize slot, regardless of teamSize', () => {
+  for (const teamSize of [4, 5, 6, 7, 8]) {
+    const outcome = simulateRaidTrial({
+      bossHp: 50, attackChancePercent: 50, critChanceFromPercent: 50, critChanceAgainstPercent: 50,
+      playerHp: 27, teamSize, comp: 'groupHeal',
+    })
+    assert.ok(['WIN', 'WIPE', 'TIMEOUT'].includes(outcome))
+  }
+})
+
+test('a groupHeal party never deals special damage to the boss — it is far tankier than the default mixed roster at the same HP/levers', () => {
+  const params = { bossHp: 150, attackChancePercent: 50, critChanceFromPercent: 50, critChanceAgainstPercent: 50, playerHp: 27, teamSize: 8 }
+  const mixedWinRate = estimateWinRate(params, 6000)
+  const groupHealWinRate = estimateWinRate({ ...params, comp: 'groupHeal' }, 6000)
+  assert.ok(
+    groupHealWinRate >= mixedWinRate,
+    `expected groupHeal (${groupHealWinRate}%, no special boss damage, constant self-heal) to win at least as often as the mixed roster (${mixedWinRate}%, which deals real special damage) at the same bossHp/levers`,
+  )
+})
+
+test('epicFeel defaults to null/off — omitting it is byte-for-byte the same RNG draw sequence as before epicFeel existed', () => {
+  const params = { bossHp: 150, attackChancePercent: 50, critChanceFromPercent: 50, critChanceAgainstPercent: 50, playerHp: 7, teamSize: 4 }
+  const withoutParam = simulateRaidTrial(params)
+  const withExplicitNull = simulateRaidTrial({ ...params, epicFeel: null })
+  assert.equal(withoutParam, withExplicitNull)
+})
+
+test('enabling epicFeel phases/enrage/ultimate makes an otherwise-identical fight at least as hard, not easier', () => {
+  const params = { bossHp: 300, attackChancePercent: 60, critChanceFromPercent: 60, critChanceAgainstPercent: 40, playerHp: 27, teamSize: 8, comp: 'groupHeal' }
+  const withoutEpicFeel = estimateWinRate(params, 6000)
+  const withEpicFeel = estimateWinRate({
+    ...params,
+    epicFeel: {
+      phases: { enabled: true, attackChanceStep: 10, baseDamageStep: 1, staggerRounds: 2, staggerDamageBonus: 1 },
+      enrage: { enabled: true, afterRounds: 25, attackChanceStep: 15, baseDamageStep: 1 },
+      ultimate: { enabled: true, everyRounds: 12, baseDamage: 2 },
+    },
+  }, 6000)
+  assert.ok(
+    withEpicFeel <= withoutEpicFeel,
+    `expected enabling phases/enrage/ultimate (${withEpicFeel}%) to not raise the win rate above the no-epic-feel baseline (${withoutEpicFeel}%) for the same fight`,
+  )
+})
+
+test('solveFullAutoBalance fixes the benchmark at 8 players/27hp/groupHeal and enables every epic-feel mechanic', () => {
+  const result = solveFullAutoBalance({ bossHp: 150, targetWinRatePercent: 40, ...FAST })
+  assert.equal(result.playerHp, 27)
+  assert.equal(result.teamSize, 8)
+  assert.equal(result.attackAccuracyPercent, 100)
+  assert.equal(result.baseDamage, 1)
+  for (const key of ['raidPhasesEnabled', 'raidMomentumEnabled', 'raidEnrageEnabled', 'raidUltimateEnabled', 'raidTeamComboEnabled']) {
+    assert.equal(result[key], true, `expected ${key} to be enabled`)
+  }
+  // Every magnitude field is a finite positive number — sanity that real schema defaults made it
+  // through rather than an undefined/NaN silently flowing into what would become a save payload.
+  for (const key of [
+    'raidPhaseAttackChanceStep', 'raidPhaseBaseDamageStep', 'raidPhaseStaggerRounds', 'raidPhaseStaggerDamageBonus',
+    'raidMomentumHitsToCharge', 'raidMomentumDamageBonus', 'raidMomentumDurationRounds',
+    'raidEnrageAfterRounds', 'raidEnrageAttackChanceStep', 'raidEnrageBaseDamageStep',
+    'raidUltimateEveryRounds', 'raidUltimateBaseDamage',
+    'raidTeamComboMinHitters', 'raidTeamComboBonusDamage',
+  ]) {
+    assert.ok(Number.isFinite(result[key]) && result[key] > 0, `expected ${key} to be a positive finite number, got ${result[key]}`)
+  }
+})
+
+test('solveFullAutoBalance reports targetReached: false rather than lying when the target is unreachable for this benchmark', () => {
+  // This benchmark's constant self-healing makes a very low win rate hard to reach without an
+  // enormous bossHp (see cmoonRaidBalance.js's own note on this) — a tiny bossHp against a very
+  // low target win rate is the clean, fast way to force the same honest-failure path.
+  const result = solveFullAutoBalance({ bossHp: 10, targetWinRatePercent: 1, ...FAST })
+  assert.equal(result.targetReached, false)
 })

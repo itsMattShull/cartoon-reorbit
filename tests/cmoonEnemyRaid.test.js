@@ -7,6 +7,7 @@ import {
   detectPhaseBreakpointsCrossed, applyPhaseEscalation, countLandedPartyHits,
   shouldEnrageTrigger, applyEnrageEscalation, isUltimateFireRound, isUltimateTelegraphRound,
   shouldTeamComboTrigger, detectMilestonesCrossed,
+  computeRaidSizeScalePercent, filterAndScaleRaidRewardRows, resolveRaidDifficultyPercent,
 } from '../server/utils/cmoonEnemyRaid.js'
 import { SPECIAL_ACTION, PARALYZED_ACTION, HIT_STREAK_THRESHOLD, PLAYER_MAX_HP, NORMAL_HIT_DAMAGE, CRITICAL_HIT_DAMAGE, HEAL_ON_SUCCESSFUL_BLOCK } from '../server/utils/cmoonEnemyBattle.js'
 
@@ -882,4 +883,102 @@ test('detectMilestonesCrossed: fixed 90/75/50/25/10% breakpoints, independent of
   assert.deepEqual(detectMilestonesCrossed(100, 89, 100, []), [90])
   assert.deepEqual(detectMilestonesCrossed(100, 5, 100, []), [90, 75, 50, 25, 10])
   assert.deepEqual(detectMilestonesCrossed(100, 5, 100, [90, 75, 50, 25, 10]), []) // all already fired
+})
+
+test('computeRaidSizeScalePercent: 100 at full party size, minPercent at size 1, linear between', () => {
+  assert.equal(computeRaidSizeScalePercent(4, 4, 50), 100)
+  assert.equal(computeRaidSizeScalePercent(1, 4, 50), 50)
+  // Halfway between size 1 (50%) and size 4 (100%) is size 2.5 — size 2 and 3 land on either
+  // side: (50 + (100-50)*(1/3)) ≈ 67, (50 + (100-50)*(2/3)) ≈ 83.
+  assert.equal(computeRaidSizeScalePercent(2, 4, 50), 67)
+  assert.equal(computeRaidSizeScalePercent(3, 4, 50), 83)
+})
+
+test('computeRaidSizeScalePercent: a party at or beyond the cap always returns 100, never extrapolates past it', () => {
+  assert.equal(computeRaidSizeScalePercent(5, 4, 50), 100)
+  assert.equal(computeRaidSizeScalePercent(8, 4, 50), 100)
+})
+
+test('computeRaidSizeScalePercent: a 1-player cap has nothing to interpolate between — always 100', () => {
+  assert.equal(computeRaidSizeScalePercent(1, 1, 50), 100)
+})
+
+test('computeRaidSizeScalePercent: minScalePercent of 100 is a no-op at every party size', () => {
+  assert.equal(computeRaidSizeScalePercent(1, 8, 100), 100)
+  assert.equal(computeRaidSizeScalePercent(4, 8, 100), 100)
+})
+
+test('computeRaidSizeScalePercent: defensive against non-finite/garbage input', () => {
+  assert.equal(computeRaidSizeScalePercent(NaN, 4, 50), 50) // partySize falls back to 1
+  assert.equal(computeRaidSizeScalePercent(2, NaN, 50), 100) // maxParticipants falls back to 1 -> cap <= 1
+  assert.equal(computeRaidSizeScalePercent(1, 4, 0), 100) // a falsy 0 (never a real admin-configured value — the valid range is 1-100) falls back to the same safe "no scaling" default a missing value would
+})
+
+test('filterAndScaleRaidRewardRows: a requiresFullParty row is excluded outright for an under-size party', () => {
+  const rows = [{ id: 'a', dropChancePercent: 10, requiresFullParty: false }, { id: 'b', dropChancePercent: 5, requiresFullParty: true }]
+  const result = filterAndScaleRaidRewardRows(rows, { reachedFullParty: false, sizeScalePercent: 100 })
+  assert.deepEqual(result.map(r => r.id), ['a'])
+})
+
+test('filterAndScaleRaidRewardRows: a requiresFullParty row is included once the party reached the cap', () => {
+  const rows = [{ id: 'a', dropChancePercent: 10, requiresFullParty: false }, { id: 'b', dropChancePercent: 5, requiresFullParty: true }]
+  const result = filterAndScaleRaidRewardRows(rows, { reachedFullParty: true, sizeScalePercent: 100 })
+  assert.deepEqual(result.map(r => r.id).sort(), ['a', 'b'])
+})
+
+test('filterAndScaleRaidRewardRows: scales every remaining row\'s dropChancePercent by the same percent', () => {
+  const rows = [{ id: 'a', dropChancePercent: 20, requiresFullParty: false }]
+  const result = filterAndScaleRaidRewardRows(rows, { reachedFullParty: false, sizeScalePercent: 50 })
+  assert.equal(result[0].dropChancePercent, 10)
+  // The original row object is never mutated — a fresh shallow copy is returned instead.
+  assert.equal(rows[0].dropChancePercent, 20)
+})
+
+test('filterAndScaleRaidRewardRows: sizeScalePercent 100 leaves rows untouched (same object, no scaling math)', () => {
+  const rows = [{ id: 'a', dropChancePercent: 20, requiresFullParty: false }]
+  const result = filterAndScaleRaidRewardRows(rows, { reachedFullParty: true, sizeScalePercent: 100 })
+  assert.equal(result[0], rows[0])
+})
+
+test('resolveRaidDifficultyPercent: 100 when tier or member is falsy', () => {
+  const member = { raidDifficultyEasyPercent: 50, raidDifficultyMediumPercent: 75, raidDifficultyHardPercent: 100 }
+  assert.equal(resolveRaidDifficultyPercent(null, member), 100)
+  assert.equal(resolveRaidDifficultyPercent('EASY', null), 100)
+})
+
+test('resolveRaidDifficultyPercent: looks up the matching column per tier', () => {
+  const member = { raidDifficultyEasyPercent: 40, raidDifficultyMediumPercent: 65, raidDifficultyHardPercent: 90 }
+  assert.equal(resolveRaidDifficultyPercent('EASY', member), 40)
+  assert.equal(resolveRaidDifficultyPercent('MEDIUM', member), 65)
+  assert.equal(resolveRaidDifficultyPercent('HARD', member), 90)
+})
+
+test('resolveRaidDifficultyPercent: out-of-range/garbage column values fall back to 100', () => {
+  assert.equal(resolveRaidDifficultyPercent('EASY', { raidDifficultyEasyPercent: 0 }), 100)
+  assert.equal(resolveRaidDifficultyPercent('EASY', { raidDifficultyEasyPercent: 101 }), 100)
+  assert.equal(resolveRaidDifficultyPercent('EASY', { raidDifficultyEasyPercent: NaN }), 100)
+  assert.equal(resolveRaidDifficultyPercent('EASY', {}), 100)
+})
+
+test('filterAndScaleRaidRewardRows: a requiresMinDifficulty row is excluded unless this raid\'s tier ranks at or above it', () => {
+  const rows = [
+    { id: 'any', dropChancePercent: 10, requiresMinDifficulty: null },
+    { id: 'easyPlus', dropChancePercent: 10, requiresMinDifficulty: 'EASY' },
+    { id: 'mediumPlus', dropChancePercent: 10, requiresMinDifficulty: 'MEDIUM' },
+    { id: 'hardOnly', dropChancePercent: 10, requiresMinDifficulty: 'HARD' },
+  ]
+  const atEasy = filterAndScaleRaidRewardRows(rows, { reachedFullParty: true, sizeScalePercent: 100, difficultyTier: 'EASY' })
+  assert.deepEqual(atEasy.map(r => r.id).sort(), ['any', 'easyPlus'])
+  const atMedium = filterAndScaleRaidRewardRows(rows, { reachedFullParty: true, sizeScalePercent: 100, difficultyTier: 'MEDIUM' })
+  assert.deepEqual(atMedium.map(r => r.id).sort(), ['any', 'easyPlus', 'mediumPlus'])
+  const atHard = filterAndScaleRaidRewardRows(rows, { reachedFullParty: true, sizeScalePercent: 100, difficultyTier: 'HARD' })
+  assert.deepEqual(atHard.map(r => r.id).sort(), ['any', 'easyPlus', 'hardOnly', 'mediumPlus'])
+})
+
+test('filterAndScaleRaidRewardRows: a null/missing difficultyTier (tiers off, or a pre-feature raid) behaves as HARD', () => {
+  const rows = [{ id: 'hardOnly', dropChancePercent: 10, requiresMinDifficulty: 'HARD' }]
+  const withoutTier = filterAndScaleRaidRewardRows(rows, { reachedFullParty: true, sizeScalePercent: 100 })
+  assert.deepEqual(withoutTier.map(r => r.id), ['hardOnly'])
+  const withNullTier = filterAndScaleRaidRewardRows(rows, { reachedFullParty: true, sizeScalePercent: 100, difficultyTier: null })
+  assert.deepEqual(withNullTier.map(r => r.id), ['hardOnly'])
 })

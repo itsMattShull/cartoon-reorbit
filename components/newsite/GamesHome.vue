@@ -76,6 +76,26 @@
         <img v-if="tiles.pokemonbattle" :src="tiles.pokemonbattle" alt="Pokemon: Fire, Water, Grass!" class="tile-img" />
         <span v-else>Pokemon: Fire, Water, Grass!</span>
       </NuxtLink>
+      <NuxtLink v-if="!isHidden('foodbash')" to="/classic/food-bash" class="quadrant quadrant--foodbash">
+        <img v-if="tiles.foodbash" :src="tiles.foodbash" alt="Food Bash" class="tile-img" />
+        <span v-else>Food Bash</span>
+      </NuxtLink>
+      <NuxtLink v-if="!isHidden('operationstartup')" to="/classic/operation-startup" class="quadrant quadrant--operationstartup">
+        <img v-if="tiles.operationstartup" :src="tiles.operationstartup" alt="Operation S.T.A.R.T.U.P." class="tile-img" />
+        <span v-else>Operation S.T.A.R.T.U.P.</span>
+      </NuxtLink>
+      <NuxtLink v-if="!isHidden('cloneadoodledoo')" to="/classic/clone-a-doodle-doo" class="quadrant quadrant--cloneadoodledoo">
+        <img v-if="tiles.cloneadoodledoo" :src="tiles.cloneadoodledoo" alt="Clone-A-Doodle-Doo" class="tile-img" />
+        <span v-else>Clone-A-Doodle-Doo</span>
+      </NuxtLink>
+      <NuxtLink v-if="!isHidden('ghostchaser')" to="/classic/ghost-chaser" class="quadrant quadrant--ghostchaser">
+        <img v-if="tiles.ghostchaser" :src="tiles.ghostchaser" alt="Ghost Chaser" class="tile-img" />
+        <span v-else>Ghost Chaser</span>
+      </NuxtLink>
+      <NuxtLink v-if="!isHidden('minigolf')" to="/classic/mini-golf" class="quadrant quadrant--minigolf">
+        <img v-if="tiles.minigolf" :src="tiles.minigolf" alt="Cartoon Cove Mini Golf" class="tile-img" />
+        <span v-else>Cartoon Cove Mini Golf</span>
+      </NuxtLink>
     </div>
   </div>
 </template>
@@ -104,7 +124,7 @@ const isHidden = (slot) => hidden.value.has(slot)
 // those pinned `1fr` rows had no space to divide and collapsed toward 0px -- tiles were still in
 // the DOM, just rendered at ~0 height, which looked identical to a game "not showing up". Reading
 // the var back inside the stylesheet keeps the cascade -- and the mobile override -- intact.
-const TOTAL_TILES = 16
+const TOTAL_TILES = 21
 const gridStyle = computed(() => ({
   '--total-rows': Math.ceil((TOTAL_TILES - hidden.value.size) / 2)
 }))
@@ -148,6 +168,10 @@ const gridStyle = computed(() => ({
   grid-auto-rows: 1fr;
   width: 100%;
   flex: 1;
+  /* With many games switched on the rows stop shrinking (see .quadrant's min-height) and the
+     grid scrolls instead. */
+  min-height: 0;
+  overflow-y: auto;
   gap: 6px;
   padding: 6px;
   box-sizing: border-box;
@@ -155,6 +179,7 @@ const gridStyle = computed(() => ({
 
 .quadrant {
   position: relative;
+  min-height: 64px;
   overflow: hidden;
   border: none;
   border-radius: 10px;
@@ -205,6 +230,11 @@ const gridStyle = computed(() => ({
 .quadrant--pokemonbattle { background: #2a75bb; }
 .quadrant--fruitsamurai  { background: #6d1f4a; }
 .quadrant--gtoonsclassic { background: #3a7d44; }
+.quadrant--foodbash         { background: #b06a00; }
+.quadrant--operationstartup { background: #7a1f1f; }
+.quadrant--cloneadoodledoo  { background: #4a6b12; }
+.quadrant--ghostchaser      { background: #3b2a6b; }
+.quadrant--minigolf         { background: #0f6b5c; }
 
 /* Hover is emulated on touch devices and sticks after a tap, leaving a tile permanently
    scaled and brightened. */

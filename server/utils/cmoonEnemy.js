@@ -211,6 +211,24 @@ export const RAID_DAMAGE_BONUS_MIN = 0
 export const RAID_DAMAGE_BONUS_MAX = 50
 export const RAID_DAMAGE_BONUS_DEFAULT = 0
 
+// Party-size HP/reward scaling — see CMoonEnemyMember.raidSizeScalingMinPercent's own schema
+// comment. 1-100: unlike every other raid knob above, the default (50) does NOT reproduce
+// pre-feature behavior (there was no pre-feature behavior to match — this mechanic is new), it's
+// just a reasonable starting point an admin is free to retune per boss.
+export const RAID_SIZE_SCALING_MIN_PERCENT_MIN = 1
+export const RAID_SIZE_SCALING_MIN_PERCENT_MAX = 100
+export const RAID_SIZE_SCALING_MIN_PERCENT_DEFAULT = 50
+
+// Player-selectable Easy/Medium/Hard difficulty tiers — see CMoonEnemyMember.
+// raidDifficultyTiersEnabled's own schema comment. Same 1-100 range as the size-scaling percent
+// above (and the same "stacks with it" relationship); Hard's own default of 100 DOES reproduce
+// today's only difficulty exactly, unlike Easy/Medium, which are new, retunable starting points.
+export const RAID_DIFFICULTY_PERCENT_MIN = 1
+export const RAID_DIFFICULTY_PERCENT_MAX = 100
+export const RAID_DIFFICULTY_EASY_PERCENT_DEFAULT = 50
+export const RAID_DIFFICULTY_MEDIUM_PERCENT_DEFAULT = 75
+export const RAID_DIFFICULTY_HARD_PERCENT_DEFAULT = 100
+
 // The only CMoonEnemyMember columns a battle-sound upload may target — shared between
 // cmoon-enemy-members/[id]/sound.post.js (which validates the client-sent `slot` field against
 // this set before ever touching Prisma's `data`) and the admin UI, so the two can't drift.
@@ -565,6 +583,12 @@ export function parseMemberBody(body, existing) {
   const raidTeamComboBonusDamage = field('raidTeamComboBonusDamage', false, RAID_TEAM_COMBO_BONUS_DAMAGE_DEFAULT)
   const raidDamageBonus = field('raidDamageBonus', false, RAID_DAMAGE_BONUS_DEFAULT)
   const raidMilestonesEnabled = field('raidMilestonesEnabled', true, false)
+  const raidSizeScalingEnabled = field('raidSizeScalingEnabled', true, true)
+  const raidSizeScalingMinPercent = field('raidSizeScalingMinPercent', false, RAID_SIZE_SCALING_MIN_PERCENT_DEFAULT)
+  const raidDifficultyTiersEnabled = field('raidDifficultyTiersEnabled', true, false)
+  const raidDifficultyEasyPercent = field('raidDifficultyEasyPercent', false, RAID_DIFFICULTY_EASY_PERCENT_DEFAULT)
+  const raidDifficultyMediumPercent = field('raidDifficultyMediumPercent', false, RAID_DIFFICULTY_MEDIUM_PERCENT_DEFAULT)
+  const raidDifficultyHardPercent = field('raidDifficultyHardPercent', false, RAID_DIFFICULTY_HARD_PERCENT_DEFAULT)
 
   if (!factionId) {
     return { ok: false, message: 'Faction is required' }
@@ -727,6 +751,18 @@ export function parseMemberBody(body, existing) {
     return { ok: false, message: `Raid damage bonus must be a whole number between ${RAID_DAMAGE_BONUS_MIN} and ${RAID_DAMAGE_BONUS_MAX}` }
   }
   if (raidMilestonesEnabled === null) return { ok: false, message: 'Raid milestones enabled must be true or false' }
+  if (raidSizeScalingEnabled === null) return { ok: false, message: 'Raid size scaling enabled must be true or false' }
+  if (!isValidIntInRange(raidSizeScalingMinPercent, RAID_SIZE_SCALING_MIN_PERCENT_MIN, RAID_SIZE_SCALING_MIN_PERCENT_MAX)) {
+    return { ok: false, message: `Party-size scaling minimum percent must be a whole number between ${RAID_SIZE_SCALING_MIN_PERCENT_MIN} and ${RAID_SIZE_SCALING_MIN_PERCENT_MAX}` }
+  }
+  if (raidDifficultyTiersEnabled === null) return { ok: false, message: 'Raid difficulty tiers enabled must be true or false' }
+  for (const [value, label] of [
+    [raidDifficultyEasyPercent, 'Easy'], [raidDifficultyMediumPercent, 'Medium'], [raidDifficultyHardPercent, 'Hard'],
+  ]) {
+    if (!isValidIntInRange(value, RAID_DIFFICULTY_PERCENT_MIN, RAID_DIFFICULTY_PERCENT_MAX)) {
+      return { ok: false, message: `${label} difficulty percent must be a whole number between ${RAID_DIFFICULTY_PERCENT_MIN} and ${RAID_DIFFICULTY_PERCENT_MAX}` }
+    }
+  }
 
   return {
     ok: true,
@@ -742,6 +778,8 @@ export function parseMemberBody(body, existing) {
       raidUltimateEnabled, raidUltimateEveryRounds, raidUltimateBaseDamage, raidUltimateTelegraphRounds,
       raidTeamComboEnabled, raidTeamComboMinHitters, raidTeamComboBonusDamage,
       raidDamageBonus, raidMilestonesEnabled,
+      raidSizeScalingEnabled, raidSizeScalingMinPercent,
+      raidDifficultyTiersEnabled, raidDifficultyEasyPercent, raidDifficultyMediumPercent, raidDifficultyHardPercent,
     },
   }
 }
@@ -916,6 +954,18 @@ export function pickWeightedEnemy(candidates) {
   // Floating-point rounding can in principle leave `roll` fractionally positive after the last
   // subtraction — the last candidate is the correct pick either way (its slice is what was left).
   return candidates[candidates.length - 1]
+}
+
+// Whether a given member is still locked for this viewer — the one gate both
+// server/api/cmoon/enemies.get.js (the roster list) and server/api/cmoon/enemies/[id]/drops.get.js
+// (the per-enemy drop-info modal) must agree on byte-for-byte, since a locked member's name/art/
+// drops are meant to be withheld entirely (see enemies.get.js's own header comment on why) — two
+// independently-drifting copies of this check would risk the drops endpoint leaking a member the
+// roster itself still hides. A raid boss's own gate is solo-only (see personalWinCount's own
+// comment at its enemies.get.js call site for why a shared raid win mustn't unlock it faster).
+export function isEnemyMemberLocked(member, { personalWinCount, personalSoloWinCount }) {
+  const myWinCount = member.isRaidBoss ? personalSoloWinCount : personalWinCount
+  return myWinCount < member.minPriorDefeats
 }
 
 // How many NON-raid solo battles this player has actually started within the last `windowHours`

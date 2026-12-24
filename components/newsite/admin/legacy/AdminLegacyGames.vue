@@ -2024,6 +2024,46 @@
         </section>
 
         <!-- TKO -->
+        <!-- Classic games (one tab each) -->
+        <section v-if="activeClassicGame" role="tabpanel" :aria-label="`${activeClassicGame.label} Settings`">
+          <ClassicGameSettings :key="activeClassicGame.slug" :slug="activeClassicGame.slug" @toast="showToast">
+            <div class="mt-4 bg-white border rounded-lg p-3 max-w-sm space-y-2">
+              <h3 class="text-xs font-semibold">Games page tile image</h3>
+              <div class="w-full h-24 bg-gray-100 border rounded overflow-hidden flex items-center justify-center">
+                <img
+                  v-if="gameTileImages[activeClassicGame.tileSlot]"
+                  :src="gameTileImages[activeClassicGame.tileSlot]"
+                  :alt="activeClassicGame.label"
+                  class="w-full h-full object-cover"
+                />
+                <span v-else class="text-gray-500 text-xs">No image</span>
+              </div>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,.jpg,.jpeg,.png,image/gif,.gif,image/webp,.webp"
+                @change="onGameTileFile(activeClassicGame.tileSlot, $event)"
+                class="block w-full text-xs"
+              />
+              <div class="flex items-center gap-2">
+                <button
+                  type="button"
+                  class="px-3 py-1 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+                  @click="uploadGameTile(activeClassicGame.tileSlot)"
+                  :disabled="!gameTileFiles[activeClassicGame.tileSlot] || uploadingGameTile[activeClassicGame.tileSlot]"
+                >
+                  {{ uploadingGameTile[activeClassicGame.tileSlot] ? 'Uploading…' : 'Upload' }}
+                </button>
+                <button
+                  v-if="gameTileImages[activeClassicGame.tileSlot]"
+                  type="button"
+                  class="px-3 py-1 text-xs border rounded-md hover:bg-gray-50"
+                  @click="removeGameTile(activeClassicGame.tileSlot)"
+                >Remove</button>
+              </div>
+            </div>
+          </ClassicGameSettings>
+        </section>
+
         <section v-if="activeTab === 'TKO'" role="tabpanel" aria-label="TKO Events">
           <h2 class="text-sm font-semibold mb-3">TKO Events</h2>
 
@@ -2153,6 +2193,8 @@
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue'
 import { REVEAL_TIMING_DEFAULTS, REVEAL_TIMING_LIMITS, normalizeRevealTiming } from '~/utils/ogGtoonReveal'
+import { CLASSIC_GAMES } from '~/utils/classicGames'
+import ClassicGameSettings from '~/components/newsite/admin/ClassicGameSettings.vue'
 
 const tabs = [
   { key: 'Global',       label: 'Global Settings' },
@@ -2173,7 +2215,8 @@ const tabs = [
   { key: 'OperationAsteroid', label: 'Op. A.S.T.E.R.O.I.D.' },
   { key: 'FlappyPowerpuff', label: 'Flappy Powerpuff' },
   { key: 'FruitSamurai', label: 'Fruit Samurai' },
-  { key: 'Blackjack',    label: 'ReOrbit Blackjack' }
+  { key: 'Blackjack',    label: 'ReOrbit Blackjack' },
+  ...CLASSIC_GAMES.map(g => ({ key: g.gameName, label: g.label }))
 ]
 const activeTab = ref('Global')
 async function switchTab(k) {
@@ -3375,12 +3418,20 @@ const gameTileSlots = [
   { slot: 'blackjack',     label: 'ReOrbit Blackjack',      column: 'gameTileBlackjackImagePath' },
   { slot: 'edrps',         label: 'Ed, Edd n Eddy RPS',     column: 'gameTileEdrpsImagePath' },
   { slot: 'pokemonbattle', label: 'Pokemon: Fire, Water, Grass!', column: 'gameTilePokemonbattleImagePath' },
-  { slot: 'gtoonsclassic', label: 'gToons (Original)',     column: 'gameTileGtoonsclassicImagePath' }
+  { slot: 'gtoonsclassic', label: 'gToons (Original)',     column: 'gameTileGtoonsclassicImagePath' },
+  ...CLASSIC_GAMES.map(g => ({ slot: g.tileSlot, label: g.label, column: g.tileColumn }))
 ]
 const fromSlots = (value) => Object.fromEntries(gameTileSlots.map(t => [t.slot, value]))
 const gameTileImages = ref(fromSlots(''))
 const gameTileFiles  = ref(fromSlots(null))
 const uploadingGameTile = ref(fromSlots(false))
+
+const activeClassicGame = computed(() => CLASSIC_GAMES.find(g => g.gameName === activeTab.value) || null)
+
+function showToast(message, type) {
+  toastMessage.value = message
+  toastType.value = type
+}
 
 function onGameTileFile(slot, e) {
   gameTileFiles.value[slot] = e.target.files?.[0] || null

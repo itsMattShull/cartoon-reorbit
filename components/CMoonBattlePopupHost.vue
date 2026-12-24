@@ -57,6 +57,15 @@
             Make this a private, invite-only raid (not listed in the Raid Boss Lobby — share its link instead)
           </label>
 
+          <div v-if="enemy?.isRaidBoss && enemy?.raidDifficultyTiersEnabled" class="cbp-difficulty-picker">
+            <label class="cbp-special-attack-label" for="cbp-difficulty">Difficulty (whole lobby fights this tier)</label>
+            <select id="cbp-difficulty" class="cbp-select" v-model="selectedDifficulty">
+              <option value="EASY">Easy</option>
+              <option value="MEDIUM">Medium</option>
+              <option value="HARD">Hard</option>
+            </select>
+          </div>
+
           <!-- Special attack picker — sets the same account-wide User.chosenSpecialAttackId as
                Settings' own picker, just surfaced here right before the fight starts. Plain REST
                call is sufficient on THIS screen (unlike the raid lobby's own picker, which needs a
@@ -237,6 +246,13 @@ const {
 // over to this one.
 const isPrivateRaid = ref(false)
 watch(() => enemy.value?.id, () => { isPrivateRaid.value = false })
+
+// Easy/Medium/Hard picker (see CMoonEnemyMember.raidDifficultyTiersEnabled's own schema comment)
+// — only shown/meaningful for a raid boss that opted in; defaults to Hard (same "stale/missing
+// pick resolves to the hardest tier" rule the server itself falls back to) and resets on every
+// fresh offer just like isPrivateRaid above.
+const selectedDifficulty = ref('HARD')
+watch(() => enemy.value?.id, () => { selectedDifficulty.value = 'HARD' })
 
 // Special attack picker (OFFER screen only — see the template's own comment) — same options list
 // server/api/cmoon/special-attacks.get.js serves to the Settings page's own picker, fetched once
@@ -696,7 +712,10 @@ async function onFight() {
     const raidSocket = useCMoonRaidSocket()
     raidSocket.lastError.value = ''
     raidSocket.raidState.value = null // clear any stale raid from a previous visit before watching
-    raidSocket.startRaid(enemy.value.id, { isPrivate: isPrivateRaid.value })
+    raidSocket.startRaid(enemy.value.id, {
+      isPrivate: isPrivateRaid.value,
+      difficultyTier: enemy.value.raidDifficultyTiersEnabled ? selectedDifficulty.value : null,
+    })
     decline() // the raid page takes over from here
     const router = useRouter()
     const stopWatching = watch([raidSocket.raidState, raidSocket.lastError], ([state, err]) => {

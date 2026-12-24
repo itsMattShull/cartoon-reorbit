@@ -17,6 +17,7 @@
 //     an attacker-chosen key there would let them freeze price aggregation or
 //     disable another user's rate limit.
 import { Prisma } from '@prisma/client'
+import { POKEMON_SERIES_ALIASES } from '../../utils/pokemonSeriesAliases.js'
 
 // Matches the app's existing flag convention (server/api/auctions/all.get.js).
 export function isTruthy(value) {
@@ -31,13 +32,6 @@ export function firstQueryValue(query, key) {
   const value = Array.isArray(raw) ? raw[0] : raw
   return typeof value === 'string' ? value : undefined
 }
-
-// `Ctoon.series` is nullable free text — the admin form is an <input> with a
-// suggestion-only <datalist> (pages/admin/addCtoon.vue), and bulk edit writes it
-// untrimmed (server/api/admin/ctoons/bulk-edit.post.js). Real rows therefore
-// carry casing and whitespace drift, so match on a normalized alias list rather
-// than `series = 'Pokemon'`.
-export const POKEMON_SERIES_ALIASES = Object.freeze(['pokemon', 'pokémon'])
 
 // cToons with a very high totalMinted show up disproportionately in cZone
 // searches (mass-produced, low-value) — players asked to filter them out of

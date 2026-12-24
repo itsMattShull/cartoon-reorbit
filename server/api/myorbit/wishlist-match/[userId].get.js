@@ -1,7 +1,7 @@
 // Live, low-stakes "psst, they have something on your wishlist" hint for a nearby MyOrbit
 // avatar — not a trade offer or an oracle into the other player's own wishlist (compare
 // server/api/ctoon/[id]/wishlisted-by.get.js's own comment on why that endpoint returns
-// usernames only, never points): this is the reverse direction, "how many things THEY currently
+// no WishlistItem ids): this is the reverse direction, "how many things THEY currently
 // own does MY OWN wishlist want," and returns only a count, nothing identifying which cToons.
 //
 // Reuses the same lock/pending-trade exclusion logic every other "can this copy actually be

@@ -8,6 +8,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { prisma as db } from '@/server/prisma'
+import { CLASSIC_GAMES } from '@/utils/classicGames'
 import { MAX_IMAGE_BYTES, sniffImageType, assertInside } from '@/server/utils/imageUploadValidation'
 import { logAdminChange } from '@/server/utils/adminChangeLog'
 
@@ -47,7 +48,8 @@ const SLOT_FIELD = {
   edrps:        'gameTileEdrpsImagePath',
   fruitsamurai: 'gameTileFruitsamuraiImagePath',
   pokemonbattle: 'gameTilePokemonbattleImagePath',
-  gtoonsclassic: 'gameTileGtoonsclassicImagePath'
+  gtoonsclassic: 'gameTileGtoonsclassicImagePath',
+  ...Object.fromEntries(CLASSIC_GAMES.map(g => [g.tileSlot, g.tileColumn]))
 }
 
 export default defineEventHandler(async (event) => {

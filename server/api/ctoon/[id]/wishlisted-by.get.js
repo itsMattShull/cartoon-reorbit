@@ -7,11 +7,11 @@
 // table — no CZone.layoutData JSON scan needed, a straight indexed query suffices (see
 // WishlistItem.@@index([ctoonId])'s own schema comment).
 //
-// Returns usernames only, never a WishlistItem id or offeredPoints — a viewer has no business
-// knowing another player's offered-points figure before that player chooses to show it
-// themselves (e.g. via their own public wishlist page), and nothing here needs it: the
-// "initiate a trade" action on the client is just a plain link into the trade room with that
-// username pre-selected, not an instant accept of their wishlist's own offer.
+// Returns each player's username and offeredPoints, never a WishlistItem id. The offer is the same
+// figure any logged-in player can already see on that player's own wishlist
+// (server/api/wishlist/users/[username].get.js); showing it here saves opening each one in turn.
+// The "initiate a trade" action on the client is still just a plain link into the trade room with
+// that username pre-selected, not an instant accept of their wishlist's own offer.
 import { defineEventHandler, createError, getRequestHeader } from 'h3'
 import { prisma } from '@/server/prisma'
 
@@ -45,11 +45,14 @@ export default defineEventHandler(async (event) => {
     where: { ctoonId: ctoon.id },
     orderBy: { user: { username: 'asc' } },
     take: MAX_RESULTS + 1,
-    select: { user: { select: { username: true } } },
+    select: { offeredPoints: true, user: { select: { username: true } } },
   })
 
   const hasMore = rows.length > MAX_RESULTS
-  const items = (hasMore ? rows.slice(0, MAX_RESULTS) : rows).map(r => ({ username: r.user.username }))
+  const items = (hasMore ? rows.slice(0, MAX_RESULTS) : rows).map(r => ({
+    username: r.user.username,
+    offeredPoints: r.offeredPoints,
+  }))
 
   return { items, hasMore }
 })

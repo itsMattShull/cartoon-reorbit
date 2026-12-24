@@ -4,6 +4,9 @@ import { prisma } from '@/server/prisma'
 import { encodeUserCtoonId } from '@/server/utils/userCtoonToken'
 import { isLockedCopy, isUnavailableToOthers } from '@/server/utils/lockRules'
 import { ogGtoonDisplay } from '~/server/utils/ogGtoonDisplay'
+import { isTruthy } from '@/server/utils/economyFilters'
+import { ensureEconomyDataFresh } from '@/server/utils/economyFreshness'
+import { getDailyReferenceValues, pickBestEstimatedValue } from '@/server/utils/collectionWorth'
 
 export default defineEventHandler(async (event) => {
   const requesterId = event.context.userId
@@ -12,7 +15,11 @@ export default defineEventHandler(async (event) => {
   }
 
   const { username } = event.context.params
-  const { filter, excludeTradeOfferId } = getQuery(event)
+  const { filter, excludeTradeOfferId, includeValue } = getQuery(event)
+  // Opt-in: only the cZone builder's "sort by value" needs this, and it costs an extra
+  // freshness check plus a CtoonPriceDaily query — keeping it gated means the other three
+  // callers of this endpoint (Trade.vue's own/partner collection views) see no extra cost.
+  const wantsValue = isTruthy(includeValue)
 
   // When building a counter to an offer, that offer's cToons are exactly the
   // ones being re-proposed, so they must not come back flagged inPendingTrade —
@@ -53,9 +60,14 @@ export default defineEventHandler(async (event) => {
   // De-duplicated: a user owning many copies of the same cToon would otherwise
   // send an IN-list the size of their whole collection, most of it repeats.
   const ids = [...new Set(userWithCtoons.ctoons.map(uc => uc.ctoonId))]
-  const holidayRows = ids.length
-    ? await prisma.holidayEventItem.findMany({ where: { ctoonId: { in: ids } }, select: { ctoonId: true } })
-    : []
+  const [holidayRows, valueRefs] = await Promise.all([
+    ids.length
+      ? prisma.holidayEventItem.findMany({ where: { ctoonId: { in: ids } }, select: { ctoonId: true } })
+      : [],
+    wantsValue && ids.length
+      ? ensureEconomyDataFresh().then(() => getDailyReferenceValues(ids))
+      : { auction: new Map(), trade: new Map() }
+  ])
   const holidaySet = new Set(holidayRows.map(r => r.ctoonId))
 
   const pendingTradeRows = userCtoonIds.length
@@ -135,6 +147,13 @@ export default defineEventHandler(async (event) => {
     isGtoon: uc.ctoon.isGtoon,
     cost: uc.ctoon.cost,
     power: uc.ctoon.power,
+    // Falls back to createdAt the same way the Economy page's release sort does (see
+    // BROWSE_SORTS.releaseDesc/Asc in server/utils/economyFilters.js) — a cToon predating this
+    // field's introduction has no releaseDate, but it still has a real, meaningful creation order.
+    releaseDate: uc.ctoon.releaseDate ?? uc.ctoon.createdAt,
+    ...(wantsValue
+      ? { estimatedValue: pickBestEstimatedValue(uc.ctoonId, valueRefs.auction, valueRefs.trade, uc.ctoon.price, uc.ctoon.lastAuctionSoldPrice) }
+      : {}),
     mintNumber: uc.mintNumber,
     quantity: effectiveQuantity,
     isFirstEdition: uc.isFirstEdition,
