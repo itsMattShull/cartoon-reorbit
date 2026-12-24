@@ -6,15 +6,25 @@ import {
   CLASSIC_GAMES, classicGameBySlug, defaultRewards, normalizeRewards, validateRewards, milestonesFor
 } from '../utils/classicGames.js'
 import { isGameRoute } from '../utils/gameRoutePrefixes.js'
+import { createClassicGameWatcher } from '../utils/classicGameWatchers.js'
+import { guardBuiltins } from '../utils/classicGameHost.js'
 
 const file = name => new URL(`../public/classic-games/${name}`, import.meta.url)
 const keys = (slug, rewards) => milestonesFor(slug, rewards).map(m => m.key)
 
-test('every classic game has its file, loads the bridge and has valid defaults', () => {
+// Runs a converted script far enough to register itself, without starting the game.
+function registered(slug) {
+  const window = {}
+  new Function('window', readFileSync(file(`${slug}.js`), 'utf8'))(window)
+  return window.reorbitClassicGames[slug]
+}
+
+test('every classic game has its script, data and valid defaults', () => {
   assert.equal(CLASSIC_GAMES.length, 5)
   for (const { slug } of CLASSIC_GAMES) {
-    assert.ok(existsSync(file(`${slug}.html`)), slug)
-    assert.ok(readFileSync(file(`${slug}.html`), 'utf8').includes(`<script src="reorbit-bridge.js" data-game="${slug}">`), slug)
+    const game = registered(slug)
+    assert.equal(typeof game.start, 'function', slug)
+    for (const id of game.data) assert.doesNotThrow(() => JSON.parse(readFileSync(file(`${slug}/${id}.json`), 'utf8')), `${slug}/${id}`)
     assert.deepEqual(validateRewards(slug, defaultRewards(slug)).value, defaultRewards(slug), slug)
     assert.ok(isGameRoute(`/classic/${slug}`), slug)
   }
@@ -58,4 +68,84 @@ test('stored rewards are sorted, and anything unusable falls back to the default
   assert.deepEqual(normalizeRewards('ghost-chaser', ghost).survive.map(r => r.seconds), [30, 60])
   assert.deepEqual(normalizeRewards('ghost-chaser', null), defaultRewards('ghost-chaser'))
   assert.deepEqual(normalizeRewards('ghost-chaser', { junk: true }), defaultRewards('ghost-chaser'))
+})
+
+// Each watcher against a stand-in for the game's own state.
+function watch(slug, game) {
+  const sent = []
+  const check = createClassicGameWatcher(slug, game, event => sent.push(event))
+  return { sent, check, take: () => sent.splice(0).map(e => e.key || (e.seconds ? `${e.seconds}s` : e.type)) }
+}
+
+test('food bash reports a fight start and its win once each', () => {
+  const game = { ROOT: { $f: 7 } }
+  const { check, take } = watch('food-bash', game)
+  check()
+  game.ROOT.$f = 9
+  check()
+  check()
+  assert.deepEqual(take(), ['run-start'])
+  game.ROOT.$f = 14
+  check()
+  check()
+  assert.deepEqual(take(), ['fight-1'])
+})
+
+test('operation startup reports each mission flag once', () => {
+  const game = { ROOT: {}, LV: [] }
+  const { check, take } = watch('operation-startup', game)
+  game.LV[5] = {}
+  check()
+  game.ROOT.level2_flag = 1
+  check()
+  check()
+  assert.deepEqual(take(), ['run-start', 'mission-2'])
+})
+
+test('clone-a-doodle-doo pays a cleared level and not a lost one', () => {
+  const board = { _levelcounter: 1, _outcome: '', endlevel(outcome) { this._outcome = outcome; this._levelcounter++ } }
+  const { check, take } = watch('clone-a-doodle-doo', { ROOT: { mygameboard: board } })
+  check()
+  board.endlevel('win')
+  board.endlevel('lose')
+  assert.deepEqual(take(), ['run-start', 'level-1'])
+})
+
+test('ghost chaser counts seconds, a catch and a fresh chase', () => {
+  const car = { pstarttimer: 0 }
+  const game = { ROOT: { game_mc: { ghostcar_mc: car } }, G: {} }
+  const { check, take } = watch('ghost-chaser', game)
+  check()
+  car.pstarttimer = 48
+  check()
+  game.G.gend = 'caught'
+  check()
+  check()
+  assert.deepEqual(take(), ['run-start', '2s', 'catch'])
+  delete game.G.gend
+  car.pstarttimer = 0
+  check()
+  assert.deepEqual(take(), ['run-start'])
+})
+
+test('mini golf reports a finished one-player round only', () => {
+  const player = { _score: Array(9).fill(3), _totalscore: 27 }
+  const solo = { $f: 46, mygameboard: { _players: [player] } }
+  const one = watch('mini-golf', { ROOT: solo })
+  one.check()
+  one.check()
+  assert.deepEqual(one.sent, [{ type: 'run-start' }, { type: 'milestone', key: 'finish', strokes: 27 }])
+  const two = watch('mini-golf', { ROOT: { $f: 46, mygameboard: { _players: [player, player] } } })
+  two.check()
+  assert.deepEqual(two.take(), ['run-start'])
+})
+
+test('methods a game adds to the built-ins are removed when it closes', () => {
+  const restore = guardBuiltins()
+  Object.defineProperty(String.prototype, 'charat', { value: String.prototype.charAt, configurable: true })
+  Object.prototype.addedByAGame = 1
+  restore()
+  assert.equal('charat' in String.prototype, false)
+  assert.equal('addedByAGame' in {}, false)
+  assert.equal('abc'.charAt(1), 'b')
 })

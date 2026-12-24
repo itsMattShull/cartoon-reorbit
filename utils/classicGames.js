@@ -1,7 +1,8 @@
 // utils/classicGames.js
 //
-// The five "classic" HTML games served from public/classic-games/. Shared by the server (what a
-// milestone is worth), the admin tabs (what can be edited) and the player page.
+// The five "classic" games (public/classic-games/, run by components/newsite/ClassicGame.vue).
+// Shared by the server (what a milestone is worth), the admin tabs (what can be edited) and the
+// player page.
 //
 // The games run entirely in the browser, so a finished level cannot be verified the way the other
 // arcade games replay a move log. What the server does enforce: each milestone pays once per

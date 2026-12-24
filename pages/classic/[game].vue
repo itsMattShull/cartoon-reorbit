@@ -32,14 +32,13 @@
       </div>
       <p v-if="info.note" class="classic-note">{{ info.note }}</p>
 
-      <iframe
-        ref="frame"
-        class="classic-frame"
-        :src="`/classic-games/${game.slug}.html`"
-        :title="info.label"
-        allow="autoplay; fullscreen"
-        allowfullscreen
-      ></iframe>
+      <div class="classic-game">
+        <p v-if="gameFailed" class="classic-message">
+          <span>Couldn't start the game.</span>
+          <button type="button" class="classic-retry" @click="retryGame">Try again</button>
+        </p>
+        <ClassicGame v-else :key="attempt" :slug="game.slug" @progress="onProgress" @failed="gameFailed = true" />
+      </div>
     </template>
 
     <p v-if="toast" class="classic-toast" role="status">{{ toast }}</p>
@@ -49,6 +48,7 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { classicGameBySlug } from '@/utils/classicGames'
+import ClassicGame from '@/components/newsite/ClassicGame.vue'
 
 definePageMeta({
   layout: 'newsite-template',
@@ -74,7 +74,8 @@ const info = computed(() => ({ label: game.label, note: NOTES[game.slug] || '' }
 useHead({ title: game.label })
 
 const api = `/api/game/classic/${game.slug}`
-const frame = ref(null)
+const gameFailed = ref(false)
+const attempt = ref(0)
 const status = ref(null)
 const loadFailed = ref(false)
 const toast = ref('')
@@ -153,10 +154,12 @@ function reach(key, strokes) {
   claim(run, key, strokes)
 }
 
-function onMessage(event) {
-  if (event.origin !== window.location.origin || event.source !== frame.value?.contentWindow) return
-  const data = event.data
-  if (data?.source !== 'reorbit-classic' || data.game !== game.slug) return
+function retryGame() {
+  gameFailed.value = false
+  attempt.value++
+}
+
+function onProgress(data) {
   const milestones = status.value?.milestones || []
 
   if (data.type === 'run-start') {
@@ -175,13 +178,9 @@ function onMessage(event) {
   }
 }
 
-onMounted(() => {
-  window.addEventListener('message', onMessage)
-  refresh()
-})
+onMounted(refresh)
 
 onBeforeUnmount(() => {
-  window.removeEventListener('message', onMessage)
   clearTimeout(toastTimer)
   for (const timer of retryTimers) clearTimeout(timer)
 })
@@ -253,13 +252,17 @@ onBeforeUnmount(() => {
   color: #0b2a00;
 }
 
-.classic-frame {
+/* The game fills this box; components/newsite/ClassicGame.vue lays itself out to its size. */
+.classic-game {
+  position: relative;
   flex: 1;
   min-height: 0;
   width: 100%;
-  border: 0;
-  border-radius: 8px;
-  background: #000;
+}
+
+.classic-game .classic-message {
+  height: 100%;
+  margin: 0;
 }
 
 .classic-message {
@@ -293,7 +296,7 @@ onBeforeUnmount(() => {
 @media (max-width: 768px) {
   /* The layout lets the page grow on mobile, so the game needs a height of its own. */
   .classic-wrap { height: auto; }
-  .classic-frame { flex: none; height: 75svh; }
+  .classic-game { flex: none; height: 75svh; }
   .classic-toast { white-space: normal; text-align: center; width: max-content; max-width: 90%; }
 }
 </style>
