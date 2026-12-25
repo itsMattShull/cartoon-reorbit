@@ -114,6 +114,26 @@ const watchers = {
         send({ type: 'milestone', key: 'finish', strokes: Number(player._totalscore) })
       }
     }
+  },
+
+  // Fights against the computer only: ROOT.match is null in two-player and online fights. Opponents are numbered
+  // in the order the game unlocks them.
+  'teen-titans-battle-blitz': (game, send) => {
+    let fight = null
+    let won = false
+    return () => {
+      const match = game.ROOT.match
+      if (!match) return
+      if (match.fight !== fight) {
+        fight = match.fight
+        won = false
+        send({ type: 'run-start' })
+      }
+      if (match.won && !won) {
+        won = true
+        send({ type: 'milestone', key: `opponent-${match.opponent}` })
+      }
+    }
   }
 }
 
