@@ -113,6 +113,26 @@
             <p v-if="raidSocket.lastError.value" class="text-sm text-red-600">{{ raidSocket.lastError.value }}</p>
           </div>
 
+          <!-- Quick chat — admin-configured canned lines (see cmoonraid:quickChat's own comment in
+               cmoonRaidSocket.js) any current participant can fire to the whole raid room, lobby OR
+               live battle alike (hence placed here, common to both branches below, rather than
+               duplicated in each). One compact dropdown, same shape/footprint as the special-attack
+               picker — selecting an option sends it immediately and resets to the placeholder, so
+               this never grows the page or needs its own scrolling. The fading bubbles themselves
+               render in CMoonQuickChatHost (mounted at the layout root — see that component's own
+               comment for why), never inline here. Disabled for the 2s client-side mirror of the
+               server's own per-player cooldown, purely cosmetic (the server enforces the real one)
+               so a tap during the window doesn't look like it silently did nothing. -->
+          <div v-if="hasJoined && raid.status !== 'RESOLVED' && quickChatOptions.length" class="cr-quickchat-bar">
+            <select
+              class="cr-select" :disabled="quickChatCooldownUntil > nowTick"
+              @change="onSendQuickChat($event.target.value); $event.target.value = ''"
+            >
+              <option value="">{{ quickChatCooldownUntil > nowTick ? `💬 Quick chat (${quickChatCooldownSecondsLeft}s)` : '💬 Quick chat…' }}</option>
+              <option v-for="m in quickChatOptions" :key="m.id" :value="m.id">{{ m.text }}</option>
+            </select>
+          </div>
+
           <!-- ── FORMING: roster + join countdown + lobby controls ───────────── -->
           <div v-if="raid.status === 'FORMING'" class="space-y-2">
             <p class="text-sm text-gray-600">
@@ -541,6 +561,30 @@ onMounted(async () => {
     specialAttackOptions.value = Array.isArray(data?.attacks) ? data.attacks : []
   } catch {}
 })
+
+// Quick chat (see cmoonraid:quickChat's own comment in cmoonRaidSocket.js) — same "fetch the
+// admin-configured options list once" shape as specialAttackOptions just above. The fading
+// bubbles themselves render in the globally-mounted CMoonQuickChatHost, not here; this page only
+// owns the picker and its own client-side cooldown mirror.
+const quickChatOptions = ref([])
+onMounted(async () => {
+  try {
+    const data = await $fetch('/api/cmoon/quick-chat-messages', { credentials: 'include' })
+    quickChatOptions.value = Array.isArray(data?.messages) ? data.messages : []
+  } catch {}
+})
+// Purely cosmetic client-side mirror of the server's own 2s cooldown (cmoonraid:quickChat enforces
+// the real one) — ticked off the same 250ms interval as joinCountdown/roundCountdown above rather
+// than a dedicated timer (see onMounted's own countdownTimer).
+const QUICK_CHAT_COOLDOWN_MS = 2000
+const nowTick = ref(Date.now())
+const quickChatCooldownUntil = ref(0)
+const quickChatCooldownSecondsLeft = computed(() => Math.max(0, Math.ceil((quickChatCooldownUntil.value - nowTick.value) / 1000)))
+function onSendQuickChat(messageId) {
+  if (!messageId || quickChatCooldownUntil.value > nowTick.value) return
+  raidSocket.sendQuickChat(raidId.value, messageId)
+  quickChatCooldownUntil.value = Date.now() + QUICK_CHAT_COOLDOWN_MS
+}
 const selectedSpecialAttackDescription = computed(() => {
   const id = user.value?.chosenSpecialAttackId
   if (!id) return ''
@@ -1063,7 +1107,7 @@ watch(() => raid.value?.status, (status) => {
 
 onMounted(() => {
   raidSocket.getState(raidId.value)
-  countdownTimer = setInterval(() => { tickCountdown(); tickSecondsSinceStart() }, 250)
+  countdownTimer = setInterval(() => { tickCountdown(); tickSecondsSinceStart(); nowTick.value = Date.now() }, 250)
   roundCountdownTimer = setInterval(tickRoundCountdown, 250)
 })
 onUnmounted(() => {
@@ -1539,6 +1583,10 @@ onUnmounted(() => {
   font-size: 11.5px; font-weight: 600; color: #92400e; background: rgba(245, 158, 11, 0.15);
   border: 1px solid rgba(245, 158, 11, 0.4); border-radius: 6px; padding: 6px 9px; margin: 2px 0 0;
 }
+
+/* ── Quick chat picker (FORMING + IN_PROGRESS) — one line, no extra height beyond the <select>
+   itself, same .cr-select look as the special-attack picker above. */
+.cr-quickchat-bar .cr-select { width: 100%; }
 
 /* ── "Hide allies" roster collapse (see visibleParticipants' own comment) ───────────────── */
 .cr-hide-allies-toggle { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #374151; cursor: pointer; margin-bottom: 4px; }

@@ -24,6 +24,12 @@ const lobbyClockOffsetMs = ref(0)
 // same "latest wins" shape as useMyOrbitSocket.js's own lastEmoteEvent. Cleared by dismissInvite()
 // once the viewer has acted on it (joined or dismissed) so a stale invite can't pop up again.
 const incomingInvite = ref(null)
+// Quick-chat feed (see cmoonraid:quickChat's own comment in cmoonRaidSocket.js) — an append-only
+// list rather than "latest wins" like lastKicked above, since two different players can each fire
+// one in the same instant and the page needs to show both fading bubbles, not just the second.
+// Trimmed to the most recent 20 so a long-running raid's array doesn't grow unbounded; the page
+// itself is responsible for its own 5s fade timers, keyed off each entry's own `id`.
+const quickChatEvents = ref([])
 let lobbySubscribers = 0
 let socket
 
@@ -113,6 +119,10 @@ export function useCMoonRaidSocket() {
     socket.on('cmoonraid:invite', (payload) => {
       if (payload?.raidId) incomingInvite.value = payload
     })
+    socket.on('cmoonraid:quickChat', (payload) => {
+      if (!payload?.id) return
+      quickChatEvents.value = [...quickChatEvents.value, payload].slice(-20)
+    })
   }
 
   function startRaid(enemyMemberId, { isPrivate = false, difficultyTier = null } = {}) {
@@ -163,6 +173,13 @@ export function useCMoonRaidSocket() {
     lastError.value = ''
     socket.emit('cmoonraid:cancelRaid', { raidId })
   }
+  // Any current participant, FORMING or IN_PROGRESS alike — fires one admin-configured
+  // quick-chat line to the whole raid room. The 2s cooldown is enforced server-side
+  // (cmoonraid:quickChat's own comment in cmoonRaidSocket.js); this emit is fire-and-forget,
+  // same as voteSpeedUp above, so a bypassed cooldown just gets silently dropped server-side.
+  function sendQuickChat(raidId, messageId) {
+    socket.emit('cmoonraid:quickChat', { raidId, messageId })
+  }
 
   // Ref-counted so two open lobby views don't unsubscribe each other.
   function subscribeLobby() {
@@ -182,8 +199,9 @@ export function useCMoonRaidSocket() {
 
   return {
     socket, raidState, lastRound, lastKicked, lastError, isConnected, currentRaidId,
-    lobbyRaids, lobbyLoaded, lobbyViewer, lobbyClockOffsetMs, incomingInvite,
+    lobbyRaids, lobbyLoaded, lobbyViewer, lobbyClockOffsetMs, incomingInvite, quickChatEvents,
     startRaid, joinRaid, leaveRaid, getState, submitAction, subscribeLobby, unsubscribeLobby,
     toggleKeepOpen, forceStartRaid, voteSpeedUp, cancelRaid, dismissInvite, setSpecialAttack,
+    sendQuickChat,
   }
 }

@@ -141,6 +141,7 @@ export const ADMIN_API_SEGMENT_PERMS = {
   'cmoon-seasons': ['manageNavigation'],
   'cmoon-settings': ['cMoon', 'cMoonEnemies', 'cMoonRiddles', 'cMoonHunts'],
   'cmoon-special-attacks': ['cMoon', 'cMoonEnemies'],
+  'cmoon-quick-chat-messages': ['cMoon', 'cMoonEnemies'],
   'cmoon-elements': ['cMoon', 'cMoonEnemies'],
   'cmoon-element-matchups': ['cMoon', 'cMoonEnemies'],
   cmoons: ['manageUsers', 'cMoon', 'cMoonEnemies', 'achievements'],
