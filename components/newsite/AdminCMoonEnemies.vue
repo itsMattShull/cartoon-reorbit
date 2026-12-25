@@ -109,51 +109,86 @@
           same way). The same attack can be assigned to several cMoons/factions at once.
         </p>
         <div class="space-y-2">
-          <div v-for="a in specialAttacks" :key="a.id" class="bg-white rounded border overflow-hidden">
-            <div class="p-3 flex items-center gap-3 flex-wrap cursor-pointer" @click="toggleSpecialAttackExpanded(a.id)">
-              <span
-                class="text-gray-400 transition-transform flex-shrink-0 inline-block"
-                :class="expandedSpecialAttackId === a.id ? 'rotate-90' : ''"
-              >▸</span>
+          <select v-model="selectedSpecialAttackViewId" class="w-full border rounded px-2 py-1.5">
+            <option value="">{{ specialAttacks.length ? 'Select a special attack to view/edit…' : 'No special attacks yet' }}</option>
+            <option v-for="a in specialAttacks" :key="a.id" :value="a.id">{{ a.name }}</option>
+          </select>
+
+          <div v-if="selectedSpecialAttackView" class="bg-white rounded border p-3 space-y-1">
+            <div class="flex items-center gap-3 flex-wrap">
               <div class="min-w-0 flex-1">
-                <div class="font-semibold break-words">{{ a.name }}</div>
+                <div class="font-semibold break-words">{{ selectedSpecialAttackView.name }}</div>
                 <div class="text-[11px] text-gray-600">
-                  {{ SPECIAL_ATTACK_EFFECT_LABELS[a.effectType] }} ({{ a.amount }})
-                  <span v-if="a.cmoonUsageCount || a.enemyFactionUsageCount">
-                    · used by {{ a.cmoonUsageCount }} cMoon(s), {{ a.enemyFactionUsageCount }} faction(s)
+                  {{ SPECIAL_ATTACK_EFFECT_LABELS[selectedSpecialAttackView.effectType] }} ({{ selectedSpecialAttackView.amount }})
+                  <span v-if="selectedSpecialAttackView.cmoonUsageCount || selectedSpecialAttackView.enemyFactionUsageCount">
+                    · used by {{ selectedSpecialAttackView.cmoonUsageCount }} cMoon(s), {{ selectedSpecialAttackView.enemyFactionUsageCount }} faction(s)
                   </span>
                 </div>
               </div>
-              <div class="flex items-center gap-3 flex-shrink-0" @click.stop>
-                <button type="button" class="text-indigo-600 hover:underline" @click="startEditSpecialAttack(a)">Edit</button>
+              <div class="flex items-center gap-3 flex-shrink-0">
+                <button type="button" class="text-indigo-600 hover:underline" @click="startEditSpecialAttack(selectedSpecialAttackView)">Edit</button>
                 <button
                   type="button" class="text-red-600 hover:underline disabled:opacity-40 disabled:cursor-not-allowed"
-                  :disabled="(a.cmoonUsageCount > 0 || a.enemyFactionUsageCount > 0) || deletingSpecialAttackId === a.id"
-                  :title="(a.cmoonUsageCount > 0 || a.enemyFactionUsageCount > 0) ? 'Reassign every cMoon/faction using it first' : ''"
-                  @click="removeSpecialAttack(a)"
-                >{{ deletingSpecialAttackId === a.id ? 'Deleting…' : 'Delete' }}</button>
+                  :disabled="(selectedSpecialAttackView.cmoonUsageCount > 0 || selectedSpecialAttackView.enemyFactionUsageCount > 0) || deletingSpecialAttackId === selectedSpecialAttackView.id"
+                  :title="(selectedSpecialAttackView.cmoonUsageCount > 0 || selectedSpecialAttackView.enemyFactionUsageCount > 0) ? 'Reassign every cMoon/faction using it first' : ''"
+                  @click="removeSpecialAttack(selectedSpecialAttackView)"
+                >{{ deletingSpecialAttackId === selectedSpecialAttackView.id ? 'Deleting…' : 'Delete' }}</button>
               </div>
             </div>
 
-            <div v-if="expandedSpecialAttackId === a.id" class="border-t bg-gray-50 p-3 text-[11px] text-gray-700 space-y-1">
-              <p v-if="a.description" class="break-words">{{ a.description }}</p>
+            <div class="border-t pt-2 text-[11px] text-gray-700 space-y-1">
+              <p v-if="selectedSpecialAttackView.description" class="break-words">{{ selectedSpecialAttackView.description }}</p>
               <p v-else class="text-gray-500">No description set.</p>
               <p class="break-words">
-                <span v-if="a.effectType === 'REFLECT_DAMAGE'">Reflects {{ a.reflectPercent }}% of the damage back.</span>
-                <span v-if="a.effectType === 'SIPHON_HEALTH'">Heals the caster {{ a.siphonPercent }}% of the damage dealt.</span>
-                <span v-if="a.effectType === 'POISON_OPPONENT'">Lasts {{ a.poisonDurationRounds }} round(s).</span>
-                <span v-if="a.effectType === 'CLEANSE_SELF' && a.cleanseAlsoHeals">Also heals {{ a.amount }} HP.</span>
-                <span v-if="(a.effectType === 'HEAL_SELF' || a.effectType === 'SIPHON_HEALTH' || a.effectType === 'CLEANSE_SELF') && a.healsAllies">Heals the whole party in raids.</span>
-                <span v-if="a.effectType === 'REVIVE_ALLY'">{{ a.healsAllies ? 'Revives EVERY knocked-out ally' : 'Revives one random knocked-out ally' }} with {{ a.amount }} HP.</span>
-                Needs {{ a.requiredHitStreak }} hit streak.
-                <span v-if="a.accuracyPercent < 100">{{ a.accuracyPercent }}% accuracy.</span>
-                <span v-if="a.playerChoice">Player choice.</span>
+                <span v-if="selectedSpecialAttackView.effectType === 'REFLECT_DAMAGE'">Reflects {{ selectedSpecialAttackView.reflectPercent }}% of the damage back.</span>
+                <span v-if="selectedSpecialAttackView.effectType === 'SIPHON_HEALTH'">Heals the caster {{ selectedSpecialAttackView.siphonPercent }}% of the damage dealt.</span>
+                <span v-if="selectedSpecialAttackView.effectType === 'POISON_OPPONENT'">Lasts {{ selectedSpecialAttackView.poisonDurationRounds }} round(s).</span>
+                <span v-if="selectedSpecialAttackView.effectType === 'CLEANSE_SELF' && selectedSpecialAttackView.cleanseAlsoHeals">Also heals {{ selectedSpecialAttackView.amount }} HP.</span>
+                <span v-if="(selectedSpecialAttackView.effectType === 'HEAL_SELF' || selectedSpecialAttackView.effectType === 'SIPHON_HEALTH' || selectedSpecialAttackView.effectType === 'CLEANSE_SELF') && selectedSpecialAttackView.healsAllies">Heals the whole party in raids.</span>
+                <span v-if="selectedSpecialAttackView.effectType === 'REVIVE_ALLY'">{{ selectedSpecialAttackView.healsAllies ? 'Revives EVERY knocked-out ally' : 'Revives one random knocked-out ally' }} with {{ selectedSpecialAttackView.amount }} HP.</span>
+                Needs {{ selectedSpecialAttackView.requiredHitStreak }} hit streak.
+                <span v-if="selectedSpecialAttackView.accuracyPercent < 100">{{ selectedSpecialAttackView.accuracyPercent }}% accuracy.</span>
+                <span v-if="selectedSpecialAttackView.playerChoice">Player choice.</span>
               </p>
             </div>
           </div>
-          <p v-if="!loading && !specialAttacks.length" class="text-gray-500">No special attacks yet.</p>
         </div>
       </section>
+
+      <!-- ── Quick chat ───────────────────────────────────────────── -->
+      <section class="space-y-2">
+        <div class="flex items-center justify-between flex-wrap gap-2">
+          <h2 class="font-semibold text-sm">Manage Quick Chat Messages</h2>
+          <button
+            type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700"
+            @click="startNewQuickChat"
+          >+ Add message</button>
+        </div>
+        <p class="text-gray-600">
+          Canned lines a player can fire off in a raid lobby or live battle to coordinate without a
+          free-text box to moderate — e.g. "I need heals!" Shown to everyone in that raid for 5 seconds,
+          with a 2-second cooldown per player.
+        </p>
+        <div class="space-y-2">
+          <select v-model="selectedQuickChatViewId" class="w-full border rounded px-2 py-1.5">
+            <option value="">{{ quickChatMessages.length ? 'Select a quick-chat message to view/edit…' : 'No quick-chat messages yet' }}</option>
+            <option v-for="m in quickChatMessages" :key="m.id" :value="m.id">{{ m.text }}</option>
+          </select>
+
+          <div v-if="selectedQuickChatView" class="bg-white rounded border p-3 flex items-center gap-3 flex-wrap">
+            <div class="min-w-0 flex-1 font-semibold break-words">{{ selectedQuickChatView.text }}</div>
+            <div class="flex items-center gap-3 flex-shrink-0">
+              <button type="button" class="text-indigo-600 hover:underline" @click="startEditQuickChat(selectedQuickChatView)">Edit</button>
+              <button
+                type="button" class="text-red-600 hover:underline disabled:opacity-40 disabled:cursor-not-allowed"
+                :disabled="deletingQuickChatId === selectedQuickChatView.id"
+                @click="removeQuickChat(selectedQuickChatView)"
+              >{{ deletingQuickChatId === selectedQuickChatView.id ? 'Deleting…' : 'Delete' }}</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- ── Elements ─────────────────────────────────────────────── -->
       <section class="space-y-2">
         <div class="flex items-center justify-between flex-wrap gap-2">
@@ -532,6 +567,40 @@
               :disabled="specialAttackSaving" @click="saveSpecialAttack"
             >{{ specialAttackSaving ? 'Saving…' : (specialAttackForm.id ? 'Save changes' : 'Create attack') }}</button>
             <button type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md border hover:bg-gray-50" @click="resetSpecialAttackForm">Cancel</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <!-- ── Edit/create quick-chat message modal ─────────────────────── -->
+    <div v-if="showQuickChatModal" class="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" :aria-label="quickChatForm.id ? 'Edit quick-chat message' : 'New quick-chat message'">
+      <div class="absolute inset-0 bg-black/50" @click="resetQuickChatForm"></div>
+      <div class="relative bg-white w-full h-full sm:h-auto sm:max-h-[90vh] sm:max-w-md sm:rounded-lg shadow-lg flex flex-col overflow-hidden text-xs">
+        <div class="flex items-start gap-3 px-4 pt-4 pb-3 border-b flex-shrink-0">
+          <h3 class="text-sm font-semibold">{{ quickChatForm.id ? 'Edit quick-chat message' : 'New quick-chat message' }}</h3>
+          <button type="button" class="ml-auto h-7 w-7 shrink-0 grid place-items-center rounded text-gray-500 hover:bg-gray-100" aria-label="Close" @click="resetQuickChatForm">✕</button>
+        </div>
+        <div class="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+          <p v-if="quickChatFormError" class="text-red-600">{{ quickChatFormError }}</p>
+
+          <div>
+            <label class="block text-xs font-medium mb-1">Text ({{ quickChatForm.text.length }}/{{ QUICK_CHAT_TEXT_MAX_LENGTH }})</label>
+            <input
+              v-model="quickChatForm.text" :maxlength="QUICK_CHAT_TEXT_MAX_LENGTH" class="w-full border rounded px-2 py-1"
+              placeholder="e.g. I need heals!"
+            />
+            <p class="text-[10px] text-gray-500 mt-1">Kept short on purpose — this renders as a button and as a fading on-screen bubble, on phones too.</p>
+          </div>
+          <div class="w-28">
+            <label class="block text-xs font-medium mb-1">Sort order</label>
+            <input v-model.number="quickChatForm.sortOrder" type="number" class="w-full border rounded px-2 py-1" />
+          </div>
+
+          <div class="flex items-center gap-3 flex-wrap pt-1">
+            <button
+              type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+              :disabled="quickChatSaving" @click="saveQuickChat"
+            >{{ quickChatSaving ? 'Saving…' : (quickChatForm.id ? 'Save changes' : 'Create message') }}</button>
+            <button type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md border hover:bg-gray-50" @click="resetQuickChatForm">Cancel</button>
           </div>
         </div>
       </div>
@@ -1657,6 +1726,7 @@ const joinEffects = ref([])
 const specialAttacks = ref([])
 const enemyMaps = ref([])
 const elements = ref([])
+const quickChatMessages = ref([])
 const loading = ref(false)
 const loadError = ref('')
 
@@ -1697,13 +1767,13 @@ const SPECIAL_ATTACK_EFFECT_HELP = {
   CATCH_ATTEMPT: "Deals no damage. Gives a chance to CAPTURE the target enemy instead of fighting it — only works in a SOLO battle, and only against an enemy toggled \"Catchable\" with a nonzero catch rate (set on that enemy's own member page, not here). Amount and Accuracy percent are both ignored — the only roll that matters is the target's own catch rate. Fires and announces with no effect in a raid or PvP, same as the raid-only effects above do in solo.",
 }
 
-// ── Special attack accordion + edit modal (each row collapses to just its name/effect
-// one-liner, same as the Elements/Factions accordions below — expand to see the full
-// description/effect breakdown; the create/edit form itself lives in a modal) ────────────
-const expandedSpecialAttackId = ref('')
-function toggleSpecialAttackExpanded(id) {
-  expandedSpecialAttackId.value = expandedSpecialAttackId.value === id ? '' : id
-}
+// ── Special attack picker + edit modal — ONE dropdown listing every attack by name rather than
+// a row per attack (an admin with a couple dozen of these found even the collapsed-by-default
+// accordion rows ate too much vertical space); picking one shows its own detail panel below,
+// same info an expanded accordion row used to show, with Edit/Delete right there. The create/edit
+// form itself still lives in a modal (showSpecialAttackModal below), unchanged.
+const selectedSpecialAttackViewId = ref('')
+const selectedSpecialAttackView = computed(() => specialAttacks.value.find(a => a.id === selectedSpecialAttackViewId.value) || null)
 const showSpecialAttackModal = ref(false)
 function startNewSpecialAttack() {
   resetSpecialAttackForm()
@@ -1873,7 +1943,7 @@ async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    const [factionsData, membersData, backgroundsData, avatarsData, ctoonsData, joinEffectsData, cmoonsData, specialAttacksData, packsData, enemyMapsData, elementsData] = await Promise.all([
+    const [factionsData, membersData, backgroundsData, avatarsData, ctoonsData, joinEffectsData, cmoonsData, specialAttacksData, packsData, enemyMapsData, elementsData, quickChatData] = await Promise.all([
       $fetch('/api/admin/cmoon-enemy-factions'),
       $fetch('/api/admin/cmoon-enemy-members'),
       $fetch('/api/admin/backgrounds'),
@@ -1885,6 +1955,7 @@ async function load() {
       $fetch('/api/admin/packs', { query: { limit: 200 } }),
       $fetch('/api/admin/cmoon-enemy-maps'),
       $fetch('/api/admin/cmoon-elements'),
+      $fetch('/api/admin/cmoon-quick-chat-messages'),
     ])
     factions.value = factionsData?.factions || []
     members.value = membersData?.members || []
@@ -1904,6 +1975,7 @@ async function load() {
     specialAttacks.value = specialAttacksData?.attacks || []
     enemyMaps.value = enemyMapsData?.maps || []
     elements.value = elementsData?.elements || []
+    quickChatMessages.value = quickChatData?.messages || []
   } catch (e) {
     loadError.value = e?.data?.statusMessage || 'Failed to load cMoon enemies'
   } finally {
@@ -2067,6 +2139,9 @@ async function saveSpecialAttack() {
       specialAttackForm.id = res.id
     }
     if (specialAttackPendingSoundFile.value) await uploadSpecialAttackSoundFor(specialAttackForm.id)
+    // Select it in the dropdown so saving (create or edit alike) shows its own detail panel
+    // right away instead of leaving the picker back at the placeholder.
+    selectedSpecialAttackViewId.value = specialAttackForm.id
     resetSpecialAttackForm()
     await load()
   } catch (e) {
@@ -2083,11 +2158,92 @@ async function removeSpecialAttack(a) {
   try {
     await $fetch(`/api/admin/cmoon-special-attacks/${a.id}`, { method: 'DELETE' })
     if (specialAttackForm.id === a.id) resetSpecialAttackForm()
+    if (selectedSpecialAttackViewId.value === a.id) selectedSpecialAttackViewId.value = ''
     await load()
   } catch (e) {
     loadError.value = e?.data?.statusMessage || 'Failed to delete special attack'
   } finally {
     deletingSpecialAttackId.value = ''
+  }
+}
+
+// ── Quick chat (CMoonQuickChatMessage) — admin-configurable canned lines a player can fire off
+// in a raid lobby or live battle (see components/newsite/CMoonQuickChat.vue). Same dropdown-picker
+// pattern as special attacks above — one <select> listing every message by text, picking one shows
+// its own detail panel below — rather than a row per message. The create/edit form itself still
+// lives in a modal (showQuickChatModal below), unchanged.
+const QUICK_CHAT_TEXT_MAX_LENGTH = 40
+const selectedQuickChatViewId = ref('')
+const selectedQuickChatView = computed(() => quickChatMessages.value.find(m => m.id === selectedQuickChatViewId.value) || null)
+const quickChatSaving = ref(false)
+const quickChatFormError = ref('')
+const deletingQuickChatId = ref('')
+const showQuickChatModal = ref(false)
+const emptyQuickChatForm = () => ({ id: '', text: '', sortOrder: 0 })
+const quickChatForm = reactive(emptyQuickChatForm())
+
+function resetQuickChatForm() {
+  quickChatFormError.value = ''
+  Object.assign(quickChatForm, emptyQuickChatForm())
+  showQuickChatModal.value = false
+}
+
+function startNewQuickChat() {
+  resetQuickChatForm()
+  showQuickChatModal.value = true
+}
+
+function startEditQuickChat(m) {
+  resetQuickChatForm()
+  quickChatForm.id = m.id
+  quickChatForm.text = m.text
+  quickChatForm.sortOrder = m.sortOrder ?? 0
+  showQuickChatModal.value = true
+}
+
+async function saveQuickChat() {
+  quickChatFormError.value = ''
+  const text = quickChatForm.text.trim()
+  if (!text) { quickChatFormError.value = 'Text is required.'; return }
+  if (text.length > QUICK_CHAT_TEXT_MAX_LENGTH) {
+    quickChatFormError.value = `Text must be ${QUICK_CHAT_TEXT_MAX_LENGTH} characters or fewer.`
+    return
+  }
+  const sortOrder = Math.trunc(Number(quickChatForm.sortOrder)) || 0
+
+  quickChatSaving.value = true
+  try {
+    const body = { text, sortOrder }
+    if (quickChatForm.id) {
+      await $fetch(`/api/admin/cmoon-quick-chat-messages/${quickChatForm.id}`, { method: 'PUT', body })
+    } else {
+      const res = await $fetch('/api/admin/cmoon-quick-chat-messages', { method: 'POST', body })
+      quickChatForm.id = res.id
+    }
+    // Select it in the dropdown so saving (create or edit alike) shows its own detail panel
+    // right away instead of leaving the picker back at the placeholder.
+    selectedQuickChatViewId.value = quickChatForm.id
+    resetQuickChatForm()
+    await load()
+  } catch (e) {
+    quickChatFormError.value = e?.data?.statusMessage || 'Failed to save quick-chat message'
+  } finally {
+    quickChatSaving.value = false
+  }
+}
+
+async function removeQuickChat(m) {
+  if (!confirm(`Delete quick-chat message "${m.text}"? This can't be undone.`)) return
+  deletingQuickChatId.value = m.id
+  try {
+    await $fetch(`/api/admin/cmoon-quick-chat-messages/${m.id}`, { method: 'DELETE' })
+    if (quickChatForm.id === m.id) resetQuickChatForm()
+    if (selectedQuickChatViewId.value === m.id) selectedQuickChatViewId.value = ''
+    await load()
+  } catch (e) {
+    loadError.value = e?.data?.statusMessage || 'Failed to delete quick-chat message'
+  } finally {
+    deletingQuickChatId.value = ''
   }
 }
 

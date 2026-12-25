@@ -27,6 +27,16 @@
         <span class="rf-rank-name">{{ rank.name }}</span>
         <span class="sr-only">{{ rankTitle }}</span>
       </span>
+      <!-- Shown so the whole party can see who's bringing what BEFORE the fight starts — e.g.
+           spotting a healer so the rest can focus on offense. Card variant only (the lobby
+           roster and the resolved-fight roster): the compact in-combat row already has its own
+           charge-meter icon with the same name as a hover title, so this would just duplicate it
+           there. No gameplay secret here either way — same "public on purpose" stance
+           publicRaidView's own specialAttack comment already takes. -->
+      <span v-if="variant === 'card' && participant.specialAttack" class="rf-special" :title="participant.specialAttack.name">
+        <span class="rf-special-icon" aria-hidden="true">★</span>
+        <span class="rf-special-name">{{ participant.specialAttack.name }}</span>
+      </span>
     </span>
     <slot />
   </div>
@@ -274,6 +284,20 @@ const rankTitle = computed(() => {
 .rf-rank { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #374151; min-width: 0; }
 .rf-rank-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rf-compact .rf-rank-name { display: none; }
+
+/* Card-variant-only special-attack badge (see the template's own comment above) — one extra
+   line at most, so it never pushes the roster card's overall height past what the rank line
+   already set as the tallest row. */
+.rf-special {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  color: #6d28d9;
+  min-width: 0;
+}
+.rf-special-icon { flex-shrink: 0; }
+.rf-special-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Rank insignia: stacked chevrons, filled up to the fighter's tier. */
 .rf-chevrons { display: inline-flex; gap: 1px; }
