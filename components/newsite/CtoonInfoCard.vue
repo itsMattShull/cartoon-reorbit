@@ -503,7 +503,8 @@
             </div>
             <AddToWishlist v-if="ctoon.id" :ctoon-id="ctoon.id" />
           </div>
-          <div v-if="lockError || recycleError || recycleSuccess" class="ctic-foot-messages">
+          <div v-if="lockError || recycleError || recycleSuccess || openHolidayError" class="ctic-foot-messages">
+            <p v-if="openHolidayError" class="ctic-lock-error" role="alert">{{ openHolidayError }}</p>
             <p v-if="lockError" class="ctic-lock-error" role="alert">{{ lockError }}</p>
             <p v-if="recycleError" class="ctic-lock-error" role="alert">{{ recycleError }}</p>
             <p v-if="recycleSuccess" class="ctic-recycle-success-text" role="status">Recycled! ♻️</p>
@@ -808,6 +809,7 @@ async function recycleCopy() {
 
 const holidayEvent = ref(null)
 const openingHoliday = ref(false)
+const openHolidayError = ref('')
 const revealCountdown = ref('')
 let revealTimer = null
 
@@ -853,6 +855,7 @@ async function openHolidayCtoon() {
   const userCtoonId = userCtoon.value?.id
   if (!userCtoonId) return
   openingHoliday.value = true
+  openHolidayError.value = ''
   try {
     const res = await $fetch('/api/holiday/redeem', {
       method: 'POST',
@@ -862,6 +865,7 @@ async function openHolidayCtoon() {
     close()
   } catch (err) {
     console.error('Failed to open holiday cToon', err)
+    openHolidayError.value = err?.data?.statusMessage || err?.statusMessage || 'Could not open this cToon.'
   } finally {
     openingHoliday.value = false
   }
@@ -1120,6 +1124,7 @@ watch(suggestSet, (next) => {
 })
 
 watch([isOpen, () => ctoon.value?.id, isCzoneContext], async ([open, ctoonId, isCzone]) => {
+  openHolidayError.value = ''
   if (!open || !isCzone || !ctoonId) {
     holidayEvent.value = null
     stopRevealCountdown()

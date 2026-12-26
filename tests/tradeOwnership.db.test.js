@@ -43,6 +43,8 @@ async function setup({ aPoints = 1000, bPoints = 1000, pointsOffered = 0, points
 }
 const accept = (offerId, userId) => api.call('post', `/api/trade/offers/${offerId}/accept`, { userId })
 const statusOf = async (offerId) => (await prisma.tradeOffer.findUnique({ where: { id: offerId } })).status
+// A change of owner withdraws the offer in the database. Put it back to test accept's own ownership check behind that.
+const reopen = (offerId) => prisma.tradeOffer.update({ where: { id: offerId }, data: { status: 'PENDING' } })
 
 run('accepting swaps the cToons and moves the points between the right people', async () => {
   const { a, b, aCard, bCard, offerId } = await setup({ pointsOffered: 100 })
@@ -106,6 +108,7 @@ run('if the initiator no longer owns an offered cToon the offer is rejected and 
   const { a, b, aCard, bCard, offerId } = await setup({ pointsOffered: 100 })
   const thief = await mkUser(prisma)
   await prisma.userCtoon.update({ where: { id: aCard.id }, data: { userId: thief.id } }) // sold elsewhere
+  await reopen(offerId)
 
   const res = await accept(offerId, b.id)
   assert.equal(res.status, 400)
@@ -120,6 +123,7 @@ run('if the recipient no longer owns a requested cToon the offer is rejected and
   const { a, b, aCard, bCard, offerId } = await setup()
   const other = await mkUser(prisma)
   await prisma.userCtoon.update({ where: { id: bCard.id }, data: { userId: other.id } })
+  await reopen(offerId)
 
   const res = await accept(offerId, b.id)
   assert.equal(res.status, 400)
