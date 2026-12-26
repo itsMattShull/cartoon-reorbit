@@ -1,5 +1,5 @@
-// Opening a Holiday Item that changed hands. A box in a pending trade can't be opened, but accepting a trade leaves
-// the box's OTHER offers PENDING (naming the previous owner). Those are dead and get withdrawn on open.
+// Opening a Holiday Item that changed hands. A box in a pending trade can't be opened, and offers left over from a
+// previous owner are withdrawn the moment it changes hands (database trigger), so they don't count against the new one.
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -18,7 +18,11 @@ before(async () => {
   mintWorker = new Worker(process.env.MINT_QUEUE_KEY, job => processMintJob(job, prisma), { connection })
   redeemWorker = (await import('../server/workers/holiday-redeem.worker.js')).default
   const handler = (await import('../server/api/holiday/redeem.post.js')).default
-  api = await startApi([{ method: 'post', path: '/api/holiday/redeem', handler }])
+  const accept = (await import('../server/api/trade/offers/[id]/accept.post.js')).default
+  api = await startApi([
+    { method: 'post', path: '/api/holiday/redeem', handler },
+    { method: 'post', path: '/api/trade/offers/:id/accept', handler: accept }
+  ])
 })
 
 after(async () => {
@@ -49,24 +53,38 @@ const statusOf = async (offer) => (await prisma.tradeOffer.findUnique({ where: {
 
 const open = (userId, userCtoonId) => api.call('post', '/api/holiday/redeem', { userId, body: { userCtoonId } })
 
-run('the new owner can open a box that still sits in the previous owner\'s pending offers', async () => {
-  const [newOwner, previous, other] = [await mkUser(prisma), await mkUser(prisma), await mkUser(prisma)]
-  const { uc, prize } = await mkBox(newOwner.id)
-  const accepted = await mkOffer(previous.id, newOwner.id, uc.id, 'OFFERED', 'ACCEPTED')
-  const stale = [
+run('accepting a trade withdraws the box\'s other offers, and the new owner can open it', async () => {
+  const [previous, newOwner, other] = [await mkUser(prisma), await mkUser(prisma), await mkUser(prisma, { points: 100 })]
+  const { uc, prize } = await mkBox(previous.id)
+  const accepted = await mkOffer(previous.id, newOwner.id, uc.id, 'OFFERED')
+  const leftover = [
     await mkOffer(previous.id, other.id, uc.id, 'OFFERED'),
     await mkOffer(other.id, previous.id, uc.id, 'REQUESTED')
   ]
   const lock = await prisma.lockedPoints.create({
-    data: { userId: other.id, amount: 50, reason: 'TRADE_OFFER', contextType: 'TRADE', contextId: stale[1].id }
+    data: { userId: other.id, amount: 50, reason: 'TRADE_OFFER', contextType: 'TRADE', contextId: leftover[1].id }
   })
+
+  const trade = await api.call('post', `/api/trade/offers/${accepted.id}/accept`, { userId: newOwner.id })
+  assert.equal(trade.status, 200, JSON.stringify(trade.body))
+  assert.equal(await statusOf(accepted), 'ACCEPTED')
+  for (const offer of leftover) assert.equal(await statusOf(offer), 'WITHDRAWN')
+  assert.equal((await prisma.lockedPoints.findUnique({ where: { id: lock.id } })).status, 'RELEASED')
 
   const res = await open(newOwner.id, uc.id)
   assert.equal(res.status, 200, JSON.stringify(res.body))
   assert.equal(res.body.reward.id, prize.id)
-  for (const offer of stale) assert.equal(await statusOf(offer), 'WITHDRAWN')
-  assert.equal(await statusOf(accepted), 'ACCEPTED')
-  assert.equal((await prisma.lockedPoints.findUnique({ where: { id: lock.id } })).status, 'RELEASED')
+})
+
+run('any other change of owner withdraws offers too; an update that keeps the owner does not', async () => {
+  const [owner, next, other] = [await mkUser(prisma), await mkUser(prisma), await mkUser(prisma)]
+  const { uc } = await mkBox(owner.id)
+  const offer = await mkOffer(owner.id, other.id, uc.id, 'OFFERED')
+
+  await prisma.userCtoon.update({ where: { id: uc.id }, data: { userId: owner.id, isTradeable: true } })
+  assert.equal(await statusOf(offer), 'PENDING')
+  await prisma.userCtoon.updateMany({ where: { id: uc.id }, data: { userId: next.id } })
+  assert.equal(await statusOf(offer), 'WITHDRAWN')
 })
 
 run('a box in a pending trade cannot be opened', async () => {

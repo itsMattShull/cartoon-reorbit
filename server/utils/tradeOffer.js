@@ -472,32 +472,7 @@ export async function withdrawPendingTradeOffersForUserCtoon (tx, userCtoonId) {
     where: { userCtoonId, tradeOffer: { status: 'PENDING' } },
     select: { tradeOfferId: true }
   })
-  return withdrawTradeOffers(tx, [...new Set(links.map(l => l.tradeOfferId))])
-}
-
-/**
- * Withdraws only the pending offers on this cToon that can no longer be accepted: ones where the side
- * giving it up isn't `ownerId`, its current owner. Accepting a trade leaves the cToon's other offers
- * PENDING, so without this they would count against the new owner, who isn't a party to them and
- * can't cancel them. Offers the current owner is part of on the giving side are left alone.
- *
- * Pass a transaction client as `tx`.
- */
-export async function withdrawStaleTradeOffersForUserCtoon (tx, userCtoonId, ownerId) {
-  const offers = await tx.tradeOffer.findMany({
-    where: {
-      status: 'PENDING',
-      OR: [
-        { initiatorId: { not: ownerId }, ctoons: { some: { userCtoonId, role: 'OFFERED' } } },
-        { recipientId: { not: ownerId }, ctoons: { some: { userCtoonId, role: 'REQUESTED' } } }
-      ]
-    },
-    select: { id: true }
-  })
-  return withdrawTradeOffers(tx, offers.map(o => o.id))
-}
-
-async function withdrawTradeOffers (tx, offerIds) {
+  const offerIds = [...new Set(links.map(l => l.tradeOfferId))]
   if (!offerIds.length) return 0
 
   const { count } = await tx.tradeOffer.updateMany({

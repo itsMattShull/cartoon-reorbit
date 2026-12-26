@@ -12,7 +12,6 @@ import { defineEventHandler, readBody, createError } from 'h3'
 import { prisma } from '@/server/prisma'
 import { frozenAmong, FROZEN_OWN_MESSAGE } from '../../utils/ogGtoonTournamentFreeze'
 import { resolveUserCtoonId } from '../../utils/userCtoonId'
-import { withdrawStaleTradeOffersForUserCtoon } from '../../utils/tradeOffer'
 import { holidayRedeemQueue } from '../../utils/queues'
 import { QueueEvents } from 'bullmq'
 import { OG_GTOON_DISPLAY_SELECT, ogGtoonDisplay } from '~/server/utils/ogGtoonDisplay'
@@ -130,22 +129,6 @@ export default defineEventHandler(async (event) => {
         throw createError({ statusCode: 409, statusMessage: FROZEN_OWN_MESSAGE })
       }
 
-      const eventRec = await prisma.holidayEvent.findFirst({
-        where: { items: { some: { ctoonId: source.ctoonId } } },
-        orderBy: { startsAt: 'desc' },
-        select: { minRevealAt: true }
-      })
-      if (!eventRec) {
-        throw createError({ statusCode: 400, statusMessage: 'This cToon is not a Holiday Item' })
-      }
-      if (eventRec.minRevealAt && new Date() < new Date(eventRec.minRevealAt)) {
-        throw createError({ statusCode: 403, statusMessage: 'Too early to open this cToon' })
-      }
-
-      // A traded box can still sit in its previous owner's offers. Close those dead ones first, so the
-      // check below only finds trades that could actually go through.
-      await prisma.$transaction(tx => withdrawStaleTradeOffersForUserCtoon(tx, userCtoonId, userId))
-
       const [pendingOffer, activeAuction] = await Promise.all([
         prisma.tradeOffer.findFirst({
           where: { status: 'PENDING', ctoons: { some: { userCtoonId } } },
@@ -164,6 +147,18 @@ export default defineEventHandler(async (event) => {
           statusCode: 409,
           statusMessage: `Cannot open this cToon while it is part of ${reasons.join(' and ')}.`
         })
+      }
+
+      const eventRec = await prisma.holidayEvent.findFirst({
+        where: { items: { some: { ctoonId: source.ctoonId } } },
+        orderBy: { startsAt: 'desc' },
+        select: { minRevealAt: true }
+      })
+      if (!eventRec) {
+        throw createError({ statusCode: 400, statusMessage: 'This cToon is not a Holiday Item' })
+      }
+      if (eventRec.minRevealAt && new Date() < new Date(eventRec.minRevealAt)) {
+        throw createError({ statusCode: 403, statusMessage: 'Too early to open this cToon' })
       }
 
       job = await holidayRedeemQueue.add(
