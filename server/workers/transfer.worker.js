@@ -81,6 +81,49 @@ const worker = new Worker(QUEUE_NAME, async (job) => {
 
   await progress(job, 15, 'Points transferred…')
 
+  // ── Step 1b: Trade offers — withdraw/reject all pending ─────────────────
+  // Before any cToon moves: a change of owner withdraws that cToon's offers in the database, which would
+  // leave them out of the counts below.
+  await progress(job, 15, 'Handling trade offers…')
+
+  const pendingAsInitiator = await prisma.tradeOffer.findMany({
+    where: { initiatorId: sourceUserId, status: 'PENDING' },
+    select: { id: true }
+  })
+  if (pendingAsInitiator.length) {
+    const ids = pendingAsInitiator.map(o => o.id)
+    await prisma.$transaction(async (tx) => {
+      const upd = await tx.tradeOffer.updateMany({
+        where: { id: { in: ids } },
+        data: { status: 'WITHDRAWN', updatedAt: new Date() }
+      })
+      tradeOffersWithdrawn = upd.count
+      await tx.lockedPoints.updateMany({
+        where: { userId: sourceUserId, status: 'ACTIVE', contextType: 'TRADE', contextId: { in: ids } },
+        data: { status: 'RELEASED' }
+      })
+    })
+  }
+
+  const pendingAsRecipient = await prisma.tradeOffer.findMany({
+    where: { recipientId: sourceUserId, status: 'PENDING' },
+    select: { id: true }
+  })
+  if (pendingAsRecipient.length) {
+    const ids = pendingAsRecipient.map(o => o.id)
+    await prisma.$transaction(async (tx) => {
+      const upd = await tx.tradeOffer.updateMany({
+        where: { id: { in: ids } },
+        data: { status: 'REJECTED', updatedAt: new Date() }
+      })
+      tradeOffersRejected = upd.count
+      await tx.lockedPoints.updateMany({
+        where: { status: 'ACTIVE', contextType: 'TRADE', contextId: { in: ids } },
+        data: { status: 'RELEASED' }
+      })
+    })
+  }
+
   // ── Step 2: cToons ───────────────────────────────────────────────────────
   const userCtoons = await prisma.userCtoon.findMany({
     where: { userId: sourceUserId, burnedAt: null },
@@ -205,47 +248,6 @@ const worker = new Worker(QUEUE_NAME, async (job) => {
       await prisma.auctionAutoBid.update({ where: { id: row.id }, data: { userId: targetUserId } })
     }
     autoBidsReassigned++
-  }
-
-  // ── Step 6: Trade offers — withdraw/reject all pending ──────────────────
-  await progress(job, 87, 'Handling trade offers…')
-
-  const pendingAsInitiator = await prisma.tradeOffer.findMany({
-    where: { initiatorId: sourceUserId, status: 'PENDING' },
-    select: { id: true }
-  })
-  if (pendingAsInitiator.length) {
-    const ids = pendingAsInitiator.map(o => o.id)
-    await prisma.$transaction(async (tx) => {
-      const upd = await tx.tradeOffer.updateMany({
-        where: { id: { in: ids } },
-        data: { status: 'WITHDRAWN', updatedAt: new Date() }
-      })
-      tradeOffersWithdrawn = upd.count
-      await tx.lockedPoints.updateMany({
-        where: { userId: sourceUserId, status: 'ACTIVE', contextType: 'TRADE', contextId: { in: ids } },
-        data: { status: 'RELEASED' }
-      })
-    })
-  }
-
-  const pendingAsRecipient = await prisma.tradeOffer.findMany({
-    where: { recipientId: sourceUserId, status: 'PENDING' },
-    select: { id: true }
-  })
-  if (pendingAsRecipient.length) {
-    const ids = pendingAsRecipient.map(o => o.id)
-    await prisma.$transaction(async (tx) => {
-      const upd = await tx.tradeOffer.updateMany({
-        where: { id: { in: ids } },
-        data: { status: 'REJECTED', updatedAt: new Date() }
-      })
-      tradeOffersRejected = upd.count
-      await tx.lockedPoints.updateMany({
-        where: { status: 'ACTIVE', contextType: 'TRADE', contextId: { in: ids } },
-        data: { status: 'RELEASED' }
-      })
-    })
   }
 
   // Any remaining locked points on the source (e.g. auction locks) are no
