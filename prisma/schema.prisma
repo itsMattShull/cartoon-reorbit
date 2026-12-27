@@ -2447,6 +2447,13 @@ model GlobalGameConfig {
   // into a fixed-size box with `object-fit: fill`, so no natural-dimensions bookkeeping is needed
   // here the way the overlay above needs its own width/height.
   logoPath                       String?
+  // The cMoon nav page's (/cmoon-nav) center "orbit hub" image — the cMoons orbit around this
+  // (see components/newsite/CMoonNav.vue's orbit layout). Null = falls back to the site-wide
+  // topbar logo above (logoPath, or ITS OWN bundled default if that's unset too), so the page
+  // always has something sensible in the center even before an admin uploads a dedicated one.
+  // Stored and served as-is, same "never resized/re-encoded" stance as logoPath, so an uploaded
+  // animated GIF stays animated.
+  cMoonNavCenterImagePath        String?
   // Game tile images shown on the Games page
   gameTileWinballImagePath       String?
   gameTileLottoImagePath         String?
@@ -5400,6 +5407,14 @@ model CMoon {
   // get in Raid Battles (CMoonRaidFighter.vue). Independent of joinLocked/showOnNav, same as every
   // other display/eligibility toggle on this model.
   isPrestigeCMoon Boolean @default(false)
+
+  // Purely cosmetic admin toggle — renders a fire-like "under attack" effect around this cMoon's
+  // icon on the /cmoon-nav orbit (see CMoonNav.vue's own cmn-orbit-attack-glow), so admins can
+  // call attention to a cMoon during an event (a raid storyline, a rivalry, etc.) without that
+  // having any real gameplay effect: independent of joinLocked/showOnNav/isPrestigeCMoon, touches
+  // no battle/eligibility logic anywhere. Defaults off — an admin must explicitly flip it per
+  // cMoon, and nothing else ever sets it.
+  underAttack Boolean @default(false)
 
   // Public "cMoon page" content (/cmoon/[id]) — a display/catalog feature, independent
   // of the cMoonEnabled faction-join flag above. pageImagePath is exactly 800x600, matching CZone.

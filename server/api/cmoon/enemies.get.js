@@ -9,6 +9,7 @@
 import { defineEventHandler, createError } from 'h3'
 import { prisma as db } from '@/server/prisma'
 import { isEnemyMemberLocked } from '@/server/utils/cmoonEnemy'
+import { checkRaidBossAvailability } from '@/server/utils/cmoonEnemyRaid'
 
 export default defineEventHandler(async (event) => {
   const userId = event.context.userId
@@ -141,6 +142,14 @@ export default defineEventHandler(async (event) => {
           timesLost: lossesByMember.get(m.id) || 0,
           timesCaptured: capturesByMember.get(m.id) || 0,
           defeated,
+          // Null unless this raid boss is actually sitting out a timed cooldown right now (see
+          // checkRaidBossAvailability's own comment) — never set for a one-time raid boss waiting
+          // on an admin revival (no `availableAt` to count down to there) or one with no cooldown
+          // configured at all. Drives the roster page's own "Respawns in …" countdown so players
+          // can see why a raid boss isn't up rather than just finding it unavailable when they try.
+          raidRespawnAt: (m.isRaidBoss && m.raidDefeatedAt)
+            ? (checkRaidBossAvailability(m).availableAt || null)
+            : null,
           // Only meaningful for a SHARED_POOL member (a PER_PLAYER one has no server-wide "current"
           // HP to speak of — every player's own fight starts fresh). Already in hand from the same
           // faction/members query above (no `select` on it, so every column rides along) — nothing

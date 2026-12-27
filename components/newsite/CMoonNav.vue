@@ -25,7 +25,7 @@
     </ClientOnly>
 
     <div class="cmn-console">
-      <div class="cmn-screen">
+      <div class="cmn-screen" ref="screenEl" :style="{ minHeight: stageSize + 'px' }">
         <svg
           class="cmn-screen-bg" :viewBox="`0 0 ${SPIRAL_W} ${SPIRAL_H}`"
           preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false"
@@ -38,28 +38,56 @@
         <div v-else-if="error" class="cmn-status">{{ error }}</div>
         <div v-else-if="!cmoons.length" class="cmn-status">No cMoons are available yet.</div>
 
-        <!-- auto-fit sizes off the grid's own rendered width (not a viewport media query), so
-             this reflows correctly at any container size — including inside `.site-container`'s
-             transform:scale() box on desktop, where a viewport-width media query would drift out
-             of sync with what's actually rendered. Also naturally handles any cMoon count, from 1
-             to many, with no hardcoded slot layout — `.cmn-screen` has no fixed aspect-ratio for
-             the same reason: a fixed height would clip a grid that wraps into extra rows once
-             there are enough cMoons to need them (verified with 8 cMoons at a 390px viewport). -->
-        <div v-else class="cmn-grid">
-          <NuxtLink
-            v-for="c in cmoons" :key="c.id"
-            :to="`/cmoon/${c.id}`"
-            class="cmn-tile"
+        <!-- The orbit: every cMoon arranged on one or more concentric rings around the center
+             hub image, slowly orbiting (see orbitItems' own comment for the layout math). Sized
+             entirely off the screen's own measured width (stageSize, via ResizeObserver below),
+             not a viewport media query, for the same reason the old grid layout gave — correct
+             inside `.site-container`'s desktop transform:scale() box — and it naturally handles
+             any cMoon count from 1 to many: more cMoons (or a narrower screen) just means more
+             rings and/or smaller icons, computed fresh each time, never a hardcoded slot layout. -->
+        <div v-else class="cmn-orbit">
+          <div class="cmn-orbit-center" :style="{ width: centerSize + 'px', height: centerSize + 'px' }">
+            <img :src="centerImageSrc" alt="" class="cmn-orbit-center-img" />
+          </div>
+
+          <div
+            v-for="item in orbitItems" :key="item.cmoon.id"
+            class="cmn-orbit-pivot"
+            :style="{
+              rotate: item.startAngle + 'deg',
+              '--orbit-start': item.startAngle + 'deg',
+              '--orbit-end': (item.startAngle + item.direction * 360) + 'deg',
+              animationDuration: item.durationSec + 's',
+            }"
           >
-            <span class="cmn-circle">
-              <CMoonAvatar :avatar-path="c.avatarPath" :color="c.color" :name="c.name" />
-              <span v-if="c.joinLocked" class="cmn-lock" aria-hidden="true">🔒</span>
-            </span>
-            <span class="cmn-name">
-              {{ c.name }}
-              <span v-if="c.joinLocked" class="sr-only">(locked — view only)</span>
-            </span>
-          </NuxtLink>
+            <div class="cmn-orbit-arm" :style="{ transform: `translateX(${item.radius}px)` }">
+              <NuxtLink
+                :to="`/cmoon/${item.cmoon.id}`"
+                class="cmn-orbit-tile"
+                :class="{ 'cmn-orbit-tile--prestige': item.cmoon.isPrestigeCMoon, 'cmn-orbit-tile--under-attack': item.cmoon.underAttack }"
+                :style="{
+                  rotate: (-item.startAngle) + 'deg',
+                  '--orbit-start': (-item.startAngle) + 'deg',
+                  '--orbit-end': (-item.startAngle - item.direction * 360) + 'deg',
+                  animationDuration: item.durationSec + 's',
+                }"
+              >
+                <span v-if="item.cmoon.isPrestigeCMoon" class="cmn-orbit-prestige-glow" aria-hidden="true"></span>
+                <span v-if="item.cmoon.underAttack" class="cmn-orbit-attack-glow" aria-hidden="true"></span>
+                <span class="cmn-circle" :style="{ width: item.iconSize + 'px', height: item.iconSize + 'px' }">
+                  <CMoonAvatar :avatar-path="item.cmoon.avatarPath" :color="item.cmoon.color" :name="item.cmoon.name" />
+                  <span v-if="item.cmoon.joinLocked" class="cmn-lock" aria-hidden="true">🔒</span>
+                  <span v-if="item.cmoon.underAttack" class="cmn-attack-badge" title="Under attack" aria-hidden="true">🔥</span>
+                </span>
+                <span class="cmn-name">
+                  <span v-if="item.cmoon.isPrestigeCMoon" class="cmn-orbit-prestige-mark" aria-hidden="true">✦</span>
+                  {{ item.cmoon.name }}
+                  <span v-if="item.cmoon.joinLocked" class="sr-only">(locked — view only)</span>
+                  <span v-if="item.cmoon.underAttack" class="sr-only">(under attack)</span>
+                </span>
+              </NuxtLink>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -160,13 +188,20 @@ import { isSafeCMoonColor } from '~/utils/cmoonColor'
 // Recreates the original Cartoon Orbit "click on the world you want to visit" console screen for
 // cMoons: a metallic bezel around a screen with a hypnotic swirl background, clickable circles on
 // top, and a caption bar below (see the reference screenshots this was built from). Number of
-// cMoons is admin-controlled and unbounded, so the circles are a responsive grid (see .cmn-grid
-// below) rather than the original's fixed pixel-coordinate slots — it looks right at 1 cMoon or
-// 20, on a 320px phone or a desktop.
+// cMoons is admin-controlled and unbounded, so they're laid out on rotating concentric rings sized
+// off the screen's own measured width (see the "Orbit layout" section further down) rather than
+// the original's fixed pixel-coordinate slots — it looks right at 1 cMoon or many, on a 320px
+// phone or a desktop.
 const router = useRouter()
 const loading = ref(true)
 const error = ref('')
 const cmoons = ref([])
+// GlobalGameConfig.cMoonNavCenterImagePath, admin-uploadable via Manage Navigation. Falls back to
+// the site-wide topbar logo (which itself falls back to the bundled default) when unset, so the
+// orbit always has a sensible hub image even before an admin uploads a dedicated one.
+const navCenterImagePath = ref(null)
+const { logoPath: siteLogoPath } = useSiteLogo()
+const centerImageSrc = computed(() => navCenterImagePath.value || siteLogoPath.value)
 // Whether to show "Join a cMoon" — true for anyone without a cMoon yet, whether they explicitly
 // opted out of the join modal or just never saw it (feature disabled, logged out, etc.), AND not
 // currently sitting out an admin-configured rejoin cooldown (see cooldownText below). Clicking it
@@ -289,19 +324,113 @@ onMounted(async () => {
   ])
   if (listResult.status === 'fulfilled') {
     cmoons.value = listResult.value?.cmoons || []
+    navCenterImagePath.value = listResult.value?.navCenterImagePath || null
   } else {
     error.value = 'Unable to load cMoons right now.'
   }
   loading.value = false
 
   nowTimer = setInterval(() => { now.value = Date.now() }, 30000)
+
+  if (screenEl.value && typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect?.width
+      if (w) stageWidth.value = w
+    })
+    resizeObserver.observe(screenEl.value)
+  }
 })
 
 onBeforeUnmount(() => {
   if (nowTimer) clearInterval(nowTimer)
   raidSocket.value?.unsubscribeLobby()
   pvpSocket.value?.unsubscribeLobby()
+  resizeObserver?.disconnect()
 })
+
+// ── Orbit layout ─────────────────────────────────────────────────────────────────────────────
+// Every cMoon arranged on one or more concentric rings around the center hub image, rotating
+// slowly (CSS animation below; see components/newsite/CMoonNav.vue's .cmn-orbit-pivot/-tile
+// rules). Sized entirely off the screen's own measured width (stageWidth, via ResizeObserver)
+// rather than a viewport media query, for the same reason the old grid gave (see .cmn-screen's
+// own comment on `.site-container`'s desktop transform:scale() box) — and it naturally handles
+// any cMoon count from 1 to many: more cMoons, or a narrower screen, just means more rings and/or
+// smaller icons, recomputed fresh on every resize and every cmoons.value change, never a
+// hardcoded slot layout.
+const screenEl = ref(null)
+const stageWidth = ref(320) // sensible pre-measurement default, avoids a 0-size flash
+let resizeObserver = null
+
+// Capped above so a huge desktop doesn't blow the hub up to an absurd size — but never floored
+// above the actual measured width: `.cmn-screen` has overflow:hidden, and the ring math below
+// assumes stageSize IS the available room, so inflating it past a narrow real container would
+// clip the outer rings instead of just rendering a smaller (but fully visible) orbit. The small
+// floor below only guards the math against 0/near-0 before the first ResizeObserver measurement.
+const stageSize = computed(() => Math.max(40, Math.min(stageWidth.value, 640)))
+const centerSize = computed(() => Math.max(56, Math.min(stageSize.value * 0.22, 120)))
+
+function computeOrbitLayout(list, stage, center) {
+  const n = list.length
+  if (!n) return []
+
+  // Fewer cMoons render bigger (up to 78px, matching the old grid's circle size); many cMoons
+  // shrink down to a 44px floor so more of them fit without the rings running off the screen.
+  const baseIcon = Math.max(44, Math.min(78, 78 - Math.max(0, n - 6) * 2))
+  const outerMargin = 8
+  const maxRadius = stage / 2 - baseIcon / 2 - outerMargin
+  // The ring-0 anchor radius, not the hub's own edge, is what "+ a gap" needs to clear: an icon's
+  // NEAR edge sits baseIcon/2 inside its anchor point, so the anchor itself has to clear the hub's
+  // own radius (center/2) by that much plus the gap, or a floor-size icon at a big hub would
+  // overlap it (verified: the old `center/2 + 20` constant produced a 2px overlap at center=120,
+  // baseIcon=44 — the 44-count/120-hub extremes this formula is built to handle).
+  const innerGap = 16
+  const innerRadius = Math.min(center / 2 + baseIcon / 2 + innerGap, maxRadius)
+  const ringStep = baseIcon * 1.35
+  const spacingFactor = 1.3 // breathing room between neighbors on the same ring
+
+  const ringRadii = [innerRadius]
+  while (ringRadii.length < 6 && ringRadii[ringRadii.length - 1] + ringStep <= maxRadius) {
+    ringRadii.push(ringRadii[ringRadii.length - 1] + ringStep)
+  }
+
+  // Each ring's capacity from its own circumference. Filled greedily ring-by-ring so no ring
+  // holds more than it has geometric room for — except the last ring, which absorbs whatever's
+  // left over rather than spawning a 7th ring that could run past the edge of the screen; a few
+  // extra items sharing the outermost ring's room is a smaller problem than that.
+  const capacities = ringRadii.map(r => Math.max(1, Math.floor((2 * Math.PI * r) / (baseIcon * spacingFactor))))
+  const counts = new Array(ringRadii.length).fill(0)
+  let remaining = n
+  for (let i = 0; i < ringRadii.length && remaining > 0; i++) {
+    const isLast = i === ringRadii.length - 1
+    counts[i] = isLast ? remaining : Math.min(remaining, capacities[i])
+    remaining -= counts[i]
+  }
+
+  const items = []
+  let idx = 0
+  for (let r = 0; r < ringRadii.length; r++) {
+    const count = counts[r]
+    if (!count) continue
+    const angleStep = 360 / count
+    const ringAngleOffset = r * 17 // staggers rings so they don't all line up radially
+    const direction = r % 2 === 0 ? 1 : -1 // alternating spin direction per ring, like orbiting bodies
+    const durationSec = 70 + r * 22 // slow and non-distracting; outer rings drift a touch slower
+    for (let i = 0; i < count; i++) {
+      const cmoon = list[idx++]
+      items.push({
+        cmoon,
+        radius: ringRadii[r],
+        startAngle: ringAngleOffset + i * angleStep,
+        direction,
+        durationSec,
+        iconSize: cmoon.isPrestigeCMoon ? Math.min(baseIcon * 1.3, 96) : baseIcon,
+      })
+    }
+  }
+  return items
+}
+
+const orbitItems = computed(() => computeOrbitLayout(cmoons.value, stageSize.value, centerSize.value))
 
 // ── Swirl background ────────────────────────────────────────────────────
 // A single Archimedean-spiral stroke on a dark fill reproduces the reference art's two-tone
@@ -514,37 +643,6 @@ const spiralStrokeWidth = (spiral.pitch * 0.52).toFixed(2)
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
 }
 
-.cmn-grid {
-  position: relative;
-  z-index: 1;
-  min-height: 100%;
-  display: grid;
-  align-content: center;
-  /* auto-fit + minmax, same technique as CMoonSelectModal.vue's .cms-options — column count
-     falls out of the actual rendered width, no breakpoint bookkeeping needed. */
-  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
-  gap: 18px 10px;
-  justify-items: center;
-  padding: 24px;
-}
-
-.cmn-tile {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  max-width: 130px;
-  min-height: 44px;
-  padding: 6px 4px;
-  border-radius: 12px;
-  text-decoration: none;
-  color: #fff;
-  /* Keeps every state (rest/hover/focus) on the same cheap properties — no per-frame box-shadow
-     blur growth, which is the jank-prone part of a "glow" effect on low-end mobile GPUs. */
-  transition: transform 0.15s ease;
-}
-
 .cmn-circle {
   position: relative;
   width: 78px;
@@ -579,26 +677,182 @@ const spiralStrokeWidth = (spiral.pitch * 0.52).toFixed(2)
   font-size: 0.8rem;
 }
 
+/* ── Orbit layout ──────────────────────────────────────────────────────────────────────────
+   Classic nested "pivot / arm / content" orbit technique: .cmn-orbit-pivot rotates around the
+   stage's center, carrying its zero-size .cmn-orbit-arm (translated outward by the item's own
+   radius) along with it; .cmn-orbit-tile then rotates the OPPOSITE way by the same amount, which
+   cancels the pivot's rotation out so the icon and name stay upright while still tracing the
+   circle. Both use the standalone `rotate` CSS property (not `transform: rotate()`) so it can be
+   keyframe-animated independently of the `translate`/centering below, which stays static. The
+   non-animated `rotate:` set directly on each element is also the resting value once the
+   @media (prefers-reduced-motion: reduce) rule below turns the animation off — so reduced motion
+   freezes every cMoon at its correct spread-out angle instead of collapsing to 0deg. */
+.cmn-orbit {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  min-height: inherit;
+}
+
+.cmn-orbit-center {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  border-radius: 50%;
+  overflow: hidden;
+  background: radial-gradient(circle, rgba(126, 200, 255, 0.35), rgba(4, 33, 31, 0) 70%);
+  box-shadow: 0 0 22px 6px rgba(126, 200, 255, 0.35);
+}
+
+.cmn-orbit-center-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.cmn-orbit-pivot {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 0;
+  height: 0;
+  animation-name: cmn-orbit-spin;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+.cmn-orbit-arm {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+}
+
+.cmn-orbit-tile {
+  position: absolute;
+  top: 0;
+  left: 0;
+  translate: -50% -50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: 110px;
+  text-decoration: none;
+  color: #fff;
+  animation-name: cmn-orbit-spin;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+.cmn-orbit-tile .cmn-circle {
+  position: relative;
+  border-radius: 50%;
+  border: 4px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+  transition: box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.cmn-orbit-tile .cmn-name {
+  max-width: 96px;
+}
+
+@keyframes cmn-orbit-spin {
+  from { rotate: var(--orbit-start, 0deg); }
+  to   { rotate: var(--orbit-end, 360deg); }
+}
+
+/* Prestige cMoons ("epic") — same holographic shimmer language as CMoonPage.vue's own
+   .cmp-prestige-badge, adapted into a spinning ring behind the circle instead of a border. */
+.cmn-orbit-tile--prestige .cmn-circle {
+  border-color: #ffd75e;
+}
+.cmn-orbit-prestige-glow {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  width: calc(100% + 16px);
+  height: calc(100% + 16px);
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, #ff5ec0, #ffd75e, #4fd6ff, #8a5cf6, #ff5ec0);
+  filter: blur(3px);
+  opacity: 0.85;
+  animation: cmn-orbit-prestige-spin 6s linear infinite;
+}
+.cmn-orbit-prestige-mark {
+  color: #ffd75e;
+  text-shadow: 0 0 6px rgba(255, 215, 94, 0.9);
+}
+@keyframes cmn-orbit-prestige-spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
+/* "Under attack" — admin-toggleable, purely cosmetic (see CMoon.underAttack's own schema
+   comment). A flickering fire-colored glow behind the circle, plus a small flame badge that
+   stays visible even with the flicker animation turned off (reduced motion, or just a glance). */
+.cmn-orbit-tile--under-attack .cmn-circle {
+  border-color: #ff6a3d;
+}
+.cmn-orbit-attack-glow {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  width: calc(100% + 20px);
+  height: calc(100% + 20px);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 150, 40, 0.65) 0%, rgba(255, 70, 10, 0.4) 45%, rgba(255, 30, 0, 0) 72%);
+  filter: blur(2px);
+  opacity: 0.85;
+  animation: cmn-orbit-attack-flicker 1.1s ease-in-out infinite;
+}
+@keyframes cmn-orbit-attack-flicker {
+  0%, 100% { opacity: 0.6; scale: 0.94; }
+  45%      { opacity: 1;   scale: 1.08; }
+  70%      { opacity: 0.8; scale: 1;    }
+}
+.cmn-attack-badge {
+  position: absolute;
+  left: -4px;
+  top: -4px;
+  font-size: 0.85rem;
+  filter: drop-shadow(0 0 4px rgba(255, 90, 0, 0.9));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmn-orbit-pivot,
+  .cmn-orbit-tile,
+  .cmn-orbit-prestige-glow,
+  .cmn-orbit-attack-glow {
+    animation: none;
+  }
+}
+
 /* Hover highlight only for devices that actually have a real mouse — otherwise touch devices get
    a "sticky hover" that never clears until a second tap elsewhere. */
 @media (hover: hover) and (pointer: fine) {
-  .cmn-tile:hover .cmn-circle {
+  .cmn-orbit-tile:hover .cmn-circle {
     border-color: var(--cmn-accent);
     box-shadow: 0 0 18px 4px rgba(126, 200, 255, 0.65);
   }
-  .cmn-tile:hover {
-    transform: translateY(-2px);
+  .cmn-orbit-tile:hover {
+    scale: 1.08;
   }
 }
 
 /* Focus gets the same highlight as hover, so keyboard users get an equivalent affordance rather
    than relying on the default outline alone. */
-.cmn-tile:focus-visible {
+.cmn-orbit-tile:focus-visible {
   outline: 3px solid #ffd75e;
   outline-offset: 3px;
-  transform: translateY(-2px);
+  scale: 1.08;
 }
-.cmn-tile:focus-visible .cmn-circle {
+.cmn-orbit-tile:focus-visible .cmn-circle {
   border-color: var(--cmn-accent);
   box-shadow: 0 0 18px 4px rgba(126, 200, 255, 0.65);
 }
