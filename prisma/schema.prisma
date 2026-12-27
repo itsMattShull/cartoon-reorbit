@@ -1752,7 +1752,7 @@ model PackRarityConfig {
   packId             String
   rarity             String
   count              Int
-  probabilityPercent Int    @default(100)
+  probabilityPercent Float  @default(100)
 
   pack Pack @relation(fields: [packId], references: [id])
 
@@ -1763,7 +1763,7 @@ model PackCtoonOption {
   id      String @id @default(uuid())
   packId  String
   ctoonId String
-  weight  Int    @default(1)
+  weight  Float  @default(1)
 
   pack  Pack  @relation(fields: [packId], references: [id])
   ctoon Ctoon @relation(fields: [ctoonId], references: [id])

@@ -18,7 +18,7 @@
 
         <template v-else-if="preview">
           <p v-if="!preview.ctoons.length" class="py-8 text-center text-gray-500">
-            No pack exclusives with remaining quantity were found in {{ preview.year }}'s packs.
+            No limited-quantity pack exclusives with any left were found in {{ preview.year }}'s packs.
           </p>
 
           <template v-else>
@@ -43,6 +43,7 @@
             <ul class="rounded-md bg-gray-50 px-3 py-2 text-[11px] text-gray-600">
               <li>Goes on sale {{ releaseLabel }} (Central). Not live until then.</li>
               <li>{{ EOY_DAILY_LIMIT }} buys per user per day (resets at 8pm Central), no total limit.</li>
+              <li>Unlimited cToons are left out.</li>
               <li>Uses a placeholder image. You can replace it on the pack's Edit page.</li>
             </ul>
 
@@ -63,9 +64,6 @@
                   <template v-else>none selected</template>
                 </span>
               </div>
-              <p v-if="group.tooMany" class="px-2 py-1 text-[11px] text-amber-800">
-                More than 100 selected: the Edit page can't save this pack until there are 100 or fewer.
-              </p>
               <label
                 v-for="c in group.ctoons"
                 :key="c.id"
@@ -78,7 +76,7 @@
                   <span class="block truncate text-[10px] text-gray-500">{{ c.packs.join(', ') }}</span>
                 </span>
                 <span class="whitespace-nowrap text-[11px] text-gray-600">
-                  {{ c.remaining === null ? 'Unlimited' : `${c.remaining.toLocaleString()} left` }}
+                  {{ c.remaining.toLocaleString() }} left
                 </span>
               </label>
             </section>
@@ -134,8 +132,7 @@ const groups = computed(() => {
   return [...map].map(([rarity, ctoons]) => ({
     rarity,
     ctoons,
-    config: rarityConfigs.find(r => r.rarity === rarity),
-    tooMany: ctoons.filter(c => !excluded.value.has(c.id)).length > 100
+    config: rarityConfigs.find(r => r.rarity === rarity)
   }))
 })
 

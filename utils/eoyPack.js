@@ -2,6 +2,8 @@
 // Settings for the "Create EoY pack" button on Manage Packs. Pure, so the review modal and the
 // server build the pack's rarity setup from the same rules.
 
+import { MIN_ODDS, splitOdds } from './packOdds.js'
+
 export const EOY_PLACEHOLDER_IMAGE = '/eoy-pack-placeholder.png'
 export const EOY_DAILY_LIMIT = 2
 export const EOY_DEFAULT_PRICE = 900
@@ -46,13 +48,9 @@ export function buildEoyPackContents(ctoons) {
     const def = RARITY_DEFAULTS[rarity] || OTHER_RARITY
     rarityConfigs.push({ rarity, count: Math.min(def.count, ids.length), probabilityPercent: def.probabilityPercent })
 
-    // Even split that totals 100 (what the Edit Pack page requires). Past 100 cToons in one rarity
-    // a whole-number split can't total 100, so each gets the minimum of 1.
-    const base = Math.floor(100 / ids.length)
-    let extra = 100 - base * ids.length
-    for (const ctoonId of ids) {
-      ctoonOptions.push({ ctoonId, weight: base === 0 ? 1 : base + (extra-- > 0 ? 1 : 0) })
-    }
+    // Even split that totals 100 (what the Edit Pack page requires).
+    const weights = splitOdds(100, ids.length)
+    ids.forEach((ctoonId, i) => ctoonOptions.push({ ctoonId, weight: weights[i] || MIN_ODDS }))
   }
 
   // A pack needs at least one guaranteed rarity: promote the most common one if none is.

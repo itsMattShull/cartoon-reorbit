@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { skipUnlessDb, boot, mkUser, mkCtoon, mkUserCtoon, startApi } from './helpers/dbKit.js'
 import { buildEoyPackContents } from '../utils/eoyPack.js'
+import { sumOdds, roundOdds } from '../utils/packOdds.js'
 
 const run = skipUnlessDb ? test.skip : test
 let prisma, api, admin, scheduledEventsQueue, getEoyCandidates, getEoyDates
@@ -53,39 +54,48 @@ test('every rarity gets a valid count, weights totalling 100, and one guaranteed
   assert.equal(buildEoyPackContents(toons('Very Rare', 2)).rarityConfigs[0].probabilityPercent, 100)
 })
 
+test('more than 100 cToons of one rarity still total exactly 100, in 2-decimal odds', () => {
+  for (const n of [101, 137, 300, 999]) {
+    const { ctoonOptions } = buildEoyPackContents(Array.from({ length: n }, (_, i) => ({ id: `c${i}`, rarity: 'Common' })))
+    const weights = ctoonOptions.map(o => o.weight)
+    assert.equal(sumOdds(weights), 100, `${n} cToons`)
+    assert.ok(weights.every(w => w >= 0.01 && roundOdds(w) === w), `${n} cToons`)
+  }
+})
+
 test('the release is midnight Central on the next January 1st, by the Central calendar year', { skip: skipUnlessDb }, () => {
   assert.equal(getEoyDates(new Date('2026-12-27T12:00:00Z')).releaseAt.toISOString(), '2027-01-01T06:00:00.000Z')
   // Already 2027 in UTC, still 2026 in Chicago.
   assert.equal(getEoyDates(new Date('2027-01-01T03:00:00Z')).year, 2026)
 })
 
-run('only still-available pack exclusives from packs released this year are offered', async () => {
+run('only still-available, limited pack exclusives from packs released this year are offered', async () => {
   // A year of its own, so packs left by other tests stay out of the way.
   const now = new Date('2091-12-20T12:00:00Z')
   const released = { sentAt: new Date('2091-03-01T12:00:00Z') }
 
-  const [good, unlimited, inShop, soldOut, lastYear, draft, windowCloses] = await Promise.all([
+  const [good, unlimited, inShop, soldOut, lastYear, draft, windowCloses, openEnded] = await Promise.all([
     exclusive(),
     exclusive({ quantity: null }),
     exclusive({ inCmart: true }),
     exclusive({ quantity: 1 }),
     exclusive(),
     exclusive(),
-    exclusive({ quantity: 999999999, mintLimitType: 'timeBased', mintEndDate: new Date('2091-12-31T00:00:00Z') })
+    exclusive({ quantity: 999999999, mintLimitType: 'timeBased', mintEndDate: new Date('2091-12-31T00:00:00Z') }),
+    exclusive({ quantity: 999999999, mintLimitType: 'timeBased', mintEndDate: new Date('2092-06-01T00:00:00Z') })
   ])
   await mkUserCtoon(prisma, admin.id, soldOut.id)
   await mkUserCtoon(prisma, admin.id, good.id)
   const first = await mkPack([good, inShop, soldOut, windowCloses], released)
-  const second = await mkPack([good, unlimited], released)
+  const second = await mkPack([good, unlimited, openEnded], released)
   await mkPack([lastYear], { sentAt: new Date('2090-12-31T12:00:00Z') })
   await mkPack([draft]) // never went on sale
 
   const { ctoons } = await getEoyCandidates(prisma, now)
   const byId = new Map(ctoons.map(c => [c.id, c]))
-  for (const c of [inShop, soldOut, lastYear, draft, windowCloses]) assert.ok(!byId.has(c.id), c.name)
+  for (const c of [unlimited, inShop, soldOut, lastYear, draft, windowCloses, openEnded]) assert.ok(!byId.has(c.id), c.name)
   assert.equal(byId.get(good.id).remaining, 9)
   assert.deepEqual(byId.get(good.id).packs.sort(), [first.name, second.name].sort())
-  assert.equal(byId.get(unlimited.id).remaining, null)
 })
 
 run('creates a pack that is not live, on the placeholder, releasing Jan 1, limited to 2 a day', async () => {
