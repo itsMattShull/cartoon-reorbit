@@ -351,13 +351,18 @@ export async function notifyPvpPackWon (db, { userId, packName }) {
  * personally. No contextId/contextType: the raid is over for this recipient either way, so there
  * is nothing left to click through to (see CMOON_RAID_KICKED_AFK's own schema comment).
  */
-export async function notifyCMoonRaidKickedAfk (db, { userId, enemyName }) {
+// `penaltyText` (e.g. "30 more minutes") is only passed when the AFK-kick rejoin penalty is
+// actually enabled and non-zero (see cmoonRaidSocket.js's applyAfkKicks) — null otherwise, so the
+// body never claims a penalty that isn't configured. Without this, a kicked player had no way to
+// connect "I got kicked" to their rejoin cooldown suddenly being much longer than usual.
+export async function notifyCMoonRaidKickedAfk (db, { userId, enemyName, penaltyText = null }) {
   if (!(await isNotifiable(db, userId))) return false
   return createNotification(db, {
     userId,
     type: NOTIFICATION_TYPES.CMOON_RAID_KICKED_AFK,
     title: `You were kicked from the ${enemyName || 'raid'} for inactivity`,
     body: 'Auto-moving for too many rounds in a row kicks you out with no rewards. Stay active to keep your spot next time!'
+      + (penaltyText ? ` This also added an extra wait before you can start or join another raid: ${penaltyText}.` : '')
   })
 }
 

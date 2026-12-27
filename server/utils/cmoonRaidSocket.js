@@ -560,6 +560,13 @@ function broadcast(io, raid, event, extra) {
 // `reservedForRaidId`: lets a caller that has already reserved this user's slot skip the
 // "already in a raid" rejection for that one raid. cmoonraid:join no longer needs it — it now runs
 // this BEFORE reserving (see its own comment) and re-checks raidByUser synchronously after.
+// "3 more minutes"/"1 more minute" — rounds UP so a cooldown that's about to clear never reads
+// as "0 more minutes" (confusing — sounds already-over) and never undercounts how long is left.
+function formatCooldownRemaining(nextAllowed) {
+  const minutes = Math.max(1, Math.ceil((nextAllowed.getTime() - Date.now()) / 60000))
+  return minutes === 1 ? '1 more minute' : `${minutes} more minutes`
+}
+
 async function loadEligibility({ userId, enemyMember, reservedForRaidId = null }) {
   const user = await db.user.findUnique({
     where: { id: userId },
@@ -578,7 +585,7 @@ async function loadEligibility({ userId, enemyMember, reservedForRaidId = null }
   if (raidConfig?.cMoonRaidRejoinCooldownEnabled && rejoinCooldownSeconds > 0 && user.lastCMoonRaidEndedAt) {
     const nextAllowed = new Date(user.lastCMoonRaidEndedAt.getTime() + rejoinCooldownSeconds * 1000)
     if (nextAllowed > new Date()) {
-      return { ok: false, message: 'You must wait a bit before joining another raid' }
+      return { ok: false, message: `You must wait ${formatCooldownRemaining(nextAllowed)} before joining another raid` }
     }
   }
   // Separate, harsher penalty on top of the general rejoin cooldown above — only ever charged for
@@ -589,7 +596,7 @@ async function loadEligibility({ userId, enemyMember, reservedForRaidId = null }
   if (raidConfig?.cMoonRaidAfkKickPenaltyEnabled && afkKickPenaltySeconds > 0 && user.lastCMoonRaidAfkKickAt) {
     const nextAllowed = new Date(user.lastCMoonRaidAfkKickAt.getTime() + afkKickPenaltySeconds * 1000)
     if (nextAllowed > new Date()) {
-      return { ok: false, message: 'You were removed from your last raid for inactivity — you can start or join another raid in a bit' }
+      return { ok: false, message: `You were removed from your last raid for inactivity, which carries an extra wait before you can start or join another: ${formatCooldownRemaining(nextAllowed)}` }
     }
   }
   const activeRaidId = raidByUser.get(userId)
@@ -1000,8 +1007,19 @@ async function applyAfkKicks(io, raid) {
   // never receive this one.
   broadcast(io, raid, EV('participantKicked'), { kicked: kickedPayload })
 
+  // Named here so the kicked player can actually connect "I got kicked" to "my rejoin timer
+  // jumped" instead of just seeing the longer wait with no explanation (see
+  // GlobalGameConfig.cMoonRaidAfkKickPenaltyEnabled/Seconds' own schema comment for the penalty
+  // itself) — a fresh config read rather than threading raidConfig through from loadEligibility,
+  // since this runs on an entirely separate call path (closeRound's sweep, not a join/start
+  // request) with no config already in scope.
+  const afkPenaltyConfig = await getGlobalConfig().catch(() => null)
+  const afkPenaltySeconds = afkPenaltyConfig?.cMoonRaidAfkKickPenaltySeconds ?? 0
+  const afkPenaltyText = (afkPenaltyConfig?.cMoonRaidAfkKickPenaltyEnabled && afkPenaltySeconds > 0)
+    ? formatCooldownRemaining(new Date(Date.now() + afkPenaltySeconds * 1000))
+    : null
   for (const p of kicked) {
-    notifyCMoonRaidKickedAfk(db, { userId: p.userId, enemyName: raid.enemyName }).catch(() => {})
+    notifyCMoonRaidKickedAfk(db, { userId: p.userId, enemyName: raid.enemyName, penaltyText: afkPenaltyText }).catch(() => {})
   }
   pushUserNotifications(io, kicked.map(p => p.userId))
 
