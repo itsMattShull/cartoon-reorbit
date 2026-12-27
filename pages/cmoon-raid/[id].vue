@@ -119,10 +119,11 @@
                duplicated in each). One compact dropdown, same shape/footprint as the special-attack
                picker — selecting an option sends it immediately and resets to the placeholder, so
                this never grows the page or needs its own scrolling. The fading bubbles themselves
-               render in CMoonQuickChatHost (mounted at the layout root — see that component's own
-               comment for why), never inline here. Disabled for the 2s client-side mirror of the
-               server's own per-player cooldown, purely cosmetic (the server enforces the real one)
-               so a tap during the window doesn't look like it silently did nothing. -->
+               render per-player, anchored to that sender's own roster/fighter card further down
+               (see quickChatBubbles' own comment in the script), not inline here. Disabled for the
+               2s client-side mirror of the server's own per-player cooldown, purely cosmetic (the
+               server enforces the real one) so a tap during the window doesn't look like it
+               silently did nothing. -->
           <div v-if="hasJoined && raid.status !== 'RESOLVED' && quickChatOptions.length" class="cr-quickchat-bar">
             <select
               class="cr-select" :disabled="quickChatCooldownUntil > nowTick"
@@ -137,6 +138,7 @@
           <div v-if="raid.status === 'FORMING'" class="space-y-2">
             <p class="text-sm text-gray-600">
               <template v-if="raid.leaderKeepOpen">The raid leader is keeping the lobby open.</template>
+              <template v-else-if="raid.joinWindowAutoStartEnabled === false">This lobby won't start on its own — the leader needs to hit "Start now," or everyone votes to begin.</template>
               <template v-else>Joining closes in <span class="font-semibold tabular-nums">{{ joinCountdown }}s</span></template>
               — up to {{ raid.maxParticipants }} players from any cMoon can fight this boss together, each earning
               points for their own cMoon.
@@ -170,8 +172,13 @@
             </div>
 
             <ul class="cr-roster">
-              <li v-for="p in raid.participants" :key="p.userId">
+              <li v-for="p in raid.participants" :key="p.userId" class="cr-roster-item">
                 <CMoonRaidFighter :participant="p" :is-me="p.userId === user?.id" />
+                <Transition name="cr-quickchat-bubble">
+                  <div v-if="quickChatBubbles[p.userId]" :key="quickChatBubbles[p.userId].id" class="cr-quickchat-bubble">
+                    {{ quickChatBubbles[p.userId].text }}
+                  </div>
+                </Transition>
               </li>
               <li v-for="n in Math.max(0, raid.maxParticipants - raid.participants.length)" :key="`open-${n}`" class="cr-roster-open">Open slot</li>
             </ul>
@@ -291,7 +298,17 @@
                 <li v-for="p in visibleParticipants" :key="p.userId" class="cr-fighter-row text-xs relative">
                   <!-- Line 1: who (team colors + rank), their special charge, and their round status. -->
                   <div class="cr-fighter-line">
-                    <CMoonRaidFighter :participant="p" variant="compact" :is-me="p.userId === user?.id" :knocked-out="p.knockedOut" class="cr-fighter-badge" />
+                    <!-- The bubble is scoped to just this wrapper (not the whole row) so it only
+                         ever overlays the fighter's own badge, never the charge meter/Ready-Deciding
+                         status text next to it — both stay readable while a message is showing. -->
+                    <span class="cr-fighter-badge-wrap">
+                      <CMoonRaidFighter :participant="p" variant="compact" :is-me="p.userId === user?.id" :knocked-out="p.knockedOut" class="cr-fighter-badge" />
+                      <Transition name="cr-quickchat-bubble">
+                        <div v-if="quickChatBubbles[p.userId]" :key="quickChatBubbles[p.userId].id" class="cr-quickchat-bubble">
+                          {{ quickChatBubbles[p.userId].text }}
+                        </div>
+                      </Transition>
+                    </span>
                     <!-- Teammate charge meter — shown for everyone, not just myself. Each fighter
                          charges THEIR OWN cMoon's special, so the meter only shows for players
                          whose team has one. -->
@@ -563,15 +580,52 @@ onMounted(async () => {
 })
 
 // Quick chat (see cmoonraid:quickChat's own comment in cmoonRaidSocket.js) — same "fetch the
-// admin-configured options list once" shape as specialAttackOptions just above. The fading
-// bubbles themselves render in the globally-mounted CMoonQuickChatHost, not here; this page only
-// owns the picker and its own client-side cooldown mirror.
+// admin-configured options list once" shape as specialAttackOptions just above.
 const quickChatOptions = ref([])
 onMounted(async () => {
   try {
     const data = await $fetch('/api/cmoon/quick-chat-messages', { credentials: 'include' })
     quickChatOptions.value = Array.isArray(data?.messages) ? data.messages : []
   } catch {}
+})
+
+// Fading bubbles, one per player, anchored to that player's own roster/fighter card (see the
+// template's own cr-quickchat-bubble usage) rather than a single global stack — feedback was that
+// a top-center feed didn't read as "whose line is this" at a glance. Keyed by userId so a second
+// message from the same player replaces (not stacks on top of) their still-showing one, resetting
+// its timer. `events` can batch more than one new message in a single watcher tick (Vue coalesces
+// synchronous ref pushes — e.g. two players firing within the same tick), so every unseen entry is
+// applied, not just the newest.
+const QUICK_CHAT_SHOW_MS = 5000
+const quickChatBubbles = ref({}) // userId -> { id, text, username }
+const quickChatBubbleTimers = new Map() // userId -> timeout handle
+function clearQuickChatBubble(userId) {
+  const { [userId]: _omit, ...rest } = quickChatBubbles.value
+  quickChatBubbles.value = rest
+  const t = quickChatBubbleTimers.get(userId)
+  if (t) { clearTimeout(t); quickChatBubbleTimers.delete(userId) }
+}
+// Seeded from whatever's already in the (module-level, shared-across-pages) event log BEFORE this
+// page's watcher is registered, so anything left over from a previous raid visited earlier in the
+// same session reads as already-seen rather than flashing as a brand-new bubble on mount. A Set of
+// seen ids (rather than just the last-seen id) survives the buffer rotating past whatever this page
+// saw last: with only a last-seen id, once that id ages out of the shared ring buffer's last-20
+// window, findIndex can no longer find it and returns -1 — indistinguishable from "seen nothing
+// yet" — which replayed the entire current buffer as brand-new bubbles. Pruned each tick to just
+// what the buffer still holds, so this never grows past the buffer's own cap.
+const seenQuickChatIds = new Set(raidSocket.quickChatEvents.value.map(e => e?.id).filter(Boolean))
+watch(() => raidSocket.quickChatEvents.value, (events) => {
+  if (!events.length) return
+  const unseen = events.filter(e => e?.id && e?.userId && !seenQuickChatIds.has(e.id))
+  for (const e of unseen) {
+    seenQuickChatIds.add(e.id)
+    const existingTimer = quickChatBubbleTimers.get(e.userId)
+    if (existingTimer) clearTimeout(existingTimer)
+    quickChatBubbles.value = { ...quickChatBubbles.value, [e.userId]: { id: e.id, text: e.text, username: e.username } }
+    quickChatBubbleTimers.set(e.userId, setTimeout(() => clearQuickChatBubble(e.userId), QUICK_CHAT_SHOW_MS))
+  }
+  const currentIds = new Set(events.map(e => e?.id).filter(Boolean))
+  for (const id of seenQuickChatIds) { if (!currentIds.has(id)) seenQuickChatIds.delete(id) }
 })
 // Purely cosmetic client-side mirror of the server's own 2s cooldown (cmoonraid:quickChat enforces
 // the real one) — ticked off the same 250ms interval as joinCountdown/roundCountdown above rather
@@ -1117,6 +1171,8 @@ onUnmounted(() => {
   if (specialUseTimer) clearTimeout(specialUseTimer)
   if (shakeTimer) clearTimeout(shakeTimer)
   if (captainEntranceTimer) clearTimeout(captainEntranceTimer)
+  for (const t of quickChatBubbleTimers.values()) clearTimeout(t)
+  quickChatBubbleTimers.clear()
   if (afkKickTimer) clearTimeout(afkKickTimer)
   if (resultFlashTimer) clearTimeout(resultFlashTimer)
   battleMusic.stop()
@@ -1130,6 +1186,38 @@ onUnmounted(() => {
 .cr-team-chip { font-size: 11px; font-weight: 800; border-radius: 999px; padding: 2px 10px; }
 .cr-team-count { font-weight: 700; opacity: 0.85; }
 .cr-roster { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.cr-roster-item { position: relative; }
+
+/* ── Quick-chat bubble, anchored to the sender's own roster/fighter card (feedback: a single
+   top-center feed didn't read as "whose line is this" at a glance) — absolutely positioned so it
+   never occupies flex/grid space of its own (no reflow, no new scrolling), capped to the card's
+   own width so it can never spill into a neighboring grid column, and kept within the card's own
+   box (no negative offset escaping upward) so an ancestor's scroll/overflow clipping can never cut
+   it off, including the very top row of main-content's own internal scrollbar (see
+   mainContentScrollY's own comment above). */
+.cr-quickchat-bubble {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  right: 2px;
+  z-index: 5;
+  background: rgba(17, 24, 39, 0.92);
+  color: #fff;
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 11px;
+  line-height: 1.25;
+  font-weight: 600;
+  text-align: center;
+  overflow-wrap: break-word;
+  pointer-events: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+.cr-quickchat-bubble-enter-active, .cr-quickchat-bubble-leave-active { transition: opacity 0.3s ease; }
+.cr-quickchat-bubble-enter-from, .cr-quickchat-bubble-leave-to { opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .cr-quickchat-bubble-enter-active, .cr-quickchat-bubble-leave-active { transition: none; }
+}
 /* Live-combat fighter list — same auto-fill grid shape as .cr-roster above (FORMING/RESOLVED's
    roster), so an 8-player party wraps into multiple columns instead of stacking into one long
    column. This is the single biggest contributor to IN_PROGRESS's height with a large party, since
@@ -1145,6 +1233,7 @@ onUnmounted(() => {
 }
 .cr-fighter-row { display: flex; flex-direction: column; gap: 4px; }
 .cr-fighter-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cr-fighter-badge-wrap { position: relative; min-width: 0; }
 .cr-fighter-badge { flex: 0 1 auto; min-width: 0; }
 .cr-fighter-status { margin-left: auto; font-size: 10px; flex-shrink: 0; }
 .cr-hp-line { position: relative; display: flex; align-items: center; gap: 8px; padding-left: 4px; }
