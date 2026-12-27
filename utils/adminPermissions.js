@@ -139,6 +139,7 @@ export const ADMIN_API_SEGMENT_PERMS = {
   'cmoon-riddles': ['cMoonRiddles'],
   'cmoon-scoring': ['cMoon'],
   'cmoon-seasons': ['manageNavigation'],
+  'cmoon-nav-center-image': ['manageNavigation'],
   'cmoon-settings': ['cMoon', 'cMoonEnemies', 'cMoonRiddles', 'cMoonHunts'],
   'cmoon-special-attacks': ['cMoon', 'cMoonEnemies'],
   'cmoon-quick-chat-messages': ['cMoon', 'cMoonEnemies'],

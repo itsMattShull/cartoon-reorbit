@@ -36,11 +36,19 @@ async function getAllCMoons() {
 
 export default defineEventHandler(async (event) => {
   const config = await getGlobalConfig()
-  if (!config?.cMoonEnabled) return { cMoonEnabled: false, cmoons: [] }
-
-  const all = await getAllCMoons()
   const query = getQuery(event)
   const view = query?.view
+  if (!config?.cMoonEnabled) {
+    // Still carries the orbit center image even while cMoon is disabled: an admin preparing nav
+    // assets (uploading the image, say) before flipping the feature on needs the Manage
+    // Navigation preview to reflect what's actually stored, not go blank just because the public
+    // page itself isn't live yet.
+    return view === 'nav'
+      ? { cMoonEnabled: false, cmoons: [], navCenterImagePath: config?.cMoonNavCenterImagePath || null }
+      : { cMoonEnabled: false, cmoons: [] }
+  }
+
+  const all = await getAllCMoons()
 
   if (view === 'buttons') {
     // The bottom-right button-pill list on a cMoon page — every OTHER cMoon that has opted in
@@ -74,7 +82,12 @@ export default defineEventHandler(async (event) => {
     ? all.filter(c => c.showOnNav)
     : all.filter(c => !c.joinLocked)
 
-  return { cMoonEnabled: true, cmoons }
+  // The orbit's center hub image (see GlobalGameConfig.cMoonNavCenterImagePath's own schema
+  // comment) — only the nav view's own console screen renders it, every other view ignores the
+  // extra field harmlessly.
+  return view === 'nav'
+    ? { cMoonEnabled: true, cmoons, navCenterImagePath: config?.cMoonNavCenterImagePath || null }
+    : { cMoonEnabled: true, cmoons }
 })
 
 // Imported by the admin cMoon mutation routes (create/update/delete/image) so a name, color, or

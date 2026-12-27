@@ -2447,6 +2447,13 @@ model GlobalGameConfig {
   // into a fixed-size box with `object-fit: fill`, so no natural-dimensions bookkeeping is needed
   // here the way the overlay above needs its own width/height.
   logoPath                       String?
+  // The cMoon nav page's (/cmoon-nav) center "orbit hub" image — the cMoons orbit around this
+  // (see components/newsite/CMoonNav.vue's orbit layout). Null = falls back to the site-wide
+  // topbar logo above (logoPath, or ITS OWN bundled default if that's unset too), so the page
+  // always has something sensible in the center even before an admin uploads a dedicated one.
+  // Stored and served as-is, same "never resized/re-encoded" stance as logoPath, so an uploaded
+  // animated GIF stays animated.
+  cMoonNavCenterImagePath        String?
   // Game tile images shown on the Games page
   gameTileWinballImagePath       String?
   gameTileLottoImagePath         String?
