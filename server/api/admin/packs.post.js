@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url'
 
 import { prisma as db } from '@/server/prisma'
 import { schedulePackToggle, bestEffort } from '@/server/utils/queues'
+import { isValidOdds, roundOdds } from '@/utils/packOdds'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const baseDir = process.env.NODE_ENV === 'production'
@@ -191,10 +192,10 @@ export default defineEventHandler(async (event) => {
           statusMessage: 'At least one rarity must have a 100% probability.'
         })
       }
-      if (probabilities.some(p => p < 1 || p > 100)) {
+      if (!probabilities.every(isValidOdds)) {
         throw createError({
           statusCode: 400,
-          statusMessage: 'Probabilities must be between 1% and 100%.'
+          statusMessage: 'Probabilities must be between 0.01% and 100%.'
         })
       }
 
@@ -203,7 +204,7 @@ export default defineEventHandler(async (event) => {
           packId: pack.id,
           rarity: r.rarity,
           count: r.count,
-          probabilityPercent: r.probabilityPercent
+          probabilityPercent: roundOdds(r.probabilityPercent)
         }))
       })
     }
@@ -213,7 +214,7 @@ export default defineEventHandler(async (event) => {
         data: meta.ctoonOptions.map(o => ({
           packId: pack.id,
           ctoonId: o.ctoonId,
-          weight: o.weight || 1
+          weight: roundOdds(o.weight) || 1
         }))
       })
     }

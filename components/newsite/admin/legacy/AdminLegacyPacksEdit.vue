@@ -243,7 +243,7 @@
                 <!-- probability -->
                 <div class="flex items-center gap-1">
                   <input v-model.number="countsByRarity[rarity].probabilityPercent" type="number"
-                         min="1" max="100"
+                         min="0.01" step="0.01" max="100"
                          class="w-16 border rounded px-1 py-0.5 text-xs"/>
                   <span class="text-[10px] text-gray-500">%</span>
                 </div>
@@ -280,9 +280,9 @@
 
                   <div class="flex items-center gap-2 ml-auto">
                     <div class="flex items-center gap-1">
-                      <input v-model.number="weights[id]" type="number" min="1" max="100"
+                      <input v-model.number="weights[id]" type="number" min="0.01" step="0.01" max="100"
                              class="w-16 border rounded px-1 py-0.5 text-xs"
-                             @input="onManualWeight(rarity,id)"/>
+                             @change="onManualWeight(rarity,id)"/>
                       <span class="text-[10px] text-gray-500">%</span>
                     </div>
 
@@ -313,6 +313,7 @@
 
 /* ---------------- imports ---------------- */
 import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { MIN_ODDS, roundOdds, splitOdds, sumOdds } from '~/utils/packOdds'
 import { useRouter, useRoute, useFetch } from '#app'
 const uploadResources = useAdminResources()
 
@@ -456,16 +457,13 @@ const grouped = computed(() => {
 
 /* ------------- weight helpers ------------------ */
 const sumWeights = rarity =>
-  (grouped.value[rarity]||[]).reduce((s,id)=>s+(weights.value[id]||0),0)
+  sumOdds((grouped.value[rarity]||[]).map(id => weights.value[id]))
 
-/** distribute `total` points evenly (as whole numbers) across `ids`, mutating weights */
+/** distribute `total` points evenly (to 2 decimal places) across `ids`, mutating weights */
 function distributeEvenly(ids, total) {
   if (!ids.length) return
-  const base  = Math.floor(total/ids.length)
-  let extra   = total - base*ids.length
-  for (const id of ids) {
-    weights.value[id] = base + (extra-- > 0 ? 1 : 0)
-  }
+  const shares = splitOdds(total, ids.length)
+  ids.forEach((id, i) => { weights.value[id] = shares[i] })
 }
 
 function rebalance (rarity, fixedId=null) {
@@ -473,7 +471,7 @@ function rebalance (rarity, fixedId=null) {
   if (!ids.length) return
 
   if (fixedId) {
-    let remaining = 100 - weights.value[fixedId]
+    const remaining = roundOdds(100 - weights.value[fixedId])
     const others  = ids.filter(i=>i!==fixedId)
     distributeEvenly(others, remaining)
     return
@@ -541,8 +539,7 @@ function toggleSelect (cto) {
 }
 
 function onManualWeight (rarity,id) {
-  // weights.value[id] = Math.min(99,Math.max(1,Number(weights.value[id]||0)))
-  // rebalanceIfNeeded(rarity,id)
+  if (weights.value[id] !== '') weights.value[id] = roundOdds(weights.value[id])
 }
 
 function handleOutsideClick(e) {
@@ -603,7 +600,7 @@ const countsValid = computed(() =>
     !ids.length || (
       countsByRarity[r].count >= 1 &&
       countsByRarity[r].count <= ids.length &&
-      countsByRarity[r].probabilityPercent >= 1 &&
+      countsByRarity[r].probabilityPercent >= MIN_ODDS &&
       countsByRarity[r].probabilityPercent <= 100
     )
   ) && rarityConfigs.value.some(r=>r.probabilityPercent===100)

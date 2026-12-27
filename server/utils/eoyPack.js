@@ -1,10 +1,13 @@
 // server/utils/eoyPack.js
 // Which cToons go into the End of Year pack: every pack exclusive (not sold in cMart) from a pack
 // released this calendar year (Central time) that will still have supply when the EoY pack goes on
-// sale at midnight Central on the coming January 1st.
+// sale at midnight Central on the coming January 1st. Unlimited cToons are left out.
 
 import { centralLocalToUTC } from './centralTime.js'
 import { compareRarity } from '../../utils/eoyPack.js'
+
+// Stand-in quantity of a time-based release until its mint window closes: still unlimited.
+const TIME_BASED_CAP = 999999999
 
 const chicagoYear = (date) =>
   Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', year: 'numeric' }).format(date))
@@ -80,9 +83,10 @@ export async function getEoyCandidates(db, now = new Date()) {
   for (const { mintLimitType, mintEndDate, quantity, ...c } of byId.values()) {
     // A time-based mint window that closes before the release leaves nothing to pull.
     if (mintLimitType === 'timeBased' && mintEndDate && mintEndDate <= releaseAt) continue
-    const remaining = quantity === null ? null : quantity - (minted.get(c.id) || 0)
-    if (remaining !== null && remaining <= 0) continue
-    ctoons.push({ ...c, remaining }) // remaining: null = unlimited
+    if (quantity === null || quantity === TIME_BASED_CAP) continue
+    const remaining = quantity - (minted.get(c.id) || 0)
+    if (remaining <= 0) continue
+    ctoons.push({ ...c, remaining })
   }
   ctoons.sort((a, b) => compareRarity(a.rarity, b.rarity) || a.name.localeCompare(b.name))
 

@@ -15,7 +15,7 @@
 // • All writes happen in a single transaction.
 // • We delete old PackRarityConfig / PackCtoonOption rows, then
 //   recreate them from the payload.
-// • Each new PackCtoonOption weight is validated (1-100) and we
+// • Each new PackCtoonOption weight is validated (0.01-100) and we
 //   console.log the cToon’s name + weight as we go.
 // • deleteMany returns {count}; we log that too.
 
@@ -30,6 +30,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { prisma as db } from '@/server/prisma'
 import { schedulePackToggle, bestEffort } from '@/server/utils/queues'
+import { isValidOdds, roundOdds } from '@/utils/packOdds'
 
 /* ───────────── paths ───────────── */
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -64,7 +65,7 @@ function validateMeta (meta) {
 
   const probs = meta.rarityConfigs.map(r => r.probabilityPercent)
   if (!probs.some(p => p === 100)) throw createError({ statusCode: 400, statusMessage: 'At least one rarity must have 100% probability' })
-  if (probs.some(p => p < 1 || p > 100)) throw createError({ statusCode: 400, statusMessage: 'Probabilities must be 1–100' })
+  if (!probs.every(isValidOdds)) throw createError({ statusCode: 400, statusMessage: 'Probabilities must be 0.01–100' })
 
   const allowedBehaviors = new Set(['REMOVE_ON_ANY_RARITY_EMPTY', 'KEEP_IF_SINGLE_RARITY_EMPTY'])
   if (meta.sellOutBehavior && !allowedBehaviors.has(meta.sellOutBehavior)) {
@@ -216,7 +217,7 @@ export default defineEventHandler(async (event) => {
         packId,
         rarity: r.rarity,
         count:  r.count,
-        probabilityPercent: r.probabilityPercent
+        probabilityPercent: roundOdds(r.probabilityPercent)
       }))
     })
 
@@ -225,11 +226,10 @@ export default defineEventHandler(async (event) => {
 
     /* build & validate new options */
     const optionData = meta.ctoonOptions.map(o => {
-      const w = Number(o.weight)
-      if (isNaN(w) || w < 1 || w > 100)
+      if (!isValidOdds(o.weight))
         throw createError({ statusCode: 400, statusMessage: `Invalid weight "${o.weight}" for cToon ${o.ctoonId}` })
 
-      return { packId, ctoonId: o.ctoonId, weight: w }
+      return { packId, ctoonId: o.ctoonId, weight: roundOdds(o.weight) }
     })
 
     await tx.packCtoonOption.createMany({ data: optionData })
