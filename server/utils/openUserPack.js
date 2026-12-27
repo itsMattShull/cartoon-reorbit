@@ -21,6 +21,7 @@
 import { createError } from 'h3'
 import { lockAndAssertPacks, logPackOwners } from './userPackState.js'
 import { ogGtoonDisplay } from './ogGtoonDisplay.js'
+import { roundOdds, splitOdds } from '../../utils/packOdds.js'
 
 const TIME_BASED_CAP = 999999999
 
@@ -147,12 +148,10 @@ export async function openUserPack ({ db, mintQueue, userId, userPackId, rng = M
       // Redistribute the depleted options' weight across the survivors.
       if (depleted.length > 0 && remaining.length > 0) {
         const totalDepletedWeight = depleted.reduce((sum, o) => sum + o.weight, 0)
-        const baseShare = Math.floor(totalDepletedWeight / remaining.length)
-        let extraShare = totalDepletedWeight - baseShare * remaining.length
-        for (const opt of remaining) {
-          const share = baseShare + (extraShare-- > 0 ? 1 : 0)
-          if (share !== 0) {
-            await tx.packCtoonOption.update({ where: { id: opt.id }, data: { weight: opt.weight + share } })
+        const shares = splitOdds(totalDepletedWeight, remaining.length)
+        for (const [i, opt] of remaining.entries()) {
+          if (shares[i] !== 0) {
+            await tx.packCtoonOption.update({ where: { id: opt.id }, data: { weight: roundOdds(opt.weight + shares[i]) } })
           }
         }
       }

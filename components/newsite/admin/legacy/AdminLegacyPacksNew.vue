@@ -354,10 +354,11 @@
                   <input
                     v-model.number="countsByRarity[rarity].probabilityPercent"
                     type="number"
-                    min="1"
+                    min="0.01"
+                    step="0.01"
                     max="100"
                     class="w-16 border rounded px-1 py-0.5 text-xs"
-                    :title="'Probability of receiving ' + rarity + ' (1%–100%)'"
+                    :title="'Probability of receiving ' + rarity + ' (0.01%–100%)'"
                   />
                   <span class="text-[10px] text-gray-500">%</span>
                 </div>
@@ -403,10 +404,11 @@
                   <input
                     v-model.number="weights[id]"
                     type="number"
-                    min="1"
+                    min="0.01"
+                    step="0.01"
                     max="100"
                     class="w-16 border rounded px-1 py-0.5 text-xs"
-                    @input="onManualWeight(rarity, id)"
+                    @change="onManualWeight(rarity, id)"
                     :title="'Drop chance for ' + lookup[id]?.name"
                   />
                   <span class="text-[10px] text-gray-500">%</span>
@@ -446,6 +448,7 @@
 
 // Meta & imports
 import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { MIN_ODDS, roundOdds, splitOdds, sumOdds } from '~/utils/packOdds'
 import { useRouter } from '#app'
 const uploadResources = useAdminResources()
 
@@ -571,8 +574,7 @@ function assignDefaultWeights(rarity) {
 }
 
 function sumWeights(rarity) {
-  return (grouped.value[rarity]||[])
-    .reduce((sum,id) => sum + (weights.value[id]||0), 0)
+  return sumOdds((grouped.value[rarity]||[]).map(id => weights.value[id]))
 }
 
 // 5️⃣ Autocomplete & selection (single cToon)
@@ -617,18 +619,15 @@ function toggleSelect(cto) {
   searchInput.value?.blur()
 }
 function onManualWeight(rarity, id) {
-  const max = (grouped.value[rarity] || []).length === 1 ? 100 : 99
-  weights.value[id] = Math.min(max, Math.max(1, Number(weights.value[id] || 0)))
+  const max = (grouped.value[rarity] || []).length === 1 ? 100 : 100 - MIN_ODDS
+  weights.value[id] = roundOdds(Math.min(max, Math.max(MIN_ODDS, Number(weights.value[id] || 0))))
 }
 
-/** distribute `total` points evenly (as whole numbers) across `ids`, mutating weights */
+/** distribute `total` points evenly (to 2 decimal places) across `ids`, mutating weights */
 function distributeEvenly(ids, total) {
   if (!ids.length) return
-  const base  = Math.floor(total/ids.length)
-  let extra   = total - base*ids.length
-  for (const id of ids) {
-    weights.value[id] = base + (extra-- > 0 ? 1 : 0)
-  }
+  const shares = splitOdds(total, ids.length)
+  ids.forEach((id, i) => { weights.value[id] = shares[i] })
 }
 
 /**
@@ -738,7 +737,7 @@ const countsValid = computed(() =>
     !ids.length ||
     (
       countsByRarity[r].count >= 1 && countsByRarity[r].count <= ids.length &&
-      countsByRarity[r].probabilityPercent >= 1 && countsByRarity[r].probabilityPercent <= 100
+      countsByRarity[r].probabilityPercent >= MIN_ODDS && countsByRarity[r].probabilityPercent <= 100
     )
   ) && rarityConfigs.value.some(r => r.probabilityPercent === 100)
 )
@@ -748,7 +747,7 @@ const allValid = computed(() => {
 })
 const submitTooltip = computed(() => {
   if (!imageFile.value) return 'Thumbnail image required'
-  if (!countsValid.value) return 'Ensure at least one rarity has 100% and others 1–100%'
+  if (!countsValid.value) return 'Ensure at least one rarity has 100% and others 0.01–100%'
   if (!allValid.value) return 'Fix card counts or weights'
   return ''
 })

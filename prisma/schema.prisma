@@ -841,6 +841,12 @@ model User {
   // loadEligibility in server/utils/cmoonRaidSocket.js — gates starting OR joining another raid,
   // never a solo battle.
   lastCMoonRaidEndedAt   DateTime?
+  // When this user was last AFK-kicked out of an IN_PROGRESS raid specifically (applyAfkKicks) —
+  // a subset of what stamps lastCMoonRaidEndedAt above (every AFK kick also stamps that one), kept
+  // as its own column so GlobalGameConfig.cMoonRaidAfkKickPenaltyEnabled/Seconds can gate on JUST
+  // this, not every raid-ender. Never stamped by a normal win/loss/abandon resolution or a
+  // still-FORMING leave/cancel. See loadEligibility in server/utils/cmoonRaidSocket.js.
+  lastCMoonRaidAfkKickAt DateTime?
   // Full opt-out of the cMoon Enemy Battles popup — same "allow*" positive-boolean convention as
   // allowAuctionNotifications below (default true, so existing players keep today's behavior).
   // Checked in consider.post.js right alongside the master GlobalGameConfig.cMoonEnemyBattlesEnabled
@@ -1746,7 +1752,7 @@ model PackRarityConfig {
   packId             String
   rarity             String
   count              Int
-  probabilityPercent Int    @default(100)
+  probabilityPercent Float  @default(100)
 
   pack Pack @relation(fields: [packId], references: [id])
 
@@ -1757,7 +1763,7 @@ model PackCtoonOption {
   id      String @id @default(uuid())
   packId  String
   ctoonId String
-  weight  Int    @default(1)
+  weight  Float  @default(1)
 
   pack  Pack  @relation(fields: [packId], references: [id])
   ctoon Ctoon @relation(fields: [ctoonId], references: [id])
@@ -2699,6 +2705,16 @@ model GlobalGameConfig {
   // can additionally keep the window open past this via the in-memory leaderKeepOpen flag (see
   // cmoonRaidSocket.js), but the admin-configured default is what a fresh raid starts with.
   cMoonRaidJoinWindowSeconds           Int       @default(60)
+  // Whether the join window above is allowed to force-start combat purely because it expired —
+  // true (the default) preserves the existing behavior. Player feedback: forgetting to click
+  // "Start now" before the window ran out would silently start the fight anyway (solo if nobody
+  // else had joined yet) and burn the leader's next-raid cooldown for a fight they never meant to
+  // start. When an admin turns this off, sweep() in cmoonRaidSocket.js keeps re-arming a fresh
+  // window on expiry instead of calling startCombat — a raid then only ever begins once it fills
+  // every seat, the leader explicitly clicks "Start now," or a speed vote passes. Snapshotted onto
+  // each raid at creation, same as every other raid-wide toggle; never affects an already-
+  // IN_PROGRESS raid.
+  cMoonRaidJoinWindowAutoStartEnabled   Boolean   @default(true)
   // Multiplies the cMoon points a raid awards when it resolves with exactly ONE participant (a
   // player who started a raid boss and fought it alone, whether by choice or because nobody else
   // joined in time) — 100 means no bonus (the default, unchanged behavior), 100-500. Applied only
@@ -2731,6 +2747,19 @@ model GlobalGameConfig {
   cMoonRaidRejoinCooldownEnabled        Boolean   @default(false)
   // 0-10000 seconds; only meaningful while the toggle above is on.
   cMoonRaidRejoinCooldownSeconds        Int       @default(0)
+  // Extra, harsher cooldown on top of the general one above, charged only when a player is
+  // actually AFK-kicked out of an IN_PROGRESS raid (4 consecutive rounds with no action taken —
+  // see AFK_KICK_ROUNDS in cmoonRaidSocket.js), never for a normal win/loss or a FORMING-lobby
+  // leave/cancel. Off by default. Player feedback: the general rejoin cooldown above (if an admin
+  // even enables it) lands the same on everyone who fought a raid through, win or lose — this adds
+  // a distinct, stackable penalty specifically for abandoning one mid-fight, since the remaining
+  // party is stuck at whatever difficulty got locked in for the ORIGINAL party size (see
+  // raid.sizeScalePercent's own comment) regardless of who's actually still fighting. Stamped onto
+  // User.lastCMoonRaidAfkKickAt (separate column from lastCMoonRaidEndedAt, which keeps driving the
+  // general cooldown above unchanged) and checked in loadEligibility in cmoonRaidSocket.js.
+  cMoonRaidAfkKickPenaltyEnabled        Boolean   @default(false)
+  // 0-10000 seconds; only meaningful while the toggle above is on.
+  cMoonRaidAfkKickPenaltySeconds        Int       @default(0)
   // Every player's starting/max HP for a cMoon Enemy Battle (solo or raid), before any per-rank
   // bonus below — admin-editable here (Manage cMoons) instead of the server/utils/cmoonEnemyBattle.js
   // PLAYER_MAX_HP constant it replaces as the live source of truth; that constant now only serves
