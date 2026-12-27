@@ -840,6 +840,9 @@ export function buildRaidLobbyEntry(raid) {
     participants: participants.map(p => ({
       userId: p.userId,
       username: p.username,
+      // Player's own avatar, shown on CMoonRaidFighter.vue's crest instead of the team's — see
+      // publicRaidView's own comment on this in cmoonRaidSocket.js.
+      avatar: p.avatar || null,
       isInitiator: !!p.isInitiator,
       ...publicParticipantTeam(raid, p),
     })),

@@ -496,6 +496,14 @@ test('a lobby entry carries only public data', () => {
   assert.equal(entry.maxPartySize, MAX_PARTY_SIZE)
 })
 
+test('a lobby entry surfaces each participant\'s own avatar (shown on their fighter crest instead of the team\'s), null when unset', () => {
+  const withAvatar = participant('a', { isInitiator: true, cMoonId: 'moonA', avatar: 'cool-cat.png' })
+  const noAvatar = participant('b', { cMoonId: 'moonB' })
+  const entry = buildRaidLobbyEntry(raidWith([withAvatar, noAvatar]))
+  assert.equal(entry.participants.find(p => p.userId === 'a').avatar, 'cool-cat.png')
+  assert.equal(entry.participants.find(p => p.userId === 'b').avatar, null)
+})
+
 test('buildRaidLobby lists joinable raids first (closing soonest first), then full or in-combat raids', () => {
   const full = raidWith(['1', '2', '3', '4'].map(id => participant(id)), { id: 'full', joinDeadlineAt: 10, startedAt: 3 })
   const late = raidWith([participant('x')], { id: 'late', joinDeadlineAt: 500 })

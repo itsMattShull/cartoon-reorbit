@@ -8,8 +8,7 @@
     <span v-if="isCaptain" class="rf-captain-glow" aria-hidden="true"></span>
     <span class="rf-sash" aria-hidden="true"></span>
     <span class="rf-crest">
-      <CMoonAvatar v-if="team" :avatar-path="team.avatarPath || ''" :color="team.color || ''" :name="team.name || ''" />
-      <span v-else class="rf-crest-empty" aria-hidden="true">?</span>
+      <img :src="avatarSrc" alt="" class="rf-crest-img" />
     </span>
     <span class="rf-body">
       <span class="rf-name-row">
@@ -44,9 +43,12 @@
 
 <script setup>
 // One raid fighter shown off with their team colors and rank — used on the raid screen
-// (pages/cmoon-raid/[id].vue) and in the Raid Boss Lobby. Raids are cross-cMoon, so this
-// is how players see who they're fighting alongside: a sash in the fighter's cMoon color, their
-// cMoon's crest, and their rank as chevron insignia filled up to their tier on the global ladder.
+// (pages/cmoon-raid/[id].vue), the Raid Boss Lobby, and cMoon PvP (pages/cmoon-pvp/[id].vue —
+// shared with raid since it's the same "cross-cMoon fighter card" shape). Raids/PvP are
+// cross-cMoon, so this is how players see who they're fighting alongside/against: a sash in the
+// fighter's cMoon color, their OWN player avatar (not their cMoon's crest — player feedback was
+// that the team avatar made it hard to tell teammates apart at a glance), and their rank as
+// chevron insignia filled up to their tier on the global ladder.
 //
 // Colors only ever come from isSafeCMoonColor-validated hex (utils/cmoonColor.js) and are bound
 // as CSS custom properties through a style OBJECT, never a raw style string, so an admin-entered
@@ -55,7 +57,7 @@ import { computed } from 'vue'
 import { isSafeCMoonColor, lightenHex, contrastTextColor } from '~/utils/cmoonColor'
 
 const props = defineProps({
-  // { username, isInitiator, isCaptain, prestigeLevel, cMoon: { name, color, avatarPath, isPrestigeCMoon } | null, rank: { name, tierName, tierLevel, tierCount } | null }
+  // { username, avatar, isInitiator, isCaptain, prestigeLevel, cMoon: { name, color, avatarPath, isPrestigeCMoon } | null, rank: { name, tierName, tierLevel, tierCount } | null }
   participant: { type: Object, required: true },
   variant: { type: String, default: 'card' }, // 'card' (roster/lobby) | 'compact' (combat rows)
   isMe: { type: Boolean, default: false },
@@ -64,6 +66,12 @@ const props = defineProps({
 
 const FALLBACK = '#5b6b85'
 const MAX_CHEVRONS = 8
+
+// Same `/avatars/<filename>` + 'default.png' fallback convention used everywhere else a player's
+// own avatar is rendered (e.g. components/newsite/UserInfo.vue) — participant.avatar is null for
+// a fighter snapshotted before this field existed, or (in PvP) one who's reserved a team slot but
+// hasn't had their profile loaded yet.
+const avatarSrc = computed(() => `/avatars/${props.participant?.avatar || 'default.png'}`)
 
 const team = computed(() => props.participant?.cMoon || null)
 const rank = computed(() => props.participant?.rank || null)
@@ -154,19 +162,12 @@ const rankTitle = computed(() => {
   align-items: center;
   justify-content: center;
 }
-.rf-crest :deep(.cma-root), .rf-crest :deep(.cma-img), .rf-crest :deep(.cma-fallback) {
+.rf-crest-img {
   width: 100%;
   height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   object-fit: cover;
-  font-weight: 800;
 }
-.rf-crest :deep(.cma-fallback) { font-size: 20px; }
 .rf-compact .rf-crest { width: 24px; height: 24px; border-width: 2px; box-shadow: 0 0 0 1.5px var(--rf-team); }
-.rf-compact .rf-crest :deep(.cma-fallback) { font-size: 12px; }
-.rf-crest-empty { color: #94a3b8; font-weight: 800; }
 
 .rf-body { display: flex; flex-direction: column; min-width: 0; gap: 2px; padding-left: 6px; }
 .rf-compact .rf-body { flex-direction: row; align-items: center; gap: 6px; padding-left: 0; }
