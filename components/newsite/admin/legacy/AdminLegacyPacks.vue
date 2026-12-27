@@ -5,18 +5,30 @@
       <div class="flex items-center justify-between flex-wrap gap-2 mb-3">
         <h1 class="text-base font-semibold">Packs</h1>
 
-        <!-- Create New Pack button -->
-        <NuxtLink
-          to="/admin/packs/new"
-          class="inline-flex items-center justify-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700"
-        >
-          <!-- Plus icon -->
-          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="h-3.5 w-3.5">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-          </svg>
-          Create New Pack
-        </NuxtLink>
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            class="px-3 py-1.5 text-xs font-semibold rounded-md border border-blue-600 text-blue-700 bg-white hover:bg-blue-50"
+            @click="showEoyModal = true"
+          >
+            Create EoY pack
+          </button>
+
+          <!-- Create New Pack button -->
+          <NuxtLink
+            to="/admin/packs/new"
+            class="inline-flex items-center justify-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700"
+          >
+            <!-- Plus icon -->
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="h-3.5 w-3.5">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+            </svg>
+            Create New Pack
+          </NuxtLink>
+        </div>
       </div>
+
+      <EoyPackModal v-if="showEoyModal" @close="showEoyModal = false" @created="onEoyCreated" />
 
       <!-- Content -->
       <div>
@@ -159,6 +171,7 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import EoyPackModal from '~/components/newsite/admin/legacy/EoyPackModal.vue'
 
 const packs = ref([])
 const total = ref(0)
@@ -166,6 +179,13 @@ const page = ref(1)
 const pageSize = 50
 const pending = ref(false)
 const error = ref(null)
+const showEoyModal = ref(false)
+
+function onEoyCreated() {
+  showEoyModal.value = false
+  page.value = 1 // newest first, so the new pack is on page 1
+  fetchPacks()
+}
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 const showingRange = computed(() => {
