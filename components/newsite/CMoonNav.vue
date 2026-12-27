@@ -64,7 +64,7 @@
               <NuxtLink
                 :to="`/cmoon/${item.cmoon.id}`"
                 class="cmn-orbit-tile"
-                :class="{ 'cmn-orbit-tile--prestige': item.cmoon.isPrestigeCMoon }"
+                :class="{ 'cmn-orbit-tile--prestige': item.cmoon.isPrestigeCMoon, 'cmn-orbit-tile--under-attack': item.cmoon.underAttack }"
                 :style="{
                   rotate: (-item.startAngle) + 'deg',
                   '--orbit-start': (-item.startAngle) + 'deg',
@@ -73,14 +73,17 @@
                 }"
               >
                 <span v-if="item.cmoon.isPrestigeCMoon" class="cmn-orbit-prestige-glow" aria-hidden="true"></span>
+                <span v-if="item.cmoon.underAttack" class="cmn-orbit-attack-glow" aria-hidden="true"></span>
                 <span class="cmn-circle" :style="{ width: item.iconSize + 'px', height: item.iconSize + 'px' }">
                   <CMoonAvatar :avatar-path="item.cmoon.avatarPath" :color="item.cmoon.color" :name="item.cmoon.name" />
                   <span v-if="item.cmoon.joinLocked" class="cmn-lock" aria-hidden="true">🔒</span>
+                  <span v-if="item.cmoon.underAttack" class="cmn-attack-badge" title="Under attack" aria-hidden="true">🔥</span>
                 </span>
                 <span class="cmn-name">
                   <span v-if="item.cmoon.isPrestigeCMoon" class="cmn-orbit-prestige-mark" aria-hidden="true">✦</span>
                   {{ item.cmoon.name }}
                   <span v-if="item.cmoon.joinLocked" class="sr-only">(locked — view only)</span>
+                  <span v-if="item.cmoon.underAttack" class="sr-only">(under attack)</span>
                 </span>
               </NuxtLink>
             </div>
@@ -789,10 +792,43 @@ const spiralStrokeWidth = (spiral.pitch * 0.52).toFixed(2)
   to   { transform: rotate(360deg); }
 }
 
+/* "Under attack" — admin-toggleable, purely cosmetic (see CMoon.underAttack's own schema
+   comment). A flickering fire-colored glow behind the circle, plus a small flame badge that
+   stays visible even with the flicker animation turned off (reduced motion, or just a glance). */
+.cmn-orbit-tile--under-attack .cmn-circle {
+  border-color: #ff6a3d;
+}
+.cmn-orbit-attack-glow {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  width: calc(100% + 20px);
+  height: calc(100% + 20px);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 150, 40, 0.65) 0%, rgba(255, 70, 10, 0.4) 45%, rgba(255, 30, 0, 0) 72%);
+  filter: blur(2px);
+  opacity: 0.85;
+  animation: cmn-orbit-attack-flicker 1.1s ease-in-out infinite;
+}
+@keyframes cmn-orbit-attack-flicker {
+  0%, 100% { opacity: 0.6; scale: 0.94; }
+  45%      { opacity: 1;   scale: 1.08; }
+  70%      { opacity: 0.8; scale: 1;    }
+}
+.cmn-attack-badge {
+  position: absolute;
+  left: -4px;
+  top: -4px;
+  font-size: 0.85rem;
+  filter: drop-shadow(0 0 4px rgba(255, 90, 0, 0.9));
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cmn-orbit-pivot,
   .cmn-orbit-tile,
-  .cmn-orbit-prestige-glow {
+  .cmn-orbit-prestige-glow,
+  .cmn-orbit-attack-glow {
     animation: none;
   }
 }

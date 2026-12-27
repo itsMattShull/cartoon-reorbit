@@ -5408,6 +5408,14 @@ model CMoon {
   // other display/eligibility toggle on this model.
   isPrestigeCMoon Boolean @default(false)
 
+  // Purely cosmetic admin toggle — renders a fire-like "under attack" effect around this cMoon's
+  // icon on the /cmoon-nav orbit (see CMoonNav.vue's own cmn-orbit-attack-glow), so admins can
+  // call attention to a cMoon during an event (a raid storyline, a rivalry, etc.) without that
+  // having any real gameplay effect: independent of joinLocked/showOnNav/isPrestigeCMoon, touches
+  // no battle/eligibility logic anywhere. Defaults off — an admin must explicitly flip it per
+  // cMoon, and nothing else ever sets it.
+  underAttack Boolean @default(false)
+
   // Public "cMoon page" content (/cmoon/[id]) — a display/catalog feature, independent
   // of the cMoonEnabled faction-join flag above. pageImagePath is exactly 800x600, matching CZone.
   // No longer rendered on the redesigned cMoon page (superseded by pageBannerImagePath +

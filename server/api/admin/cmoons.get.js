@@ -135,6 +135,7 @@ export default defineEventHandler(async (event) => {
       showOnNav: c.showOnNav,
       allowOptOutJoin: c.allowOptOutJoin,
       isPrestigeCMoon: c.isPrestigeCMoon,
+      underAttack: c.underAttack,
       memberCount: c.memberCount,
       pageImagePath: c.pageImagePath,
       pageDescription: c.pageDescription,
