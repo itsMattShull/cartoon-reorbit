@@ -16,6 +16,35 @@
 
       <p v-if="loadError" class="text-red-600">{{ loadError }}</p>
 
+      <!-- Orbit center image — the cMoons on /cmoon-nav orbit around this. -->
+      <div class="bg-white border rounded p-3 space-y-2">
+        <h2 class="font-semibold text-sm">Orbit Center Image</h2>
+        <p class="text-gray-500">
+          The image the cMoons orbit around on the cMoon navigation page. PNG, JPEG, GIF
+          (animated GIFs stay animated), or WebP, up to 5MB. Leave unset to use the site-wide
+          logo instead.
+        </p>
+        <p v-if="centerImageError" class="text-red-600">{{ centerImageError }}</p>
+        <div class="flex items-center gap-3 flex-wrap">
+          <div class="w-20 h-20 flex-shrink-0 rounded-full border bg-gray-100 flex items-center justify-center overflow-hidden">
+            <img v-if="centerImagePath" :src="centerImagePath" alt="" class="max-w-full max-h-full object-contain" />
+            <span v-else class="text-[10px] text-gray-400 text-center px-1">Using site logo</span>
+          </div>
+          <div class="flex flex-col gap-2">
+            <label class="px-3 py-1.5 text-xs font-semibold rounded-md border hover:bg-gray-50 cursor-pointer inline-block w-fit"
+              :class="{ 'opacity-50 pointer-events-none': centerImageUploading }">
+              {{ centerImageUploading ? 'Uploading…' : (centerImagePath ? 'Replace image' : 'Upload image') }}
+              <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" class="hidden" @change="uploadCenterImage" />
+            </label>
+            <button
+              v-if="centerImagePath" type="button"
+              class="text-red-600 hover:underline text-xs w-fit disabled:opacity-40"
+              :disabled="centerImageUploading" @click="removeCenterImage"
+            >Remove (revert to site logo)</button>
+          </div>
+        </div>
+      </div>
+
       <!-- Seasons list -->
       <div class="bg-white border rounded p-3 space-y-2">
         <div class="flex items-center justify-between">
@@ -183,6 +212,52 @@ const loading = ref(false)
 const loadError = ref('')
 const seasons = ref([])
 const deletingId = ref('')
+
+// ── Orbit center image ───────────────────────────────────────────────────────────────────────
+const centerImagePath = ref(null)
+const centerImageUploading = ref(false)
+const centerImageError = ref('')
+
+async function loadCenterImage() {
+  try {
+    const res = await $fetch('/api/cmoons', { params: { view: 'nav' } })
+    centerImagePath.value = res?.navCenterImagePath || null
+  } catch {
+    // Leave it unset — the upload/remove controls still work even if this preview fetch fails.
+  }
+}
+
+async function uploadCenterImage(e) {
+  const file = e.target.files?.[0]
+  e.target.value = '' // allow re-selecting the same file later
+  if (!file) return
+  centerImageError.value = ''
+  centerImageUploading.value = true
+  try {
+    const body = new FormData()
+    body.append('image', file)
+    const res = await $fetch('/api/admin/cmoon-nav-center-image', { method: 'POST', body })
+    centerImagePath.value = res?.cMoonNavCenterImagePath || null
+  } catch (e) {
+    centerImageError.value = e?.data?.statusMessage || 'Failed to upload image'
+  } finally {
+    centerImageUploading.value = false
+  }
+}
+
+async function removeCenterImage() {
+  if (!confirm('Remove the orbit center image? This reverts to the site logo and can\'t be undone.')) return
+  centerImageError.value = ''
+  centerImageUploading.value = true
+  try {
+    await $fetch('/api/admin/cmoon-nav-center-image', { method: 'DELETE' })
+    centerImagePath.value = null
+  } catch (e) {
+    centerImageError.value = e?.data?.statusMessage || 'Failed to remove image'
+  } finally {
+    centerImageUploading.value = false
+  }
+}
 
 const formOpen = ref(false)
 const editingId = ref('')
@@ -360,7 +435,7 @@ async function removeSeason(s) {
   }
 }
 
-onMounted(load)
+onMounted(() => { load(); loadCenterImage() })
 onBeforeUnmount(() => { blurbEditor.value?.destroy() })
 </script>
 

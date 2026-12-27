@@ -86,6 +86,32 @@ run('enemies.get.js: per-member timesDefeated/timesLost/timesCaptured, including
   assert.equal(boss.timesCaptured, 0)
 })
 
+run('enemies.get.js: raidRespawnAt is set for a raid boss on a timed cooldown, null otherwise', async () => {
+  const user = await mkUser(prisma)
+  const faction = await mkFaction(prisma)
+  const onCooldown = await mkMember(prisma, faction.id, {
+    isRaidBoss: true, raidCooldownMinutes: 30, raidDefeatedAt: new Date(),
+  })
+  // A one-time raid boss has no `availableAt` to count down to (it's locked until an admin
+  // revives it, not a timer) — raidRespawnAt must stay null rather than showing a bogus countdown.
+  const oneTime = await mkMember(prisma, faction.id, {
+    isRaidBoss: true, raidOneTime: true, raidDefeatedAt: new Date(),
+  })
+  // Never defeated yet — no cooldown to speak of.
+  const fresh = await mkMember(prisma, faction.id, { isRaidBoss: true, raidCooldownMinutes: 30 })
+
+  const res = await api.call('get', '/api/cmoon/enemies', { userId: user.id })
+  assert.equal(res.status, 200)
+  const allMembers = res.body.factions.flatMap(f => f.members)
+
+  const cooldownMember = allMembers.find(x => x.id === onCooldown.id)
+  assert.ok(cooldownMember.raidRespawnAt)
+  assert.ok(new Date(cooldownMember.raidRespawnAt).getTime() > Date.now())
+
+  assert.equal(allMembers.find(x => x.id === oneTime.id).raidRespawnAt, null)
+  assert.equal(allMembers.find(x => x.id === fresh.id).raidRespawnAt, null)
+})
+
 run('drops.get.js: an unlocked member returns resolved win/capture reward rows and guaranteed points', async () => {
   const user = await mkUser(prisma)
   const faction = await mkFaction(prisma)

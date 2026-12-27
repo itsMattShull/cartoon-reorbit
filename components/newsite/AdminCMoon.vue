@@ -995,6 +995,7 @@
               <span v-if="c.joinLocked" class="text-[10px] font-semibold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">Locked</span>
               <span v-if="!c.showOnNav" class="text-[10px] font-semibold text-gray-600 bg-gray-200 px-1.5 py-0.5 rounded">Off nav</span>
               <span v-if="c.isPrestigeCMoon" class="text-[10px] font-semibold text-violet-700 bg-violet-100 px-1.5 py-0.5 rounded">✦ Prestige</span>
+              <span v-if="c.underAttack" class="text-[10px] font-semibold text-orange-700 bg-orange-100 px-1.5 py-0.5 rounded">🔥 Under attack</span>
               <span v-if="c.allowOptOutJoin === false" class="text-[10px] font-semibold text-gray-600 bg-gray-200 px-1.5 py-0.5 rounded">No rejoin</span>
               <span class="text-[11px] text-gray-600">{{ c.memberCount }} member{{ c.memberCount === 1 ? '' : 's' }}</span>
               <!-- Kept together so they travel as a unit when the row wraps on narrow screens. -->
@@ -1333,6 +1334,16 @@
                 Levels section in Global Settings) — their current members get an epic
                 holographic treatment in Raid Battles. Still respects Locked above: a locked
                 prestige cMoon can't be prestiged into either.
+              </p>
+            </div>
+            <div>
+              <label class="flex items-center gap-2 cm-tap">
+                <input type="checkbox" v-model="form.underAttack" />
+                <span class="text-xs font-medium">🔥 Under attack</span>
+              </label>
+              <p class="text-[11px] text-gray-600 mt-1">
+                Purely cosmetic — shows a fire effect around this cMoon's icon on the /cmoon-nav
+                page. No effect on battles, points, or join eligibility.
               </p>
             </div>
           </div>
@@ -2219,7 +2230,7 @@ function effectLabel(type) {
 
 const editId = ref('')
 const formOpen = ref(false)
-const emptyForm = () => ({ name: '', color: '', pageBgColor: '', accentColor: '', textColor: '', cardBgColor: '', discordRoleId: '', discordChannelId: '', pageDescription: '', effectType: '', customJoinEffectId: '', specialAttackId: '', joinLocked: false, showOnNav: true, showButtonOnPages: false, allowOptOutJoin: true, isPrestigeCMoon: false, captainIds: [], prizeCtoons: [] })
+const emptyForm = () => ({ name: '', color: '', pageBgColor: '', accentColor: '', textColor: '', cardBgColor: '', discordRoleId: '', discordChannelId: '', pageDescription: '', effectType: '', customJoinEffectId: '', specialAttackId: '', joinLocked: false, showOnNav: true, showButtonOnPages: false, allowOptOutJoin: true, isPrestigeCMoon: false, underAttack: false, captainIds: [], prizeCtoons: [] })
 const form = reactive(emptyForm())
 const prizeCtoonSearch = ref('')
 const prizeCtoonQty = ref(1)
@@ -2716,6 +2727,7 @@ function startEdit(c) {
     joinLocked: !!c.joinLocked,
     showOnNav: c.showOnNav !== false,
     isPrestigeCMoon: !!c.isPrestigeCMoon,
+    underAttack: !!c.underAttack,
     showButtonOnPages: !!c.showButtonOnPages,
     allowOptOutJoin: c.allowOptOutJoin !== false,
     captainIds: c.captains.map(cap => cap.userId),
@@ -3906,6 +3918,7 @@ async function save() {
       joinLocked: form.joinLocked,
       showOnNav: form.showOnNav,
       isPrestigeCMoon: form.isPrestigeCMoon,
+      underAttack: form.underAttack,
       showButtonOnPages: form.showButtonOnPages,
       allowOptOutJoin: form.allowOptOutJoin,
       captainIds: form.captainIds,

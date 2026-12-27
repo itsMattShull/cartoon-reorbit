@@ -163,9 +163,16 @@ export function useCMoonRaidSocket() {
   // participant can change which special attack they'll fight THIS raid with while the lobby's
   // still open; specialAttackId: null clears back to the cMoon's own default. Also persists as the
   // player's account-wide Settings default, same as the plain REST choose-special-attack endpoint.
-  function setSpecialAttack(raidId, specialAttackId) {
+  // Takes an optional onResult(ok, message) callback, invoked once the server acks THIS specific
+  // request — unlike every other call here, the raid page needs to confirm/roll back its own
+  // optimistic update, and the shared `lastError` ref (set by ANY later error/kick/cancel in this
+  // raid, not just this call) is too ambiguous a signal for that; see the server handler's own
+  // comment for the bug this used to cause.
+  function setSpecialAttack(raidId, specialAttackId, onResult) {
     lastError.value = ''
-    socket.emit('cmoonraid:setSpecialAttack', { raidId, specialAttackId })
+    socket.emit('cmoonraid:setSpecialAttack', { raidId, specialAttackId }, (res) => {
+      if (typeof onResult === 'function') onResult(!!res?.ok, res?.message || '')
+    })
   }
   // Initiator-only: cancel the whole FORMING lobby, kicking out every other participant too —
   // see cmoonraid:cancelRaid's own comment in cmoonRaidSocket.js.

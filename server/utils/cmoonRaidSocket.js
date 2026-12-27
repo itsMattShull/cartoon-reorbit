@@ -560,6 +560,13 @@ function broadcast(io, raid, event, extra) {
 // `reservedForRaidId`: lets a caller that has already reserved this user's slot skip the
 // "already in a raid" rejection for that one raid. cmoonraid:join no longer needs it — it now runs
 // this BEFORE reserving (see its own comment) and re-checks raidByUser synchronously after.
+// "3 more minutes"/"1 more minute" — rounds UP so a cooldown that's about to clear never reads
+// as "0 more minutes" (confusing — sounds already-over) and never undercounts how long is left.
+function formatCooldownRemaining(nextAllowed) {
+  const minutes = Math.max(1, Math.ceil((nextAllowed.getTime() - Date.now()) / 60000))
+  return minutes === 1 ? '1 more minute' : `${minutes} more minutes`
+}
+
 async function loadEligibility({ userId, enemyMember, reservedForRaidId = null }) {
   const user = await db.user.findUnique({
     where: { id: userId },
@@ -578,7 +585,7 @@ async function loadEligibility({ userId, enemyMember, reservedForRaidId = null }
   if (raidConfig?.cMoonRaidRejoinCooldownEnabled && rejoinCooldownSeconds > 0 && user.lastCMoonRaidEndedAt) {
     const nextAllowed = new Date(user.lastCMoonRaidEndedAt.getTime() + rejoinCooldownSeconds * 1000)
     if (nextAllowed > new Date()) {
-      return { ok: false, message: 'You must wait a bit before joining another raid' }
+      return { ok: false, message: `You must wait ${formatCooldownRemaining(nextAllowed)} before joining another raid` }
     }
   }
   // Separate, harsher penalty on top of the general rejoin cooldown above — only ever charged for
@@ -589,7 +596,7 @@ async function loadEligibility({ userId, enemyMember, reservedForRaidId = null }
   if (raidConfig?.cMoonRaidAfkKickPenaltyEnabled && afkKickPenaltySeconds > 0 && user.lastCMoonRaidAfkKickAt) {
     const nextAllowed = new Date(user.lastCMoonRaidAfkKickAt.getTime() + afkKickPenaltySeconds * 1000)
     if (nextAllowed > new Date()) {
-      return { ok: false, message: 'You were removed from your last raid for inactivity — you can start or join another raid in a bit' }
+      return { ok: false, message: `You were removed from your last raid for inactivity, which carries an extra wait before you can start or join another: ${formatCooldownRemaining(nextAllowed)}` }
     }
   }
   const activeRaidId = raidByUser.get(userId)
@@ -1000,8 +1007,19 @@ async function applyAfkKicks(io, raid) {
   // never receive this one.
   broadcast(io, raid, EV('participantKicked'), { kicked: kickedPayload })
 
+  // Named here so the kicked player can actually connect "I got kicked" to "my rejoin timer
+  // jumped" instead of just seeing the longer wait with no explanation (see
+  // GlobalGameConfig.cMoonRaidAfkKickPenaltyEnabled/Seconds' own schema comment for the penalty
+  // itself) — a fresh config read rather than threading raidConfig through from loadEligibility,
+  // since this runs on an entirely separate call path (closeRound's sweep, not a join/start
+  // request) with no config already in scope.
+  const afkPenaltyConfig = await getGlobalConfig().catch(() => null)
+  const afkPenaltySeconds = afkPenaltyConfig?.cMoonRaidAfkKickPenaltySeconds ?? 0
+  const afkPenaltyText = (afkPenaltyConfig?.cMoonRaidAfkKickPenaltyEnabled && afkPenaltySeconds > 0)
+    ? formatCooldownRemaining(new Date(Date.now() + afkPenaltySeconds * 1000))
+    : null
   for (const p of kicked) {
-    notifyCMoonRaidKickedAfk(db, { userId: p.userId, enemyName: raid.enemyName }).catch(() => {})
+    notifyCMoonRaidKickedAfk(db, { userId: p.userId, enemyName: raid.enemyName, penaltyText: afkPenaltyText }).catch(() => {})
   }
   pushUserNotifications(io, kicked.map(p => p.userId))
 
@@ -2768,31 +2786,48 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
   // is what makes "only before, never during a battle" server-enforced rather than just a client-
   // side UI choice — once sweep() flips a raid to IN_PROGRESS, this handler refuses every request
   // for it, same as every other FORMING-only lobby control above.
-  socket.on(EV('setSpecialAttack'), async ({ raidId, specialAttackId } = {}) => {
+  //
+  // Takes an optional ack callback — unlike every other handler in this file, this one has a real
+  // client-side optimistic update to confirm or roll back (see onChooseSpecialAttack in
+  // pages/cmoon-raid/[id].vue). That page used to infer success/failure from the next change to
+  // the raid-wide `lastError` ref, but `cmoonraid:error`/`kicked`/`cancelled` all funnel into that
+  // SAME shared ref — any later, unrelated error in the raid (a rejected vote, an AFK-kick, the
+  // raid itself getting cancelled) fired that stale one-shot watcher and silently reverted this
+  // player's special-attack choice back to whatever it was before, even though this call itself
+  // had already succeeded. An ack scoped to just this one request removes the ambiguity.
+  socket.on(EV('setSpecialAttack'), async ({ raidId, specialAttackId } = {}, ack) => {
     const me = await resolveSocketUser(socket)
-    if (!me) return socket.emit(EV('error'), { message: 'Not authenticated' })
+    if (!me) {
+      socket.emit(EV('error'), { message: 'Not authenticated' })
+      return typeof ack === 'function' && ack({ ok: false, message: 'Not authenticated' })
+    }
     const id = specialAttackId ? String(specialAttackId) : null
     let chosen
     try {
       chosen = await setChosenSpecialAttack(me.id, id)
     } catch (err) {
-      return socket.emit(EV('error'), { message: err.message })
+      socket.emit(EV('error'), { message: err.message })
+      return typeof ack === 'function' && ack({ ok: false, message: err.message })
     }
     // The global User.chosenSpecialAttackId default above is saved either way (it sticks for this
     // player's next fight even if this particular raid is gone/started) — only the in-memory
     // re-snapshot below is conditional on the raid still being joinable.
     const raid = raids.get(raidId)
-    if (!raid || raid.status !== 'FORMING') return
-    const p = raid.participants.get(me.id)
-    if (!p) return // not joined yet — they'll get this pick fresh via loadParticipantProfile on join
-    let fallback = null
-    if (p.cMoonId) {
-      const cMoon = await db.cMoon.findUnique({ where: { id: p.cMoonId }, select: { specialAttack: { select: SPECIAL_ATTACK_SELECT } } })
-      fallback = cMoon?.specialAttack || null
+    if (raid && raid.status === 'FORMING') {
+      const p = raid.participants.get(me.id)
+      if (p) {
+        let fallback = null
+        if (p.cMoonId) {
+          const cMoon = await db.cMoon.findUnique({ where: { id: p.cMoonId }, select: { specialAttack: { select: SPECIAL_ATTACK_SELECT } } })
+          fallback = cMoon?.specialAttack || null
+        }
+        p.specialAttack = pickEffectiveSpecialAttack(chosen, fallback)
+        fireSync(raidId, raid)
+        broadcast(io, raid, EV('state'))
+      }
+      // else: not joined yet — they'll get this pick fresh via loadParticipantProfile on join
     }
-    p.specialAttack = pickEffectiveSpecialAttack(chosen, fallback)
-    fireSync(raidId, raid)
-    broadcast(io, raid, EV('state'))
+    if (typeof ack === 'function') ack({ ok: true })
   })
 
   // Lobby/live "quick chat" — fires one of the admin-configured CMoonQuickChatMessage lines to
