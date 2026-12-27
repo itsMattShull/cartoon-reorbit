@@ -2768,31 +2768,48 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
   // is what makes "only before, never during a battle" server-enforced rather than just a client-
   // side UI choice — once sweep() flips a raid to IN_PROGRESS, this handler refuses every request
   // for it, same as every other FORMING-only lobby control above.
-  socket.on(EV('setSpecialAttack'), async ({ raidId, specialAttackId } = {}) => {
+  //
+  // Takes an optional ack callback — unlike every other handler in this file, this one has a real
+  // client-side optimistic update to confirm or roll back (see onChooseSpecialAttack in
+  // pages/cmoon-raid/[id].vue). That page used to infer success/failure from the next change to
+  // the raid-wide `lastError` ref, but `cmoonraid:error`/`kicked`/`cancelled` all funnel into that
+  // SAME shared ref — any later, unrelated error in the raid (a rejected vote, an AFK-kick, the
+  // raid itself getting cancelled) fired that stale one-shot watcher and silently reverted this
+  // player's special-attack choice back to whatever it was before, even though this call itself
+  // had already succeeded. An ack scoped to just this one request removes the ambiguity.
+  socket.on(EV('setSpecialAttack'), async ({ raidId, specialAttackId } = {}, ack) => {
     const me = await resolveSocketUser(socket)
-    if (!me) return socket.emit(EV('error'), { message: 'Not authenticated' })
+    if (!me) {
+      socket.emit(EV('error'), { message: 'Not authenticated' })
+      return typeof ack === 'function' && ack({ ok: false, message: 'Not authenticated' })
+    }
     const id = specialAttackId ? String(specialAttackId) : null
     let chosen
     try {
       chosen = await setChosenSpecialAttack(me.id, id)
     } catch (err) {
-      return socket.emit(EV('error'), { message: err.message })
+      socket.emit(EV('error'), { message: err.message })
+      return typeof ack === 'function' && ack({ ok: false, message: err.message })
     }
     // The global User.chosenSpecialAttackId default above is saved either way (it sticks for this
     // player's next fight even if this particular raid is gone/started) — only the in-memory
     // re-snapshot below is conditional on the raid still being joinable.
     const raid = raids.get(raidId)
-    if (!raid || raid.status !== 'FORMING') return
-    const p = raid.participants.get(me.id)
-    if (!p) return // not joined yet — they'll get this pick fresh via loadParticipantProfile on join
-    let fallback = null
-    if (p.cMoonId) {
-      const cMoon = await db.cMoon.findUnique({ where: { id: p.cMoonId }, select: { specialAttack: { select: SPECIAL_ATTACK_SELECT } } })
-      fallback = cMoon?.specialAttack || null
+    if (raid && raid.status === 'FORMING') {
+      const p = raid.participants.get(me.id)
+      if (p) {
+        let fallback = null
+        if (p.cMoonId) {
+          const cMoon = await db.cMoon.findUnique({ where: { id: p.cMoonId }, select: { specialAttack: { select: SPECIAL_ATTACK_SELECT } } })
+          fallback = cMoon?.specialAttack || null
+        }
+        p.specialAttack = pickEffectiveSpecialAttack(chosen, fallback)
+        fireSync(raidId, raid)
+        broadcast(io, raid, EV('state'))
+      }
+      // else: not joined yet — they'll get this pick fresh via loadParticipantProfile on join
     }
-    p.specialAttack = pickEffectiveSpecialAttack(chosen, fallback)
-    fireSync(raidId, raid)
-    broadcast(io, raid, EV('state'))
+    if (typeof ack === 'function') ack({ ok: true })
   })
 
   // Lobby/live "quick chat" — fires one of the admin-configured CMoonQuickChatMessage lines to

@@ -665,18 +665,21 @@ const pokeballEquippedWarning = computed(() => effectiveSpecialAttackEffectType.
 // re-snapshotting an already-joined participant's in-memory pick before combat starts. The server
 // persists this as the account-wide default either way, so updating `user.value` optimistically
 // here (same shape fetchSelf({ force: true }) would land, just without the round trip) keeps this
-// page and Settings/the OFFER popup in sync without needing an ack event the socket doesn't send.
+// page and Settings/the OFFER popup in sync.
+//
+// Reverts the optimistic update only on an ack for THIS specific call reporting failure (e.g. an
+// admin flips the attack's playerChoice off in the instant between loading specialAttackOptions
+// and picking it) — previously this watched the raid-wide `lastError` ref instead, which is also
+// set by any later, unrelated error/kick/cancel in the SAME raid (a rejected vote, an AFK-kick,
+// the lobby being cancelled); that stale one-shot watcher would then silently revert an already-
+// successful choice back to whatever it was before, which is what players were seeing as their
+// equipped special attack randomly "changing" to something they never picked.
 function onChooseSpecialAttack(specialAttackId) {
   const previousChoice = user.value?.chosenSpecialAttackId ?? null
-  raidSocket.setSpecialAttack(raidId.value, specialAttackId)
   if (user.value) user.value = { ...user.value, chosenSpecialAttackId: specialAttackId }
-  // Revert the optimistic update above if the server rejects THIS change (e.g. an admin flips the
-  // attack's playerChoice off in the instant between loading specialAttackOptions and picking it)
-  // — setSpecialAttack clears lastError right before emitting, so the next non-empty value here
-  // reliably belongs to this call rather than some earlier, already-handled error.
-  watch(() => raidSocket.lastError.value, (err) => {
-    if (err && user.value) user.value = { ...user.value, chosenSpecialAttackId: previousChoice }
-  }, { once: true })
+  raidSocket.setSpecialAttack(raidId.value, specialAttackId, (ok) => {
+    if (!ok && user.value) user.value = { ...user.value, chosenSpecialAttackId: previousChoice }
+  })
 }
 
 // "Hide allies" — collapses the combat roster down to just my own row (see the toggle's own
