@@ -134,6 +134,13 @@ export default defineEventHandler(async (event) => {
     data.cMoonRaidJoinWindowSeconds = seconds
   }
 
+  // Whether the join window above is allowed to force-start combat on expiry — see
+  // GlobalGameConfig.cMoonRaidJoinWindowAutoStartEnabled's own schema comment. Snapshotted onto
+  // each raid at creation, same as every other raid-wide toggle.
+  if (body?.cMoonRaidJoinWindowAutoStartEnabled !== undefined) {
+    data.cMoonRaidJoinWindowAutoStartEnabled = !!body.cMoonRaidJoinWindowAutoStartEnabled
+  }
+
   // Solo-raid points multiplier — see GlobalGameConfig.cMoonRaidSoloRewardMultiplierPercent's own
   // schema comment. 100 = no bonus (the default), up to 500.
   if (body?.cMoonRaidSoloRewardMultiplierPercent !== undefined) {
@@ -210,6 +217,19 @@ export default defineEventHandler(async (event) => {
       throw createError({ statusCode: 400, statusMessage: 'Raid rejoin cooldown must be a whole number of seconds between 0 and 10000' })
     }
     data.cMoonRaidRejoinCooldownSeconds = seconds
+  }
+
+  // AFK-kick raid penalty — see GlobalGameConfig.cMoonRaidAfkKickPenaltyEnabled/
+  // cMoonRaidAfkKickPenaltySeconds' own schema comments. Off by default; 0-10000 seconds.
+  if (body?.cMoonRaidAfkKickPenaltyEnabled !== undefined) {
+    data.cMoonRaidAfkKickPenaltyEnabled = !!body.cMoonRaidAfkKickPenaltyEnabled
+  }
+  if (body?.cMoonRaidAfkKickPenaltySeconds !== undefined) {
+    const seconds = Number(body.cMoonRaidAfkKickPenaltySeconds)
+    if (!Number.isInteger(seconds) || seconds < 0 || seconds > 10000) {
+      throw createError({ statusCode: 400, statusMessage: 'AFK-kick raid penalty must be a whole number of seconds between 0 and 10000' })
+    }
+    data.cMoonRaidAfkKickPenaltySeconds = seconds
   }
 
   // cMoon points awarded for solving a riddle (either kind) — see claimCMoonRiddleSolve in
@@ -372,6 +392,7 @@ export default defineEventHandler(async (event) => {
       cMoonEnemySpawnCapWindowHours: existing?.cMoonEnemySpawnCapWindowHours,
       cMoonRaidBossDiscordChannelId: existing?.cMoonRaidBossDiscordChannelId,
       cMoonRaidJoinWindowSeconds: existing?.cMoonRaidJoinWindowSeconds,
+      cMoonRaidJoinWindowAutoStartEnabled: existing?.cMoonRaidJoinWindowAutoStartEnabled,
       cMoonRaidSoloRewardMultiplierPercent: existing?.cMoonRaidSoloRewardMultiplierPercent,
       cMoonEnemyBattleDefaultHp: existing?.cMoonEnemyBattleDefaultHp,
       cMoonEnemyBattleStartingStamina: existing?.cMoonEnemyBattleStartingStamina,
@@ -382,6 +403,8 @@ export default defineEventHandler(async (event) => {
       cMoonRaidPrivateLobbiesEnabled: existing?.cMoonRaidPrivateLobbiesEnabled,
       cMoonRaidRejoinCooldownEnabled: existing?.cMoonRaidRejoinCooldownEnabled,
       cMoonRaidRejoinCooldownSeconds: existing?.cMoonRaidRejoinCooldownSeconds,
+      cMoonRaidAfkKickPenaltyEnabled: existing?.cMoonRaidAfkKickPenaltyEnabled,
+      cMoonRaidAfkKickPenaltySeconds: existing?.cMoonRaidAfkKickPenaltySeconds,
       cMoonRiddlePoints: existing?.cMoonRiddlePoints,
       cMoonRiddleRotationEnabled: existing?.cMoonRiddleRotationEnabled,
       cMoonRiddleRotationDayOfWeek: existing?.cMoonRiddleRotationDayOfWeek,
@@ -415,6 +438,7 @@ export default defineEventHandler(async (event) => {
       cMoonEnemySpawnCapWindowHours: updated.cMoonEnemySpawnCapWindowHours,
       cMoonRaidBossDiscordChannelId: updated.cMoonRaidBossDiscordChannelId,
       cMoonRaidJoinWindowSeconds: updated.cMoonRaidJoinWindowSeconds,
+      cMoonRaidJoinWindowAutoStartEnabled: updated.cMoonRaidJoinWindowAutoStartEnabled,
       cMoonRaidSoloRewardMultiplierPercent: updated.cMoonRaidSoloRewardMultiplierPercent,
       cMoonEnemyBattleDefaultHp: updated.cMoonEnemyBattleDefaultHp,
       cMoonEnemyBattleStartingStamina: updated.cMoonEnemyBattleStartingStamina,
@@ -425,6 +449,8 @@ export default defineEventHandler(async (event) => {
       cMoonRaidPrivateLobbiesEnabled: updated.cMoonRaidPrivateLobbiesEnabled,
       cMoonRaidRejoinCooldownEnabled: updated.cMoonRaidRejoinCooldownEnabled,
       cMoonRaidRejoinCooldownSeconds: updated.cMoonRaidRejoinCooldownSeconds,
+      cMoonRaidAfkKickPenaltyEnabled: updated.cMoonRaidAfkKickPenaltyEnabled,
+      cMoonRaidAfkKickPenaltySeconds: updated.cMoonRaidAfkKickPenaltySeconds,
       cMoonRiddlePoints: updated.cMoonRiddlePoints,
       cMoonRiddleRotationEnabled: updated.cMoonRiddleRotationEnabled,
       cMoonRiddleRotationDayOfWeek: updated.cMoonRiddleRotationDayOfWeek,
@@ -461,6 +487,7 @@ export default defineEventHandler(async (event) => {
     cMoonEnemySpawnCapWindowHours: updated.cMoonEnemySpawnCapWindowHours,
     cMoonRaidBossDiscordChannelId: updated.cMoonRaidBossDiscordChannelId,
     cMoonRaidJoinWindowSeconds: updated.cMoonRaidJoinWindowSeconds,
+    cMoonRaidJoinWindowAutoStartEnabled: updated.cMoonRaidJoinWindowAutoStartEnabled,
     cMoonRaidSoloRewardMultiplierPercent: updated.cMoonRaidSoloRewardMultiplierPercent,
     cMoonEnemyBattleDefaultHp: updated.cMoonEnemyBattleDefaultHp,
     cMoonEnemyBattleStartingStamina: updated.cMoonEnemyBattleStartingStamina,
@@ -471,6 +498,8 @@ export default defineEventHandler(async (event) => {
     cMoonRaidPrivateLobbiesEnabled: updated.cMoonRaidPrivateLobbiesEnabled,
     cMoonRaidRejoinCooldownEnabled: updated.cMoonRaidRejoinCooldownEnabled,
     cMoonRaidRejoinCooldownSeconds: updated.cMoonRaidRejoinCooldownSeconds,
+    cMoonRaidAfkKickPenaltyEnabled: updated.cMoonRaidAfkKickPenaltyEnabled,
+    cMoonRaidAfkKickPenaltySeconds: updated.cMoonRaidAfkKickPenaltySeconds,
     cMoonRiddlePoints: updated.cMoonRiddlePoints,
     cMoonRiddleRotationEnabled: updated.cMoonRiddleRotationEnabled,
     cMoonRiddleRotationDayOfWeek: updated.cMoonRiddleRotationDayOfWeek,

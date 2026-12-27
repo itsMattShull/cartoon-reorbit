@@ -435,6 +435,12 @@ function publicRaidView(raid) {
     // is cmoonraid:forceStart/sweep() reading raid.soloQueueEnabled directly. Lets the client hide/
     // explain the "Start now" button rather than let a leader click it only to see an error.
     soloQueueEnabled: raid.soloQueueEnabled !== false,
+    // Whether the join window is allowed to force-start combat on its own once it expires (see
+    // GlobalGameConfig.cMoonRaidJoinWindowAutoStartEnabled) — display-only, same as soloQueueEnabled
+    // just above; the actual enforcement is sweep() reading raid.joinWindowAutoStartEnabled
+    // directly. Lets the client swap the "closes in Xs" countdown copy for "won't auto-start"
+    // messaging instead of implying a fight is about to begin on its own.
+    joinWindowAutoStartEnabled: raid.joinWindowAutoStartEnabled !== false,
     // The boss's current wind-up telegraph, if one fired this round — a DELIBERATE, narrow
     // exception to this function's usual "never reveal the enemy's action in advance" rule (see
     // this function's own header comment): a telegraph is SUPPOSED to be visible before it
@@ -557,7 +563,7 @@ function broadcast(io, raid, event, extra) {
 async function loadEligibility({ userId, enemyMember, reservedForRaidId = null }) {
   const user = await db.user.findUnique({
     where: { id: userId },
-    select: { id: true, username: true, cMoonId: true, active: true, banned: true, lastCMoonRaidEndedAt: true },
+    select: { id: true, username: true, cMoonId: true, active: true, banned: true, lastCMoonRaidEndedAt: true, lastCMoonRaidAfkKickAt: true },
   })
   if (!user || !user.active || user.banned) return { ok: false, message: 'Not eligible to battle' }
   if (!user.cMoonId) return { ok: false, message: 'You must be in a cMoon to join a raid' }
@@ -573,6 +579,17 @@ async function loadEligibility({ userId, enemyMember, reservedForRaidId = null }
     const nextAllowed = new Date(user.lastCMoonRaidEndedAt.getTime() + rejoinCooldownSeconds * 1000)
     if (nextAllowed > new Date()) {
       return { ok: false, message: 'You must wait a bit before joining another raid' }
+    }
+  }
+  // Separate, harsher penalty on top of the general rejoin cooldown above — only ever charged for
+  // actually getting AFK-kicked out of a raid (see User.lastCMoonRaidAfkKickAt's own schema
+  // comment), never a normal win/loss. Admin-configurable, off by default
+  // (GlobalGameConfig.cMoonRaidAfkKickPenaltyEnabled/cMoonRaidAfkKickPenaltySeconds).
+  const afkKickPenaltySeconds = raidConfig?.cMoonRaidAfkKickPenaltySeconds ?? 0
+  if (raidConfig?.cMoonRaidAfkKickPenaltyEnabled && afkKickPenaltySeconds > 0 && user.lastCMoonRaidAfkKickAt) {
+    const nextAllowed = new Date(user.lastCMoonRaidAfkKickAt.getTime() + afkKickPenaltySeconds * 1000)
+    if (nextAllowed > new Date()) {
+      return { ok: false, message: 'You were removed from your last raid for inactivity — you can start or join another raid in a bit' }
     }
   }
   const activeRaidId = raidByUser.get(userId)
@@ -951,7 +968,12 @@ async function applyAfkKicks(io, raid) {
   // function's own header comment), always genuine participation, never a still-FORMING lobby
   // someone merely sat idle in.
   try {
-    await db.user.updateMany({ where: { id: { in: kickedIds } }, data: { lastCMoonRaidEndedAt: new Date() } })
+    // Both stamped from the SAME `new Date()` so the two cooldowns (general rejoin vs. the
+    // AFK-specific penalty below) always measure from the identical instant — see
+    // GlobalGameConfig.cMoonRaidAfkKickPenaltyEnabled/Seconds' own schema comment for why this is
+    // a separate column rather than just reading lastCMoonRaidEndedAt again.
+    const afkKickedAt = new Date()
+    await db.user.updateMany({ where: { id: { in: kickedIds } }, data: { lastCMoonRaidEndedAt: afkKickedAt, lastCMoonRaidAfkKickAt: afkKickedAt } })
   } catch (err) {
     console.error('[cmoonRaidSocket] applyAfkKicks raid-rejoin cooldown stamp failed:', err)
   }
@@ -1808,25 +1830,33 @@ function sweep(io) {
     // the raid only starts via an explicit cmoonraid:forceStart, filling the party, or the leader
     // turning keepOpen back off (which re-arms a fresh full window rather than expiring instantly).
     if (raid.status === 'FORMING' && !raid.leaderKeepOpen && now >= raid.joinDeadlineAt) {
-      // Solo queueing disabled and still nobody but the leader — never auto-start a solo fight
-      // (same gate cmoonraid:forceStart enforces explicitly). sweep() is synchronous and can't
-      // await a fresh GlobalGameConfig fetch per tick, so this re-arms an identical fresh window
-      // using raid.joinWindowMs (snapshotted at creation) rather than re-resolving config —
-      // mirrors cmoonraid:toggleKeepOpen's own "re-arm a fresh full window" behavior, just
-      // automatic instead of leader-triggered. Re-arms on every sweep tick the window is still
-      // solo at — the very next tick after a second player joins naturally falls through to the
-      // ordinary startCombat call below instead (the `participants.size < 2` check above is now
-      // false), and the leader explicitly leaving while still alone destroys the raid entirely
-      // (see cmoonraid:leave). But there is no socket 'disconnect' handler anywhere in this
-      // module, so a leader whose tab just closes — never clicking Leave or Cancel Raid — leaves
-      // this branch re-arming forever with nobody left to ever stop it: raidByUser keeps that one
-      // userId permanently pinned to this raid (every future join/start attempt of theirs fails
-      // with "You are already in a raid"), and fireSync below keeps refreshing this raid's Redis
-      // TTL too, so even a server restart can't self-heal it by letting the snapshot expire. Give
-      // up and destroy the raid once it's been alone this long instead of re-arming again — the
-      // FORMING-state equivalent of RAID_MAX_ROUNDS_SAFETY/roundLimit for IN_PROGRESS combat.
-      if (!raid.soloQueueEnabled && raid.participants.size < 2) {
-        if (now - raid.startedAt >= SOLO_FORMING_ABANDON_MS) {
+      // sweep() is synchronous and can't await a fresh GlobalGameConfig fetch per tick, so every
+      // re-arm below uses raid.joinWindowMs (snapshotted at creation) rather than re-resolving
+      // config — mirrors cmoonraid:toggleKeepOpen's own "re-arm a fresh full window" behavior,
+      // just automatic instead of leader-triggered.
+      // A passed speed vote (see maybeApplySpeedVote, which only ever shortens joinDeadlineAt —
+      // the actual start still has to come from here) is the party's own explicit decision to
+      // begin now; it must still fire even when the timer-driven auto-start below is admin-
+      // disabled, since both the schema comment and the admin UI copy promise the vote keeps
+      // working. requiredSpeedVotes returns null once the party is full, but a full party never
+      // reaches this branch in the first place (the join handler instant-starts it), so this is
+      // just "has a vote actually passed" for every FORMING raid that gets here.
+      const speedVotePassed = requiredSpeedVotes(raid) !== null && raid.speedVotes.size >= requiredSpeedVotes(raid)
+      // Two independent reasons this tick must NOT auto-start combat: solo queueing is off and
+      // it's still just the lone leader, or the admin-wide join-window auto-start toggle
+      // (GlobalGameConfig.cMoonRaidJoinWindowAutoStartEnabled — see raid.joinWindowAutoStartEnabled's
+      // own comment at creation) is off and nobody's voted to start early. Either way the lobby
+      // just re-arms and keeps waiting — but a raid that's STILL just the lone leader needs the
+      // same abandonment backstop regardless of which of the two reasons is blocking it: a leader
+      // whose tab closes without ever clicking Leave/Cancel (there is no socket 'disconnect'
+      // handler in this module) would otherwise re-arm forever, permanently pinning their userId
+      // in raidByUser so every future join/start attempt of theirs fails with "You are already in
+      // a raid", surviving even a server restart since fireSync keeps refreshing the Redis TTL.
+      const lonelyLeaderOnly = raid.participants.size < 2
+      const blockedBySoloDisabled = !raid.soloQueueEnabled && lonelyLeaderOnly
+      const blockedByAutoStartDisabled = !raid.joinWindowAutoStartEnabled && !speedVotePassed
+      if (blockedBySoloDisabled || blockedByAutoStartDisabled) {
+        if (lonelyLeaderOnly && now - raid.startedAt >= SOLO_FORMING_ABANDON_MS) {
           // Fire-and-forget at the sweep level (same as closeRound below), but AWAITS the DB
           // release internally before calling destroyRaid — unlike a bare fire-and-forget write,
           // this guarantees activeUserId is actually cleared before raidByUser is (destroyRaid
@@ -2003,6 +2033,9 @@ export async function restoreCMoonRaids() {
     // above preserving "never private" for an old snapshot.
     raid.soloQueueEnabled ??= true
     raid.joinWindowMs ??= JOIN_WINDOW_SECONDS * 1000
+    // Same backfill stance as soloQueueEnabled just above — a raid predating this toggle always
+    // allowed the join window to auto-start combat on expiry, so true is the correct restore.
+    raid.joinWindowAutoStartEnabled ??= true
     // Predates this feature -> false/100 (no scaling, same as every raid before this shipped),
     // never the schema's own `true`/50 defaults for a brand-new member — this restores an
     // IN-MEMORY snapshot exactly as it behaved before this feature existed, not as a fresh raid
@@ -2301,6 +2334,12 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
         // auto-starting alone while false, using joinWindowMs below rather than re-resolving
         // config synchronously).
         soloQueueEnabled: config?.cMoonRaidSoloQueueEnabled !== false,
+        // GlobalGameConfig.cMoonRaidJoinWindowAutoStartEnabled, snapshotted now — read by sweep()
+        // to decide whether the join window expiring is allowed to force-start combat at all (see
+        // that toggle's own schema comment). Independent of soloQueueEnabled above: that one only
+        // ever gates a SOLO auto-start; this one gates timer-driven auto-start outright, at any
+        // party size below the full-party instant-start the join handler already does on its own.
+        joinWindowAutoStartEnabled: config?.cMoonRaidJoinWindowAutoStartEnabled !== false,
         // GlobalGameConfig.cMoonCaptainBoostEnabled, snapshotted now so an admin flipping it
         // mid-raid never retroactively changes an in-flight raid — same "validate then snapshot"
         // discipline as maxParticipants/roundLimit above. Whether it's actually in effect right

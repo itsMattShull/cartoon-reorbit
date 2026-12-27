@@ -247,6 +247,19 @@
           <p v-if="raidJoinWindowError" class="text-[11px] text-red-600 mt-1">{{ raidJoinWindowError }}</p>
 
           <label class="flex items-center gap-2 mt-3">
+            <input type="checkbox" :checked="raidJoinWindowAutoStartEnabled" @change="saveRaidJoinWindowAutoStart($event.target.checked)" />
+            <span class="font-medium">Join window auto-starts the raid</span>
+          </label>
+          <p class="text-[11px] text-gray-600 mt-1">
+            On by default. Turn off to stop the countdown above from ever force-starting a raid on
+            its own — players reported losing a raid (and the cooldown with it) just for forgetting
+            to click "Start now" in time. With this off, a raid only ever begins once it fills every
+            seat, the leader clicks "Start now," or enough players vote to start early; the lobby
+            otherwise just keeps waiting.
+          </p>
+          <p v-if="raidJoinWindowAutoStartError" class="text-[11px] text-red-600 mt-1">{{ raidJoinWindowAutoStartError }}</p>
+
+          <label class="flex items-center gap-2 mt-3">
             <input type="checkbox" v-model="raidRejoinCooldownEnabled" />
             <span class="font-medium">Raid rejoin cooldown</span>
           </label>
@@ -268,6 +281,31 @@
             Leaving or cancelling a raid that never started combat never costs this cooldown.
           </p>
           <p v-if="raidRejoinCooldownError" class="text-[11px] text-red-600 mt-1">{{ raidRejoinCooldownError }}</p>
+
+          <label class="flex items-center gap-2 mt-3">
+            <input type="checkbox" v-model="raidAfkKickPenaltyEnabled" />
+            <span class="font-medium">Extra cooldown for AFK-kicked raiders</span>
+          </label>
+          <div class="flex items-center gap-2 mt-1">
+            <label class="block text-xs font-medium">Cooldown (seconds, 0-10000)</label>
+            <input
+              v-model.number="raidAfkKickPenaltySeconds" type="number" min="0" max="10000" inputmode="numeric"
+              class="cm-field w-24 border rounded px-2 py-1" style="font-size:16px"
+            />
+            <button
+              class="cm-tap px-3 text-xs font-semibold rounded-md border bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              :disabled="raidAfkKickPenaltySaving" @click="saveRaidAfkKickPenalty"
+            >{{ raidAfkKickPenaltySaving ? 'Saving…' : 'Save' }}</button>
+          </div>
+          <p class="text-[11px] text-gray-600 mt-1">
+            Off by default. Stacks on top of the rejoin cooldown above, but only for a player who was
+            actually AFK-kicked out of a raid mid-combat (4 straight rounds with no action taken) —
+            never for a normal win or loss. Player feedback: when 1-2 people bail on a full party,
+            everyone else is stuck fighting at the difficulty locked in for the original headcount;
+            this gives quitting specifically its own, harsher cost. An AFK-kicked player already
+            forfeits that raid's own rewards regardless of this setting.
+          </p>
+          <p v-if="raidAfkKickPenaltyError" class="text-[11px] text-red-600 mt-1">{{ raidAfkKickPenaltyError }}</p>
 
           <label class="block text-xs font-medium mb-1 mt-3">Solo raid reward multiplier, % (100-500)</label>
           <div class="flex items-center gap-2">
@@ -1967,10 +2005,16 @@ const raidBossChannelError = ref('')
 const raidJoinWindowSeconds = ref(60)
 const raidJoinWindowSaving = ref(false)
 const raidJoinWindowError = ref('')
+const raidJoinWindowAutoStartEnabled = ref(true)
+const raidJoinWindowAutoStartError = ref('')
 const raidRejoinCooldownEnabled = ref(false)
 const raidRejoinCooldownSeconds = ref(0)
 const raidRejoinCooldownSaving = ref(false)
 const raidRejoinCooldownError = ref('')
+const raidAfkKickPenaltyEnabled = ref(false)
+const raidAfkKickPenaltySeconds = ref(0)
+const raidAfkKickPenaltySaving = ref(false)
+const raidAfkKickPenaltyError = ref('')
 const raidSoloRewardMultiplierPercent = ref(100)
 const raidSoloRewardSaving = ref(false)
 const raidSoloRewardError = ref('')
@@ -3293,8 +3337,11 @@ async function load() {
     spawnCapWindowHours.value = Number.isInteger(data.cMoonEnemySpawnCapWindowHours) ? data.cMoonEnemySpawnCapWindowHours : 4
     raidBossDiscordChannelId.value = data.cMoonRaidBossDiscordChannelId || ''
     raidJoinWindowSeconds.value = data.cMoonRaidJoinWindowSeconds ?? 60
+    raidJoinWindowAutoStartEnabled.value = data.cMoonRaidJoinWindowAutoStartEnabled !== false
     raidRejoinCooldownEnabled.value = !!data.cMoonRaidRejoinCooldownEnabled
     raidRejoinCooldownSeconds.value = Number.isInteger(data.cMoonRaidRejoinCooldownSeconds) ? data.cMoonRaidRejoinCooldownSeconds : 0
+    raidAfkKickPenaltyEnabled.value = !!data.cMoonRaidAfkKickPenaltyEnabled
+    raidAfkKickPenaltySeconds.value = Number.isInteger(data.cMoonRaidAfkKickPenaltySeconds) ? data.cMoonRaidAfkKickPenaltySeconds : 0
     raidSoloRewardMultiplierPercent.value = data.cMoonRaidSoloRewardMultiplierPercent ?? 100
     enemyBattleDefaultHp.value = Number.isInteger(data.cMoonEnemyBattleDefaultHp) ? data.cMoonEnemyBattleDefaultHp : 5
     enemyBattleStartingStamina.value = Number.isInteger(data.cMoonEnemyBattleStartingStamina) ? data.cMoonEnemyBattleStartingStamina : 3
@@ -3662,6 +3709,22 @@ async function saveRaidJoinWindow() {
   }
 }
 
+async function saveRaidJoinWindowAutoStart(checked) {
+  const previous = raidJoinWindowAutoStartEnabled.value
+  raidJoinWindowAutoStartEnabled.value = checked
+  raidJoinWindowAutoStartError.value = ''
+  try {
+    const res = await $fetch('/api/admin/cmoon-settings', {
+      method: 'POST',
+      body: { cMoonRaidJoinWindowAutoStartEnabled: checked },
+    })
+    raidJoinWindowAutoStartEnabled.value = res.cMoonRaidJoinWindowAutoStartEnabled !== false
+  } catch (e) {
+    raidJoinWindowAutoStartEnabled.value = previous
+    raidJoinWindowAutoStartError.value = e?.data?.statusMessage || 'Failed to save raid join window auto-start'
+  }
+}
+
 async function saveRaidRejoinCooldown() {
   raidRejoinCooldownSaving.value = true
   raidRejoinCooldownError.value = ''
@@ -3679,6 +3742,26 @@ async function saveRaidRejoinCooldown() {
     raidRejoinCooldownError.value = e?.data?.statusMessage || 'Failed to save raid rejoin cooldown'
   } finally {
     raidRejoinCooldownSaving.value = false
+  }
+}
+
+async function saveRaidAfkKickPenalty() {
+  raidAfkKickPenaltySaving.value = true
+  raidAfkKickPenaltyError.value = ''
+  try {
+    const res = await $fetch('/api/admin/cmoon-settings', {
+      method: 'POST',
+      body: {
+        cMoonRaidAfkKickPenaltyEnabled: raidAfkKickPenaltyEnabled.value,
+        cMoonRaidAfkKickPenaltySeconds: raidAfkKickPenaltySeconds.value,
+      },
+    })
+    raidAfkKickPenaltyEnabled.value = !!res.cMoonRaidAfkKickPenaltyEnabled
+    raidAfkKickPenaltySeconds.value = res.cMoonRaidAfkKickPenaltySeconds
+  } catch (e) {
+    raidAfkKickPenaltyError.value = e?.data?.statusMessage || 'Failed to save AFK-kick raid penalty'
+  } finally {
+    raidAfkKickPenaltySaving.value = false
   }
 }
 
