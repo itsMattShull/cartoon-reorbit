@@ -70,6 +70,7 @@
               <p class="enroster-stats">{{ m.maxHp }} HP · +{{ m.cMoonPointsReward }} pts</p>
               <p v-if="tallyLine(m)" class="enroster-tally">{{ tallyLine(m) }}</p>
               <p v-if="isNearlyDefeated(m)" class="enroster-enrage-tag">⚡ Nearly defeated!</p>
+              <p v-if="respawnText(m)" class="enroster-respawn-tag">⏳ {{ respawnText(m) }}</p>
             </template>
           </div>
         </div>
@@ -151,6 +152,28 @@ loading.value = false
 function isNearlyDefeated(m) {
   if (m.defeated || m.currentHp == null || m.currentHp <= 0) return false
   return (m.currentHp / m.maxHp) <= 0.25
+}
+
+// Live "Respawns in …" countdown for a raid boss sitting out a timed cooldown (m.raidRespawnAt —
+// see server/api/cmoon/enemies.get.js's own comment on when that's set) so players can see why a
+// raid boss isn't up instead of only finding out when they try to start/join it. `now` ticks every
+// second, same live-clock pattern CMoonRaidLobbyModal.vue's own secondsLeft() already uses.
+const now = ref(Date.now())
+let nowTimer = null
+onMounted(() => { nowTimer = setInterval(() => { now.value = Date.now() }, 1000) })
+onBeforeUnmount(() => { if (nowTimer) clearInterval(nowTimer) })
+
+function respawnText(m) {
+  if (!m.raidRespawnAt) return ''
+  const msLeft = new Date(m.raidRespawnAt).getTime() - now.value
+  if (msLeft <= 0) return ''
+  const totalSeconds = Math.ceil(msLeft / 1000)
+  const days = Math.floor(totalSeconds / 86400)
+  const hours = Math.floor((totalSeconds % 86400) / 3600)
+  const minutes = Math.floor((totalSeconds % 3600) / 60)
+  const seconds = totalSeconds % 60
+  const span = days > 0 ? `${days}d ${hours}h` : hours > 0 ? `${hours}h ${minutes}m` : minutes > 0 ? `${minutes}m ${seconds}s` : `${seconds}s`
+  return `Respawns in ${span}`
 }
 </script>
 
@@ -333,4 +356,7 @@ function isNearlyDefeated(m) {
 /* Shared-pool "nearly defeated" tag — see isNearlyDefeated above. Same urgent-red family as the
    battle popup's own .cbp-boss-enrage banner, just sized to fit this page's smaller card. */
 .enroster-enrage-tag { color: #fca5a5; font-weight: 700; }
+/* Raid-boss respawn countdown — a cooler, calmer tone than the urgent enrage tag above since this
+   is informational ("come back later"), not a call to act right now. */
+.enroster-respawn-tag { color: #93c5fd; font-weight: 600; font-size: 0.7rem; margin: 4px 0 0; }
 </style>
