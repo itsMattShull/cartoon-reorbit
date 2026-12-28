@@ -14,6 +14,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { prisma } from '../prisma.js'
 import { enqueueAchievementChecks } from '../utils/queues.js'
+import { rebalancePackOdds } from '../utils/packOddsBalance.js'
 import { runTournamentScheduler } from '../../server/utils/gtoonTournament.js'
 import {
   runOgGtoonTournamentScheduler, advanceAndNotify, notifyOpponentReady, runDeadlineJob,
@@ -987,15 +988,17 @@ async function togglePacks(packId = null) {
   const now = new Date()
   const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000)
   const only = packId ? { id: packId } : {}
-  const on = await prisma.pack.updateMany({
-    where: {
-      ...only,
-      sentAt: null,
-      scheduledAt: { lte: now },
-      OR: [{ scheduledOffAt: null }, { scheduledOffAt: { gt: now } }]
-    },
-    data: { inCmart: true, sentAt: now }
-  })
+  const onWhere = {
+    ...only,
+    sentAt: null,
+    scheduledAt: { lte: now },
+    OR: [{ scheduledOffAt: null }, { scheduledOffAt: { gt: now } }]
+  }
+  // Grabbed before the update so we know which packs are ABOUT to go live — stock may have moved
+  // since an admin last touched a scheduled pack, so going live gets the same fresh odds rebalance
+  // as creating or editing one (see packOddsBalance.js).
+  const goingLive = await prisma.pack.findMany({ where: onWhere, select: { id: true } })
+  const on = await prisma.pack.updateMany({ where: onWhere, data: { inCmart: true, sentAt: now } })
   const off = await prisma.pack.updateMany({
     where: {
       ...only,
@@ -1006,6 +1009,11 @@ async function togglePacks(packId = null) {
     },
     data: { inCmart: false }
   })
+  for (const { id } of goingLive) {
+    await prisma.$transaction((tx) => rebalancePackOdds(tx, id)).catch((err) => {
+      console.error('[togglePacks] odds rebalance failed for pack', id, err?.message || err)
+    })
+  }
   return (on.count || off.count) ? { packsOn: on.count, packsOff: off.count } : undefined
 }
 

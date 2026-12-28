@@ -31,6 +31,7 @@ import { fileURLToPath } from 'node:url'
 import { prisma as db } from '@/server/prisma'
 import { schedulePackToggle, bestEffort } from '@/server/utils/queues'
 import { isValidOdds, roundOdds } from '@/utils/packOdds'
+import { rebalancePackOdds } from '@/server/utils/packOddsBalance'
 
 /* ───────────── paths ───────────── */
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -224,15 +225,13 @@ export default defineEventHandler(async (event) => {
     /* delete old options & log count */
     await tx.packCtoonOption.deleteMany({ where: { packId } })
 
-    /* build & validate new options */
-    const optionData = meta.ctoonOptions.map(o => {
-      if (!isValidOdds(o.weight))
-        throw createError({ statusCode: 400, statusMessage: `Invalid weight "${o.weight}" for cToon ${o.ctoonId}` })
-
-      return { packId, ctoonId: o.ctoonId, weight: roundOdds(o.weight) }
-    })
+    /* build new options — weight is a placeholder; rebalancePackOdds (below) immediately
+       recomputes every option's real weight from remaining-quantity math, so whatever the client
+       sent (if anything) doesn't matter and isn't validated. */
+    const optionData = meta.ctoonOptions.map(o => ({ packId, ctoonId: o.ctoonId, weight: 1 }))
 
     await tx.packCtoonOption.createMany({ data: optionData })
+    await rebalancePackOdds(tx, packId)
 
     return { id: packId }
   })
