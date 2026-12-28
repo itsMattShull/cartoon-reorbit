@@ -41,9 +41,9 @@ const odds = async (packId) => {
     weights: Object.fromEntries(pack.ctoonOptions.map(o => [o.ctoonId, o.weight]))
   }
 }
-async function save(packId, rarityConfigs, ctoonOptions) {
+async function save(packId, rarityConfigs, ctoonOptions, extraMeta = {}) {
   const form = new FormData()
-  form.append('meta', JSON.stringify({ name: 'Odds pack', price: 1, rarityConfigs, ctoonOptions }))
+  form.append('meta', JSON.stringify({ name: 'Odds pack', price: 1, rarityConfigs, ctoonOptions, ...extraMeta }))
   const res = await fetch(`${api.base}/api/admin/packs/${packId}`, {
     method: 'PATCH', body: form, headers: { cookie: `testUser=${admin.id}` }
   })
@@ -112,4 +112,43 @@ run('a cToon with less supply left gets proportionally less weight, so it paces 
   // low: 20/100 = 0.2 remaining fraction; high: 1000/1000 = 1.0 — shares are 0.2 : 1.0, i.e. 1 : 5.
   assert.equal(weights[low.id], 16.67)
   assert.equal(weights[high.id], 83.33)
+})
+
+run('autoBalanceOdds: false stores the admin\'s own submitted weights instead of recomputing them', async () => {
+  const ctoons = await mkCtoons(2) // both unlimited — auto mode would split these 50/50
+  const pack = await mkPack(ctoons, [1, 1])
+
+  assert.equal(await save(pack.id,
+    [{ rarity: 'Common', count: 2, probabilityPercent: 100 }],
+    ctoons.map((c, i) => ({ ctoonId: c.id, weight: i === 0 ? 70 : 30 })),
+    { autoBalanceOdds: false }), 200)
+
+  const { weights } = await odds(pack.id)
+  assert.deepEqual(weights, { [ctoons[0].id]: 70, [ctoons[1].id]: 30 })
+
+  const saved = await prisma.pack.findUnique({ where: { id: pack.id }, select: { autoBalanceOdds: true } })
+  assert.equal(saved.autoBalanceOdds, false)
+})
+
+run('autoBalanceOdds: false rejects a weight outside the valid 0.01-100 range', async () => {
+  const ctoons = await mkCtoons(2)
+  const pack = await mkPack(ctoons, [1, 1])
+
+  assert.equal(await save(pack.id,
+    [{ rarity: 'Common', count: 2, probabilityPercent: 100 }],
+    [{ ctoonId: ctoons[0].id, weight: 0 }, { ctoonId: ctoons[1].id, weight: 30 }],
+    { autoBalanceOdds: false }), 400)
+})
+
+run('autoBalanceOdds: false does not require weights to sum to 100 per rarity (server has never enforced that)', async () => {
+  const ctoons = await mkCtoons(2)
+  const pack = await mkPack(ctoons, [1, 1])
+
+  assert.equal(await save(pack.id,
+    [{ rarity: 'Common', count: 2, probabilityPercent: 100 }],
+    ctoons.map(c => ({ ctoonId: c.id, weight: 10 })), // sums to 20, not 100
+    { autoBalanceOdds: false }), 200)
+
+  const { weights } = await odds(pack.id)
+  assert.deepEqual(Object.values(weights), [10, 10])
 })

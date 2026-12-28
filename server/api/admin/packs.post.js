@@ -42,6 +42,16 @@ function validatePayload (meta) {
   if (meta.sellOutBehavior && !allowedBehaviors.has(meta.sellOutBehavior)) {
     throw createError({ statusCode: 400, statusMessage: 'Invalid sellOutBehavior value' })
   }
+
+  // Odds are server-computed by default (autoBalanceOdds: true/omitted). When explicitly turned
+  // off, the admin's own per-cToon weights are what's saved, so each one must be a real odds value.
+  if (meta.autoBalanceOdds === false) {
+    for (const o of meta.ctoonOptions) {
+      if (!isValidOdds(o.weight)) {
+        throw createError({ statusCode: 400, statusMessage: `Invalid weight "${o.weight}" for cToon ${o.ctoonId}` })
+      }
+    }
+  }
 }
 
 function parseLocalYmdHm(s) {
@@ -178,6 +188,7 @@ export default defineEventHandler(async (event) => {
         inCmart: meta.inCmart ?? false,
         priceDecays: meta.priceDecays !== false,
         sellOutBehavior: meta.sellOutBehavior ?? 'REMOVE_ON_ANY_RARITY_EMPTY',
+        autoBalanceOdds: meta.autoBalanceOdds !== false,
         scheduledAt,
         scheduledOffAt,
         dailyPurchaseLimit: meta.dailyPurchaseLimit != null ? Number(meta.dailyPurchaseLimit) : null,
@@ -211,13 +222,14 @@ export default defineEventHandler(async (event) => {
     }
 
     if (meta.ctoonOptions?.length) {
-      // weight is a placeholder — rebalancePackOdds (below) immediately recomputes every option's
-      // real weight from remaining-quantity math, so nothing the client sends here matters.
+      // Auto mode (default): weight is a placeholder — rebalancePackOdds (below) immediately
+      // recomputes every option's real weight from remaining-quantity math, so nothing the client
+      // sends here matters. Manual mode: the admin's own (already-validated) weights are saved.
       await tx.packCtoonOption.createMany({
         data: meta.ctoonOptions.map(o => ({
           packId: pack.id,
           ctoonId: o.ctoonId,
-          weight: 1
+          weight: meta.autoBalanceOdds === false ? roundOdds(o.weight) : 1
         }))
       })
       await rebalancePackOdds(tx, pack.id)
