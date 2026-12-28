@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { prisma as db } from '@/server/prisma'
 import { schedulePackToggle, bestEffort } from '@/server/utils/queues'
 import { isValidOdds, roundOdds } from '@/utils/packOdds'
+import { rebalancePackOdds } from '@/server/utils/packOddsBalance'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const baseDir = process.env.NODE_ENV === 'production'
@@ -210,13 +211,16 @@ export default defineEventHandler(async (event) => {
     }
 
     if (meta.ctoonOptions?.length) {
+      // weight is a placeholder — rebalancePackOdds (below) immediately recomputes every option's
+      // real weight from remaining-quantity math, so nothing the client sends here matters.
       await tx.packCtoonOption.createMany({
         data: meta.ctoonOptions.map(o => ({
           packId: pack.id,
           ctoonId: o.ctoonId,
-          weight: roundOdds(o.weight) || 1
+          weight: 1
         }))
       })
+      await rebalancePackOdds(tx, pack.id)
     }
 
     return pack

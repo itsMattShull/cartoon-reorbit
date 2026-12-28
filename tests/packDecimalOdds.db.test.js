@@ -1,9 +1,11 @@
-// Pack odds have 2 decimal places: the Edit page's save must keep them (and leave whole-number odds as they were),
-// and opening a pack must hand a sold-out cToon's odds to the others without losing any.
+// Pack odds have 2 decimal places. Weight is now fully server-computed (see
+// server/utils/packOddsBalance.js) — saving a pack always recomputes every option's weight from
+// remaining supply, discarding whatever the client sent, and opening a pack hands a sold-out
+// cToon's share to the others the same way.
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { skipUnlessDb, boot, mkUser, mkCtoon, mkUserCtoon, mkUserPack, startApi } from './helpers/dbKit.js'
-import { splitOdds, sumOdds } from '../utils/packOdds.js'
+import { sumOdds } from '../utils/packOdds.js'
 
 const run = skipUnlessDb ? test.skip : test
 let prisma, api, mintQueue, admin
@@ -48,31 +50,33 @@ async function save(packId, rarityConfigs, ctoonOptions) {
   return res.status
 }
 
-run('saving an existing pack unchanged leaves its whole-number odds exactly as they were', async () => {
-  const ctoons = await mkCtoons(3)
+run('saving a pack recomputes odds from remaining supply, discarding whatever weights were submitted', async () => {
+  const ctoons = await mkCtoons(3) // all unlimited (quantity: null) — equally "fresh", so an equal split is the correct auto-computed result
   const pack = await mkPack(ctoons, [70, 29, 1])
-  const before_ = await odds(pack.id)
   assert.equal(await save(pack.id,
     [{ rarity: 'Common', count: 1, probabilityPercent: 100 }],
-    ctoons.map(c => ({ ctoonId: c.id, weight: before_.weights[c.id] }))), 200)
-  assert.deepEqual(await odds(pack.id), before_)
+    ctoons.map(c => ({ ctoonId: c.id, weight: 70 }))), 200) // submitted weight is ignored either way
+  const { weights } = await odds(pack.id)
+  assert.deepEqual(Object.values(weights).sort(), [33.33, 33.33, 33.34])
 })
 
-run('saves 150 cToons of one rarity with 2-decimal odds, and refuses odds below 0.01', async () => {
+run('saves 150 cToons of one rarity with exact 2-decimal auto-computed odds', async () => {
   const ctoons = await mkCtoons(150)
   const pack = await mkPack(ctoons.slice(0, 1), [100])
-  const weights = splitOdds(100, ctoons.length)
   const rarities = (p) => [{ rarity: 'Common', count: 1, probabilityPercent: 100 }, { rarity: 'Rare', count: 1, probabilityPercent: p }]
-  const options = ctoons.map((c, i) => ({ ctoonId: c.id, weight: weights[i] }))
+  const options = ctoons.map(c => ({ ctoonId: c.id }))
 
   assert.equal(await save(pack.id, rarities(12.34), options), 200)
   const saved = await odds(pack.id)
   assert.equal(sumOdds(Object.values(saved.weights)), 100)
-  assert.equal(saved.weights[ctoons[0].id], 0.67)
+  // 10000 cents / 150 = 66 cents each with 100 left over — 100 options get the extra cent (0.67),
+  // the other 50 don't (0.66). Which specific cToon lands in which group isn't meaningful (it
+  // depends on PackCtoonOption row id order, not cToon identity), only the overall split is.
+  const counts = Object.values(saved.weights).reduce((m, w) => { m[w] = (m[w] || 0) + 1; return m }, {})
+  assert.deepEqual(counts, { 0.67: 100, 0.66: 50 })
   assert.ok(saved.rarity.includes(12.34))
 
   assert.equal(await save(pack.id, rarities(0.001), options), 400)
-  assert.equal(await save(pack.id, rarities(5), [{ ctoonId: ctoons[0].id, weight: 0 }]), 400)
 })
 
 run('a sold-out cToon\'s odds move to the others, to 2 places, with nothing lost', async () => {
@@ -87,5 +91,25 @@ run('a sold-out cToon\'s odds move to the others, to 2 places, with nothing lost
 
   const { weights } = await odds(pack.id)
   assert.ok(!(last.id in weights))
+  // `rest` are all unlimited (fresh) too, so they split the rarity evenly regardless of their
+  // pre-sellout weights — see packOddsBalance.js's own remaining-fraction algorithm.
   assert.deepEqual(Object.values(weights).sort(), [33.33, 33.33, 33.34])
+})
+
+run('a cToon with less supply left gets proportionally less weight, so it paces toward zero alongside a bigger one', async () => {
+  const low = await mkCtoon(prisma, { quantity: 100 })
+  const high = await mkCtoon(prisma, { quantity: 1000 })
+  const owner = await mkUser(prisma)
+  // 80 of the low-quantity cToon's 100 are already gone (20% left); none of the high one's 1000.
+  await Promise.all(Array.from({ length: 80 }, () => mkUserCtoon(prisma, owner.id, low.id)))
+  const pack = await mkPack([low, high], [50, 50])
+
+  assert.equal(await save(pack.id,
+    [{ rarity: 'Common', count: 1, probabilityPercent: 100 }],
+    [{ ctoonId: low.id }, { ctoonId: high.id }]), 200)
+
+  const { weights } = await odds(pack.id)
+  // low: 20/100 = 0.2 remaining fraction; high: 1000/1000 = 1.0 — shares are 0.2 : 1.0, i.e. 1 : 5.
+  assert.equal(weights[low.id], 16.67)
+  assert.equal(weights[high.id], 83.33)
 })

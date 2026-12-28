@@ -21,7 +21,7 @@
 import { createError } from 'h3'
 import { lockAndAssertPacks, logPackOwners } from './userPackState.js'
 import { ogGtoonDisplay } from './ogGtoonDisplay.js'
-import { roundOdds, splitOdds } from '../../utils/packOdds.js'
+import { rebalancePackOdds } from './packOddsBalance.js'
 
 const TIME_BASED_CAP = 999999999
 
@@ -127,49 +127,11 @@ export async function openUserPack ({ db, mintQueue, userId, userPackId, rng = M
 
     await logPackOwners(tx, [{ userPackId, packId: pack.id, userId, method: 'OPEN' }])
 
-    const sellOutBehavior = pack.sellOutBehavior || 'REMOVE_ON_ANY_RARITY_EMPTY'
-    let anyRarityEmpty = false
-    let remainingRarityCount = 0
-
-    for (const rc of pack.rarityConfigs) {
-      const options = pack.ctoonOptions.filter(o => o.ctoon.rarity === rc.rarity)
-      const depleted = []
-      const remaining = []
-      for (const opt of options) {
-        const total = (minted.get(opt.ctoonId) || 0) + (chosenCounts[opt.ctoonId] || 0)
-        const isOut = opt.ctoon.quantity !== null && total >= opt.ctoon.quantity
-        ;(isOut ? depleted : remaining).push(opt)
-      }
-
-      if (depleted.length > 0) {
-        await tx.packCtoonOption.deleteMany({ where: { id: { in: depleted.map(o => o.id) } } })
-      }
-
-      // Redistribute the depleted options' weight across the survivors.
-      if (depleted.length > 0 && remaining.length > 0) {
-        const totalDepletedWeight = depleted.reduce((sum, o) => sum + o.weight, 0)
-        const shares = splitOdds(totalDepletedWeight, remaining.length)
-        for (const [i, opt] of remaining.entries()) {
-          if (shares[i] !== 0) {
-            await tx.packCtoonOption.update({ where: { id: opt.id }, data: { weight: roundOdds(opt.weight + shares[i]) } })
-          }
-        }
-      }
-
-      const allowZeroCount = sellOutBehavior === 'KEEP_IF_SINGLE_RARITY_EMPTY'
-      const nextCount = remaining.length
-      if (nextCount < rc.count && (nextCount > 0 || allowZeroCount)) {
-        await tx.packRarityConfig.update({ where: { id: rc.id }, data: { count: nextCount } })
-      }
-
-      if (!remaining.length) anyRarityEmpty = true
-      else remainingRarityCount += 1
-    }
-
-    const shouldUnlist = sellOutBehavior === 'KEEP_IF_SINGLE_RARITY_EMPTY'
-      ? remainingRarityCount === 0
-      : anyRarityEmpty
-    if (shouldUnlist) await tx.pack.update({ where: { id: pack.id }, data: { inCmart: false } })
+    // Prune any cToon this open just sold out, and recompute every surviving option's weight so
+    // the pack keeps pacing toward "everything hits zero around the same time" — see
+    // packOddsBalance.js's own header for the algorithm. `chosenCounts` are this open's own picks,
+    // not committed to UserCtoon yet, so they're passed in rather than left for a live count.
+    await rebalancePackOdds(tx, pack.id, { extraMinted: chosenCounts, preloaded: { pack, minted } })
 
     cards = chosen.map(c => ({
       id: c.id,
