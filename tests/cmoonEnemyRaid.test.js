@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   resolveRaidRound, checkRaidBossAvailability, nextRaidBossSlotAt,
-  JOIN_WINDOW_SECONDS, ROUND_TIMEOUT_SECONDS, MAX_PARTY_SIZE,
+  JOIN_WINDOW_SECONDS, ROUND_TIMEOUT_SECONDS, MAX_PARTY_SIZE, LAST_JOINER_GRACE_SECONDS,
   effectiveHitStreakThreshold, applyRaidSpecialAttack,
   detectPhaseBreakpointsCrossed, applyPhaseEscalation, countLandedPartyHits,
   shouldEnrageTrigger, applyEnrageEscalation, isUltimateFireRound, isUltimateTelegraphRound,
@@ -17,6 +17,7 @@ test('constants: sane defaults for the join window, round timeout, and party siz
   assert.equal(JOIN_WINDOW_SECONDS, 60)
   assert.equal(ROUND_TIMEOUT_SECONDS > 0, true)
   assert.equal(MAX_PARTY_SIZE, 4)
+  assert.equal(LAST_JOINER_GRACE_SECONDS, 5)
 })
 
 test('resolveRaidRound: every participant resolves against the SAME enemyAction', () => {

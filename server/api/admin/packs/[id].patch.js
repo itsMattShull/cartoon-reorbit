@@ -31,6 +31,7 @@ import { fileURLToPath } from 'node:url'
 import { prisma as db } from '@/server/prisma'
 import { schedulePackToggle, bestEffort } from '@/server/utils/queues'
 import { isValidOdds, roundOdds } from '@/utils/packOdds'
+import { rebalancePackOdds } from '@/server/utils/packOddsBalance'
 
 /* ───────────── paths ───────────── */
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -70,6 +71,17 @@ function validateMeta (meta) {
   const allowedBehaviors = new Set(['REMOVE_ON_ANY_RARITY_EMPTY', 'KEEP_IF_SINGLE_RARITY_EMPTY'])
   if (meta.sellOutBehavior && !allowedBehaviors.has(meta.sellOutBehavior)) {
     throw createError({ statusCode: 400, statusMessage: 'Invalid sellOutBehavior value' })
+  }
+
+  // Manual odds by default (autoBalanceOdds: false/omitted) — the admin's own per-cToon weights
+  // are what's saved, so each one must be a real odds value. Only skipped when the admin has
+  // explicitly opted into server-computed odds.
+  if (meta.autoBalanceOdds !== true) {
+    for (const o of meta.ctoonOptions) {
+      if (!isValidOdds(o.weight)) {
+        throw createError({ statusCode: 400, statusMessage: `Invalid weight "${o.weight}" for cToon ${o.ctoonId}` })
+      }
+    }
   }
 }
 
@@ -201,6 +213,7 @@ export default defineEventHandler(async (event) => {
         inCmart:            !!meta.inCmart,
         priceDecays:        meta.priceDecays !== false,
         sellOutBehavior:    meta.sellOutBehavior ?? 'REMOVE_ON_ANY_RARITY_EMPTY',
+        autoBalanceOdds:    meta.autoBalanceOdds === true,
         dailyPurchaseLimit: meta.dailyPurchaseLimit != null ? Number(meta.dailyPurchaseLimit) : null,
         maxBuysPerUser:     meta.maxBuysPerUser     != null ? Number(meta.maxBuysPerUser)     : null,
         scheduledOffAt,
@@ -224,15 +237,18 @@ export default defineEventHandler(async (event) => {
     /* delete old options & log count */
     await tx.packCtoonOption.deleteMany({ where: { packId } })
 
-    /* build & validate new options */
-    const optionData = meta.ctoonOptions.map(o => {
-      if (!isValidOdds(o.weight))
-        throw createError({ statusCode: 400, statusMessage: `Invalid weight "${o.weight}" for cToon ${o.ctoonId}` })
-
-      return { packId, ctoonId: o.ctoonId, weight: roundOdds(o.weight) }
-    })
+    /* Manual mode (default): the admin's own (already-validated) weights are what gets saved.
+       Auto mode (explicit opt-in): weight is a placeholder — rebalancePackOdds (below) immediately
+       recomputes every option's real weight from remaining-quantity math, so whatever the client
+       sent (if anything) doesn't matter and was never validated above. */
+    const optionData = meta.ctoonOptions.map(o => ({
+      packId,
+      ctoonId: o.ctoonId,
+      weight: meta.autoBalanceOdds === true ? 1 : roundOdds(o.weight)
+    }))
 
     await tx.packCtoonOption.createMany({ data: optionData })
+    await rebalancePackOdds(tx, packId)
 
     return { id: packId }
   })

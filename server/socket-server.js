@@ -1416,31 +1416,31 @@ function parseSessionCookie(cookieHeader) {
 }
 
 async function resolveSocketUser(socket) {
-  if (socket.data && Object.prototype.hasOwnProperty.call(socket.data, 'authUser')) {
-    return socket.data.authUser
-  }
+  // Only a SUCCESSFUL resolution is memoized. A socket connection lives for as long as the
+  // browser tab stays open/connected — far longer than a single request — so caching a failure
+  // here would wrongly pin that outcome for the rest of the connection's life: a session cookie
+  // that hadn't finished being set yet on the very first handshake, or a momentary blip reading
+  // from the database (a deploy, a pool hiccup), would otherwise make every later action on this
+  // same socket come back "Not authenticated" forever, even once the real condition has cleared,
+  // with no way to recover short of a full page reload. Re-resolving on every call after a miss
+  // costs one extra JWT verify (cheap) and, only while genuinely logged out, one extra query —
+  // negligible next to never letting a transiently-unauthenticated socket heal itself.
+  if (socket.data?.authUser) return socket.data.authUser
   socket.data = socket.data || {}
 
   const secret = process.env.JWT_SECRET
   const token = parseSessionCookie(socket.handshake?.headers?.cookie)
-  if (!secret || !token) {
-    socket.data.authUser = null
-    return null
-  }
+  if (!secret || !token) return null
 
   let payload
   try {
     payload = jwt.verify(token, secret)
   } catch {
-    socket.data.authUser = null
     return null
   }
 
   const userId = payload?.sub
-  if (!userId) {
-    socket.data.authUser = null
-    return null
-  }
+  if (!userId) return null
 
   try {
     const user = await db.user.findUnique({
@@ -1448,13 +1448,11 @@ async function resolveSocketUser(socket) {
       select: { id: true, username: true, banned: true, suspendedUntil: true }
     })
     if (!user || user.banned || !user.username || (user.suspendedUntil && user.suspendedUntil > new Date())) {
-      socket.data.authUser = null
       return null
     }
     socket.data.authUser = { id: user.id, username: user.username }
     return socket.data.authUser
   } catch {
-    socket.data.authUser = null
     return null
   }
 }

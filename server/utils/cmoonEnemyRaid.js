@@ -149,6 +149,11 @@ export const ROUND_TIMEOUT_SECONDS = 15
 // raid.maxParticipants (snapshotted from CMoonEnemyMember.maxParticipants, 1-8, at raid creation)
 // instead. Kept exported since it's still this file's own "if nothing else says otherwise" value.
 export const MAX_PARTY_SIZE = 4
+// How long combat waits after the party's last seat fills before actually starting, so that last
+// joiner has time to pick a special attack — only the hardcoded fallback now, live code reads
+// GlobalGameConfig.cMoonRaidLastJoinerGraceSeconds instead (see cmoonraid:start/join in
+// cmoonRaidSocket.js), admin-configurable 0-30s.
+export const LAST_JOINER_GRACE_SECONDS = 5
 // Fallback only — CMoonEnemyMember.raidRoundLimit (50-500, default 300) is what actually governs
 // a given raid boss's round cap now, same "constant stays only as the if-nothing-else-says-
 // otherwise value" role MAX_PARTY_SIZE plays above for maxParticipants.

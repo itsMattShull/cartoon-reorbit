@@ -132,6 +132,15 @@ function serializeRaid(raid) {
     // admin had disabled it, and would have no window length to re-arm with if needed.
     soloQueueEnabled: raid.soloQueueEnabled,
     joinWindowMs: raid.joinWindowMs,
+    // GlobalGameConfig.cMoonRaidLastJoinerGraceSeconds, snapshotted, plus the deadline it's
+    // currently counting down to (if any) — same missing-field trap as every other snapshot
+    // above: losing fullPartyGraceDeadlineAt on restart would either strand a full, FORMING raid
+    // in limbo forever (sweep() never finding a deadline to compare against, so the join handler
+    // becomes the only thing that can ever call startCombat again) or, worse, silently resume it
+    // as effectively "no grace at all" at the next sweep() tick if that branch instead treated a
+    // missing deadline as already-expired.
+    lastJoinerGraceMs: raid.lastJoinerGraceMs,
+    fullPartyGraceDeadlineAt: raid.fullPartyGraceDeadlineAt,
     leaderKeepOpen: raid.leaderKeepOpen,
     speedVotes: Array.from(raid.speedVotes || []),
     windUpMoves: raid.windUpMoves,

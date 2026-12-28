@@ -5,7 +5,7 @@
          Recyclon display (see server/api/czone/[username].get.js's own "derived zone-0 view"
          comment): this header names what zone 1 actually shows, since nothing else on the page
          would otherwise explain why a grid of seemingly-random cToons sits there. ── -->
-    <h2 v-if="viewedOwner?.isReOrbitRecyclon" class="cz-recyclon-header">Recyclon</h2>
+    <h2 v-if="viewedOwner?.isReOrbitRecyclon" ref="recyclonHeaderEl" class="cz-recyclon-header">Recyclon</h2>
 
     <!-- ── Frame: wraps topbar+canvas+bottombar as one unit so the cMoon-affinity border/glow
          can style the whole cZone container, not just the canvas's own edge. The two cosmetics
@@ -938,6 +938,16 @@ const scale = ref(1)
 // from onMounted and on every subsequent resize once the ResizeObserver below is attached, so
 // this self-corrects to the true height immediately after.
 const topbarEl = ref(null)
+// Real DOM ref on .cz-recyclon-header (see template) — that header renders OUTSIDE cz-frame, as
+// this component's own first child, so recalcScale() (which only measures topbarEl/cz-frame)
+// never knew it was there and never reserved height for it. On desktop, newsite-template.vue's
+// .main-content is a fixed-height overflow:hidden box (see DESKTOP_CHROME_H below) shared by BOTH
+// this header and cz-frame — so this header's real rendered height (plus its own margin-bottom,
+// not included in offsetHeight) must come out of that same fixed budget, or cz-frame ends up
+// exactly that much taller than the space actually left for it, silently clipping its own bottom
+// edge — cz-bottombar (and the nav buttons in it) — off the Official account's own cZone, the one
+// page where this header shows at all. Only non-null while viewedOwner.isReOrbitRecyclon is true.
+const recyclonHeaderEl = ref(null)
 // Ref on .cz-topbar-right specifically (see template) — observed by its own ResizeObserver
 // (see onMounted below) alongside topbarEl, so recalcOwnerRankScale re-runs whenever THIS
 // element's own natural width changes: the cZone Options button or favorite star
@@ -985,7 +995,10 @@ function recalcScale() {
   // borderPx term here — BORDER never consumes vertical space (see the comment above `scale`).
   if (w > MOBILE_BREAKPOINT) {
     const topbarH = topbarEl.value?.offsetHeight || TOPBAR_H
-    const availableContentH = DESKTOP_CHROME_H - MAIN_CONTENT_BORDER_PX * 2
+    // +8 matches .cz-recyclon-header's own margin-bottom (not included in offsetHeight) — see
+    // recyclonHeaderEl's own comment above for why this has to come out of the same fixed budget.
+    const recyclonHeaderH = recyclonHeaderEl.value ? recyclonHeaderEl.value.offsetHeight + 8 : 0
+    const availableContentH = DESKTOP_CHROME_H - MAIN_CONTENT_BORDER_PX * 2 - recyclonHeaderH
     const availableCanvasH = availableContentH - topbarH - BOTTOMBAR_H
     const heightCeiling = Math.max(0.1, availableCanvasH / CANVAS_H)
     s = Math.min(s, heightCeiling)
@@ -1024,6 +1037,19 @@ function handleWindowResize() {
 // explicit watcher rather than relying solely on the observer noticing the resulting width change.
 watch(() => [viewedOwner.value?.username, viewedOwner.value?.cMoonRankName], () => {
   nextTick(() => recalcOwnerRankScale())
+})
+
+// The "Recyclon" header (see recyclonHeaderEl's own comment) only exists in the DOM once
+// viewedOwner.isReOrbitRecyclon flips true/false from loadZone()'s async fetch — well after
+// onMounted's own ResizeObserver setup already ran and found recyclonHeaderEl.value still null.
+// nextTick so the v-if has actually (un)mounted the element before recalcScale() tries to measure
+// it, and re-observe it here (ResizeObserver.observe on an already-observed target is a no-op) so
+// a later reflow of this same header (font load, zoom) keeps the height budget correct too.
+watch(() => viewedOwner.value?.isReOrbitRecyclon, () => {
+  nextTick(() => {
+    recalcScale()
+    if (recyclonHeaderEl.value && topbarResizeObserver) topbarResizeObserver.observe(recyclonHeaderEl.value)
+  })
 })
 
 // Explicit trigger for the one topbarRightEl-content-change case its ResizeObserver can miss on

@@ -21,8 +21,11 @@
       <!-- ───────────── FORM ───────────── -->
       <template v-else>
         <p class="text-[11px] text-gray-600 mb-3">
-          Change the thumbnail, counts or drop odds. All validation rules from the&nbsp;create form
-          still apply (card-counts between <code>1 – N</code> &amp; weights totalling 100 %).
+          Change the thumbnail, counts, or which cToons are in the pool. By default you type
+          each cToon's odds in yourself. Turn on auto-balance to have drop odds computed
+          automatically from each cToon's remaining supply instead — and recomputed again
+          whenever this pack is saved, goes live, or a cToon in it sells out — so every cToon
+          in a rarity tends to run out around the same time.
         </p>
 
         <form
@@ -152,6 +155,19 @@
               </p>
             </div>
 
+            <!-- odds mode -->
+            <div class="sm:col-span-2 space-y-1">
+              <label class="inline-flex items-center gap-2 text-xs font-medium">
+                <input v-model="autoBalanceOdds" type="checkbox" />
+                Auto-balance odds
+              </label>
+              <p class="text-[10px] text-gray-500">
+                On: odds are computed for you and recomputed on every save, go-live, and sellout.
+                Off: set each cToon's odds yourself below (must total 100% per rarity) — they're
+                only ever proportionally rescaled, never recomputed, when a sellout drops one.
+              </p>
+            </div>
+
             <!-- sell-out behavior -->
             <div class="sm:col-span-2 space-y-1">
               <p class="text-xs font-medium">Pack sell-out behavior</p>
@@ -248,13 +264,11 @@
                   <span class="text-[10px] text-gray-500">%</span>
                 </div>
 
-                <div class="flex items-center gap-2 ml-auto">
-                  <button type="button" @click="rebalance(rarity)"
-                          class="even-out-btn">
+                <div v-if="!autoBalanceOdds" class="flex items-center gap-2">
+                  <button type="button" @click="splitEvenly(rarity)" class="even-out-btn">
                     Split Evenly
                   </button>
-                  <span class="weight-badge"
-                        :class="sumWeights(rarity)===100?'weight-ok':'weight-bad'">
+                  <span class="weight-badge" :class="sumWeights(rarity) === 100 ? 'weight-ok' : 'weight-bad'">
                     {{ sumWeights(rarity) }} %
                   </span>
                 </div>
@@ -279,10 +293,12 @@
                   </div>
 
                   <div class="flex items-center gap-2 ml-auto">
-                    <div class="flex items-center gap-1">
+                    <span v-if="autoBalanceOdds" class="weight-auto-note" title="Computed automatically when the pack is saved">
+                      Odds: {{ weights[id] != null ? weights[id] + '% (auto)' : 'auto' }}
+                    </span>
+                    <div v-else class="flex items-center gap-1">
                       <input v-model.number="weights[id]" type="number" min="0.01" step="0.01" max="100"
-                             class="w-16 border rounded px-1 py-0.5 text-xs"
-                             @change="onManualWeight(rarity,id)"/>
+                             class="w-16 border rounded px-1 py-0.5 text-xs"/>
                       <span class="text-[10px] text-gray-500">%</span>
                     </div>
 
@@ -313,7 +329,7 @@
 
 /* ---------------- imports ---------------- */
 import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
-import { MIN_ODDS, roundOdds, splitOdds, sumOdds } from '~/utils/packOdds'
+import { MIN_ODDS, splitOdds, sumOdds } from '~/utils/packOdds'
 import { useRouter, useRoute, useFetch } from '#app'
 const uploadResources = useAdminResources()
 
@@ -341,6 +357,7 @@ const inCmart            = ref(false)
 const scheduledAtLocal   = ref('')
 const scheduledOffAtLocal = ref('')
 const sellOutBehavior    = ref('REMOVE_ON_ANY_RARITY_EMPTY')
+const autoBalanceOdds    = ref(false)
 const dailyPurchaseLimit = ref(null)
 const maxBuysPerUser     = ref(null)
 
@@ -373,14 +390,6 @@ function onFile (e) {
   imagePreview.value = uploadResources.objectUrl(file)
 }
 
-const defaultWeightConfigs = {
-  Common:      { true:  12,   false: 20   },
-  Uncommon:    { true:   7.5, false: 35   },
-  Rare:        { true:  18,   false: 45   },
-  'Very Rare': { true:  12.5, false: 75   },
-  'Crazy Rare':{ true:  10,   false: 90   }
-}
-
 function centralDateTimeValue(date) {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Chicago',
@@ -410,20 +419,6 @@ watch(scheduledOffAtLocal, (value) => {
   const normalized = normalizeToHour(value)
   if (normalized !== value) scheduledOffAtLocal.value = normalized
 })
-
-/** assign default weights based on each cToon.inCmart flag */
-function assignDefaultWeights(rarity) {
-  const ids = grouped.value[rarity] || []
-  if (ids.length === 1) {
-    weights.value[ids[0]] = 100
-    return
-  }
-  const map = defaultWeightConfigs[rarity] || {}
-  ids.forEach(id => {
-    const c = lookup.value[id]
-    weights.value[id] = map[ Boolean(c?.inCmart) ] ?? 0
-  })
-}
 
 /* ---------------- rarity / cToon state ------------ */
 const rarities = ['Common','Uncommon','Rare','Very Rare','Crazy Rare']
@@ -455,44 +450,6 @@ const grouped = computed(() => {
   return m
 })
 
-/* ------------- weight helpers ------------------ */
-const sumWeights = rarity =>
-  sumOdds((grouped.value[rarity]||[]).map(id => weights.value[id]))
-
-/** distribute `total` points evenly (to 2 decimal places) across `ids`, mutating weights */
-function distributeEvenly(ids, total) {
-  if (!ids.length) return
-  const shares = splitOdds(total, ids.length)
-  ids.forEach((id, i) => { weights.value[id] = shares[i] })
-}
-
-function rebalance (rarity, fixedId=null) {
-  const ids = grouped.value[rarity]||[]
-  if (!ids.length) return
-
-  if (fixedId) {
-    const remaining = roundOdds(100 - weights.value[fixedId])
-    const others  = ids.filter(i=>i!==fixedId)
-    distributeEvenly(others, remaining)
-    return
-  }
-
-  // Split Evenly: non-cMart (inCmart=false) cToons share 70%, cMart
-  // (inCmart=true) cToons share the remaining 30%, each split evenly
-  // within their group so the rarity still totals 100%.
-  const notInCmart = ids.filter(id => !lookup.value[id]?.inCmart)
-  const inCmartIds = ids.filter(id => lookup.value[id]?.inCmart)
-
-  if (!notInCmart.length || !inCmartIds.length) {
-    distributeEvenly(ids, 100)
-    return
-  }
-
-  distributeEvenly(notInCmart, 70)
-  distributeEvenly(inCmartIds, 30)
-}
-
-/* rebalance only when totals are off */
 /* ------------- autocomplete -------------------- */
 const search          = ref('')
 const searchInput     = ref(null)
@@ -522,24 +479,31 @@ function chooseHighlighted () {
 }
 
 function toggleSelect (cto) {
-  const { id, rarity } = cto
+  const { id } = cto
   const idx = selectedIds.value.indexOf(id)
   if (idx === -1) {
     selectedIds.value.push(id)
-    weights.value[id] = 0
+    // No DB weight yet for a cToon just added: auto mode shows "auto" until saved; manual mode
+    // starts it at 0 so the admin has to set it before the rarity can total 100%.
+    if (autoBalanceOdds.value) delete weights.value[id]
+    else weights.value[id] = 0
   } else {
     selectedIds.value.splice(idx,1)
     delete weights.value[id]
   }
-  assignDefaultWeights(rarity)
   search.value       = ''
   suggestionsOpen.value = false
   highlighted.value  = -1
   searchInput.value?.blur()
 }
 
-function onManualWeight (rarity,id) {
-  if (weights.value[id] !== '') weights.value[id] = roundOdds(weights.value[id])
+/* ------------- manual-mode weight helpers (only used when autoBalanceOdds is off) ------- */
+const sumWeights = rarity => sumOdds((grouped.value[rarity] || []).map(id => weights.value[id] || 0))
+function splitEvenly(rarity) {
+  const ids = grouped.value[rarity] || []
+  if (!ids.length) return
+  const shares = splitOdds(100, ids.length)
+  ids.forEach((id, i) => { weights.value[id] = shares[i] })
 }
 
 function handleOutsideClick(e) {
@@ -571,6 +535,8 @@ onMounted(async () => {
     description.value = p.description
     inCmart.value     = p.inCmart
     sellOutBehavior.value    = p.sellOutBehavior || 'REMOVE_ON_ANY_RARITY_EMPTY'
+    // Only an explicit true turns auto-balance on — manual is the default.
+    autoBalanceOdds.value    = p.autoBalanceOdds === true
     dailyPurchaseLimit.value = p.dailyPurchaseLimit ?? null
     maxBuysPerUser.value     = p.maxBuysPerUser ?? null
     imagePreview.value= p.imagePath
@@ -585,12 +551,12 @@ onMounted(async () => {
       }
     })
 
-    /* cToon options & weights */
+    /* cToon options & their last-computed weights (read-only display only, see the
+       "Odds: ... (auto)" note next to each row) */
     p.ctoonOptions.forEach(o => {
       selectedIds.value.push(o.ctoonId)
       weights.value[o.ctoonId] = o.weight
     })
-    /* ⬅️ NO auto-rebalance here – we want DB weights intact */
   } catch (err) { console.error('Load error',err) }
 })
 
@@ -606,10 +572,11 @@ const countsValid = computed(() =>
   ) && rarityConfigs.value.some(r=>r.probabilityPercent===100)
 )
 
-const allValid = computed(() =>
-  countsValid.value &&
-  rarities.every(r => !grouped.value[r]?.length || sumWeights(r)===100)
+const weightsValid = computed(() =>
+  autoBalanceOdds.value ||
+  Object.keys(grouped.value).every(r => sumWeights(r) === 100)
 )
+const allValid = computed(() => countsValid.value && selectedIds.value.length > 0 && weightsValid.value)
 
 async function submit () {
   if (!allValid.value) return
@@ -626,9 +593,12 @@ async function submit () {
     dailyPurchaseLimit: dailyPurchaseLimit.value,
     maxBuysPerUser: maxBuysPerUser.value,
     rarityConfigs: rarityConfigs.value,
+    autoBalanceOdds: autoBalanceOdds.value,
+    // When auto-balancing, weight is computed server-side from remaining supply (see
+    // utils/packOddsBalance.js) and whatever's sent here is ignored.
     ctoonOptions: selectedIds.value.map(id => ({
       ctoonId: id,
-      weight:  weights.value[id]
+      ...(autoBalanceOdds.value ? {} : { weight: weights.value[id] })
     }))
   }))
   if (newImageFile.value) form.append('image', newImageFile.value)
@@ -649,9 +619,13 @@ async function submit () {
 
 <style scoped>
 .cto-autocomplete ul { z-index: 60; }
+.weight-auto-note {
+  @apply inline-block rounded px-1.5 py-0 text-[10px] font-medium bg-gray-100 text-gray-500 whitespace-nowrap;
+}
 .weight-badge { @apply inline-block rounded px-1.5 py-0 text-[10px] font-medium; }
 .weight-ok  { @apply bg-green-100 text-green-700; }
 .weight-bad { @apply bg-red-100 text-red-700; }
+.even-out-btn { @apply text-[11px] font-semibold text-blue-700 border border-blue-300 rounded-md px-2 py-0.5 hover:bg-blue-100 whitespace-nowrap; }
 .edition-badge {
   display: inline-block;
   flex-shrink: 0;
@@ -676,7 +650,6 @@ async function submit () {
   background: #d97706;
   color: #fff;
 }
-.even-out-btn { @apply text-[11px] font-semibold text-blue-700 border border-blue-300 rounded-md px-2 py-0.5 hover:bg-blue-100 whitespace-nowrap; }
 .group-row:not(:last-child){ border-bottom:1px solid theme('colors.gray.200'); }
 input[type='number']{ min-width:3.5rem; }
 </style>

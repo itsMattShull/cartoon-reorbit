@@ -1721,6 +1721,12 @@ model Pack {
   sentAt             DateTime?
   scheduledOffAt     DateTime?
   sellOutBehavior    PackSellOutBehavior @default(REMOVE_ON_ANY_RARITY_EMPTY)
+  // Off (default): the admin's own weights are used as-is on save, and are only ever
+  // proportionally renormalized (never fully recomputed) when a sellout prunes an option from the
+  // pool. On: server computes every option's weight from remaining supply (see
+  // server/utils/packOddsBalance.js), ignoring whatever an admin submits — an explicit opt-in per
+  // pack rather than the default.
+  autoBalanceOdds    Boolean             @default(false)
   dailyPurchaseLimit Int?
   maxBuysPerUser     Int?
   // Whether the cMart price drops the longer the pack has been listed (the global decay
@@ -2722,6 +2728,18 @@ model GlobalGameConfig {
   // each raid at creation, same as every other raid-wide toggle; never affects an already-
   // IN_PROGRESS raid.
   cMoonRaidJoinWindowAutoStartEnabled   Boolean   @default(true)
+  // How long combat waits, after the LAST seat fills (raid.participants.size reaches
+  // maxParticipants), before actually starting — see raid.lastJoinerGraceMs/
+  // fullPartyGraceDeadlineAt in cmoonRaidSocket.js. Player feedback: the party-full fast path used
+  // to call startCombat the instant the last joiner's socket event landed, giving that player zero
+  // time to pick a special attack (cmoonraid:setSpecialAttack only takes effect while the raid is
+  // still FORMING) before the fight they just joined was already underway. 0-30 seconds; 0 restores
+  // the old instant-start behavior. Snapshotted onto each raid at creation, same as every other
+  // raid-wide toggle here; never affects an already-IN_PROGRESS raid, and never applies to the
+  // join-WINDOW timing above (cMoonRaidJoinWindowSeconds) — only to this one party-just-filled
+  // moment. If someone leaves during the grace window and the party is no longer full when it
+  // elapses, sweep() just clears it and the raid goes back to waiting on the normal join window.
+  cMoonRaidLastJoinerGraceSeconds      Int       @default(5)
   // Multiplies the cMoon points a raid awards when it resolves with exactly ONE participant (a
   // player who started a raid boss and fought it alone, whether by choice or because nobody else
   // joined in time) — 100 means no bonus (the default, unchanged behavior), 100-500. Applied only
@@ -5463,6 +5481,7 @@ model CMoon {
   ranks               CMoonRank[]
   dispersalOfferLinks CMoonDispersalOfferCMoon[]
   dispersalClaims     CMoonDispersalClaim[]
+  quickChatMessageLinks CMoonQuickChatMessageCMoon[]
   changeRequestsFrom  CMoonChangeRequest[]       @relation("CMoonChangeRequestCurrent")
   changeRequestsTo    CMoonChangeRequest[]       @relation("CMoonChangeRequestRequested")
   // No longer rendered directly on the cMoon page (see featuredCtoons below), but still the pool
@@ -8504,10 +8523,10 @@ model CMoonEnemyTaunt {
 
 // Admin-configurable canned "quick chat" lines a player can fire off in a raid lobby or live
 // battle (see components/newsite/CMoonQuickChat.vue) — e.g. "I need heals!" — so the party can
-// coordinate without a free-text chat box to moderate. Global, not per-boss/faction: the same
-// short list is offered in every raid. No `active` flag like CMoonEnemyTaunt above — deleting a
-// message is the only "disable" an admin needs here, there's no separate "keep it but stop
-// offering it for now" case to support.
+// coordinate without a free-text chat box to moderate. Not per-boss/faction (every raid still
+// draws from one shared pool), but optionally per-cMoon — see assignedCMoons below. No `active`
+// flag like CMoonEnemyTaunt above — deleting a message is the only "disable" an admin needs here,
+// there's no separate "keep it but stop offering it for now" case to support.
 model CMoonQuickChatMessage {
   id        String   @id @default(uuid())
   text      String
@@ -8515,7 +8534,31 @@ model CMoonQuickChatMessage {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  // Which cMoon(s) this line is restricted to — see CMoonQuickChatMessageCMoon's own comment for
+  // why an EMPTY set here means "every cMoon" (the only state before this relation existed) rather
+  // than "none": every message ever created before this feature shipped, and every new one an
+  // admin doesn't explicitly restrict, keeps appearing for everybody with no backfill needed.
+  assignedCMoons CMoonQuickChatMessageCMoon[]
+
   @@index([sortOrder])
+}
+
+// Join table: restricts a CMoonQuickChatMessage to specific cMoon(s) instead of the default
+// "offered to everyone" — same shape/convention as CMoonDispersalOfferCMoon above. A player's
+// eligibility for a given message is "it has no rows at all" (unrestricted) OR "a row here matches
+// their own CURRENT cMoonId" (see server/api/cmoon/quick-chat-messages.get.js) — checked live,
+// never snapshotted, so moving a player to a new team immediately changes which lines they see,
+// same as every other live cMoonId check in this codebase.
+model CMoonQuickChatMessageCMoon {
+  id        String @id @default(uuid())
+  messageId String
+  cMoonId   String
+
+  message CMoonQuickChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  cMoon   CMoon                 @relation(fields: [cMoonId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, cMoonId])
+  @@index([cMoonId])
 }
 
 // Same shape/trigger semantics as CMoonEnemyTaunt above, scoped to ONE enemy member instead of
