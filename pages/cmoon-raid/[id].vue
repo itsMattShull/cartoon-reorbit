@@ -137,7 +137,13 @@
           <!-- ── FORMING: roster + join countdown + lobby controls ───────────── -->
           <div v-if="raid.status === 'FORMING'" class="space-y-2">
             <p class="text-sm text-gray-600">
-              <template v-if="raid.leaderKeepOpen">The raid leader is keeping the lobby open.</template>
+              <!-- Party just filled and the admin-configured grace period (see
+                   GlobalGameConfig.cMoonRaidLastJoinerGraceSeconds' own schema comment) is
+                   counting down — takes priority over every other message below since none of
+                   them are relevant any more once the party's full: there's nothing left to join
+                   or vote on, just a last chance to pick a special attack before round 1 starts. -->
+              <template v-if="raid.fullPartyGraceDeadlineAt">Party's full — fight starts in <span class="font-semibold tabular-nums">{{ graceCountdown }}s</span>. Last chance to pick your special attack!</template>
+              <template v-else-if="raid.leaderKeepOpen">The raid leader is keeping the lobby open.</template>
               <template v-else-if="raid.joinWindowAutoStartEnabled === false">This lobby won't start on its own — the leader needs to hit "Start now," or everyone votes to begin.</template>
               <template v-else>Joining closes in <span class="font-semibold tabular-nums">{{ joinCountdown }}s</span></template>
               — up to {{ raid.maxParticipants }} players from any cMoon can fight this boss together, each earning
@@ -856,6 +862,16 @@ function tickCountdown() {
   joinCountdown.value = Math.max(0, Math.ceil((raid.value.joinDeadlineAt - Date.now()) / 1000))
 }
 
+// Same plain client-side ticker shape as joinCountdown above, against fullPartyGraceDeadlineAt
+// instead (see that field's own comment in cmoonRaidSocket.js) — sweep() is still the real
+// authority on when the grace period ends and combat actually starts, this just gives the party
+// something to watch while they lock in their special attack for round 1.
+const graceCountdown = ref(0)
+function tickGraceCountdown() {
+  if (!raid.value?.fullPartyGraceDeadlineAt) { graceCountdown.value = 0; return }
+  graceCountdown.value = Math.max(0, Math.ceil((raid.value.fullPartyGraceDeadlineAt - Date.now()) / 1000))
+}
+
 // How long this lobby has been open — ticked alongside joinCountdown above (same 250ms interval,
 // no second timer needed) purely to gate when the Cancel Raid button below lights up.
 const secondsSinceStart = ref(0)
@@ -1164,7 +1180,7 @@ watch(() => raid.value?.status, (status) => {
 
 onMounted(() => {
   raidSocket.getState(raidId.value)
-  countdownTimer = setInterval(() => { tickCountdown(); tickSecondsSinceStart(); nowTick.value = Date.now() }, 250)
+  countdownTimer = setInterval(() => { tickCountdown(); tickGraceCountdown(); tickSecondsSinceStart(); nowTick.value = Date.now() }, 250)
   roundCountdownTimer = setInterval(tickRoundCountdown, 250)
 })
 onUnmounted(() => {

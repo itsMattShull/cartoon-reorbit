@@ -259,6 +259,25 @@
           </p>
           <p v-if="raidJoinWindowAutoStartError" class="text-[11px] text-red-600 mt-1">{{ raidJoinWindowAutoStartError }}</p>
 
+          <label class="block text-xs font-medium mb-1 mt-3">Last-joiner grace period, in seconds (0-30)</label>
+          <div class="flex items-center gap-2">
+            <input
+              v-model.number="raidLastJoinerGraceSeconds" type="number" min="0" max="30" inputmode="numeric"
+              class="cm-field w-20 border rounded px-2 py-1" style="font-size:16px"
+            />
+            <button
+              class="cm-tap px-3 text-xs font-semibold rounded-md border bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              :disabled="raidLastJoinerGraceSaving" @click="saveRaidLastJoinerGrace"
+            >{{ raidLastJoinerGraceSaving ? 'Saving…' : 'Save' }}</button>
+          </div>
+          <p class="text-[11px] text-gray-600 mt-1">
+            How long combat waits once the party's last seat fills before actually starting, so that
+            last joiner has a moment to pick their special attack instead of the fight already being
+            underway the instant they join. 0 starts combat immediately, same as before this setting
+            existed.
+          </p>
+          <p v-if="raidLastJoinerGraceError" class="text-[11px] text-red-600 mt-1">{{ raidLastJoinerGraceError }}</p>
+
           <label class="flex items-center gap-2 mt-3">
             <input type="checkbox" v-model="raidRejoinCooldownEnabled" />
             <span class="font-medium">Raid rejoin cooldown</span>
@@ -2018,6 +2037,9 @@ const raidJoinWindowSaving = ref(false)
 const raidJoinWindowError = ref('')
 const raidJoinWindowAutoStartEnabled = ref(true)
 const raidJoinWindowAutoStartError = ref('')
+const raidLastJoinerGraceSeconds = ref(5)
+const raidLastJoinerGraceSaving = ref(false)
+const raidLastJoinerGraceError = ref('')
 const raidRejoinCooldownEnabled = ref(false)
 const raidRejoinCooldownSeconds = ref(0)
 const raidRejoinCooldownSaving = ref(false)
@@ -3350,6 +3372,7 @@ async function load() {
     raidBossDiscordChannelId.value = data.cMoonRaidBossDiscordChannelId || ''
     raidJoinWindowSeconds.value = data.cMoonRaidJoinWindowSeconds ?? 60
     raidJoinWindowAutoStartEnabled.value = data.cMoonRaidJoinWindowAutoStartEnabled !== false
+    raidLastJoinerGraceSeconds.value = Number.isInteger(data.cMoonRaidLastJoinerGraceSeconds) ? data.cMoonRaidLastJoinerGraceSeconds : 5
     raidRejoinCooldownEnabled.value = !!data.cMoonRaidRejoinCooldownEnabled
     raidRejoinCooldownSeconds.value = Number.isInteger(data.cMoonRaidRejoinCooldownSeconds) ? data.cMoonRaidRejoinCooldownSeconds : 0
     raidAfkKickPenaltyEnabled.value = !!data.cMoonRaidAfkKickPenaltyEnabled
@@ -3734,6 +3757,22 @@ async function saveRaidJoinWindowAutoStart(checked) {
   } catch (e) {
     raidJoinWindowAutoStartEnabled.value = previous
     raidJoinWindowAutoStartError.value = e?.data?.statusMessage || 'Failed to save raid join window auto-start'
+  }
+}
+
+async function saveRaidLastJoinerGrace() {
+  raidLastJoinerGraceSaving.value = true
+  raidLastJoinerGraceError.value = ''
+  try {
+    const res = await $fetch('/api/admin/cmoon-settings', {
+      method: 'POST',
+      body: { cMoonRaidLastJoinerGraceSeconds: raidLastJoinerGraceSeconds.value },
+    })
+    raidLastJoinerGraceSeconds.value = res.cMoonRaidLastJoinerGraceSeconds
+  } catch (e) {
+    raidLastJoinerGraceError.value = e?.data?.statusMessage || 'Failed to save last-joiner grace period'
+  } finally {
+    raidLastJoinerGraceSaving.value = false
   }
 }
 

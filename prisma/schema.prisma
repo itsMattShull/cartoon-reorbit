@@ -2727,6 +2727,18 @@ model GlobalGameConfig {
   // each raid at creation, same as every other raid-wide toggle; never affects an already-
   // IN_PROGRESS raid.
   cMoonRaidJoinWindowAutoStartEnabled   Boolean   @default(true)
+  // How long combat waits, after the LAST seat fills (raid.participants.size reaches
+  // maxParticipants), before actually starting — see raid.lastJoinerGraceMs/
+  // fullPartyGraceDeadlineAt in cmoonRaidSocket.js. Player feedback: the party-full fast path used
+  // to call startCombat the instant the last joiner's socket event landed, giving that player zero
+  // time to pick a special attack (cmoonraid:setSpecialAttack only takes effect while the raid is
+  // still FORMING) before the fight they just joined was already underway. 0-30 seconds; 0 restores
+  // the old instant-start behavior. Snapshotted onto each raid at creation, same as every other
+  // raid-wide toggle here; never affects an already-IN_PROGRESS raid, and never applies to the
+  // join-WINDOW timing above (cMoonRaidJoinWindowSeconds) — only to this one party-just-filled
+  // moment. If someone leaves during the grace window and the party is no longer full when it
+  // elapses, sweep() just clears it and the raid goes back to waiting on the normal join window.
+  cMoonRaidLastJoinerGraceSeconds      Int       @default(5)
   // Multiplies the cMoon points a raid awards when it resolves with exactly ONE participant (a
   // player who started a raid boss and fought it alone, whether by choice or because nobody else
   // joined in time) — 100 means no bonus (the default, unchanged behavior), 100-500. Applied only
