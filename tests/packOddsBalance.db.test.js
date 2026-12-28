@@ -32,6 +32,7 @@ run('creating a pack computes its odds the same way editing does, ignoring whate
       data: {
         name: 'New pack',
         inCmart: false,
+        autoBalanceOdds: true,
         rarityConfigs: { create: [{ rarity: 'Common', count: 1, probabilityPercent: 100 }] },
         ctoonOptions: { create: ctoons.map(c => ({ ctoonId: c.id, weight: 1 })) }
       }
@@ -58,6 +59,7 @@ run('going live (the scheduled-pack sweep) rebalances odds, not just toggles inC
     data: {
       name: 'Scheduled pack',
       inCmart: false,
+      autoBalanceOdds: true,
       scheduledAt: new Date(Date.now() - 60_000),
       rarityConfigs: { create: [{ rarity: 'Common', count: 1, probabilityPercent: 100 }] },
       ctoonOptions: { create: [{ ctoonId: low.id, weight: 50 }, { ctoonId: high.id, weight: 50 }] }
@@ -129,6 +131,7 @@ run('auto mode weights a pack-exclusive cToon EXCLUSIVE_DEPLETION_BIAS times a n
     data: {
       name: 'Exclusivity bias pack',
       inCmart: true,
+      autoBalanceOdds: true,
       rarityConfigs: { create: [{ rarity: 'Common', count: 1, probabilityPercent: 100 }] },
       ctoonOptions: { create: [{ ctoonId: exclusive.id, weight: 1 }, { ctoonId: sellableElsewhere.id, weight: 1 }] }
     }

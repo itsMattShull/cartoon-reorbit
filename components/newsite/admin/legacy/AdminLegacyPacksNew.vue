@@ -16,10 +16,10 @@
       <!-- ✨ Intro -->
       <p class="text-[11px] text-gray-600 mb-3">
         Decide how many cards of each rarity the pack grants, then pick the eligible
-        cToons. With auto-balance on (the default), drop odds are computed automatically
-        from each cToon's remaining supply — and recomputed again every time this pack is
-        edited, goes live, or a cToon in it sells out — so every cToon in a rarity tends to
-        run out around the same time. Turn it off to type odds in yourself.
+        cToons. By default you type each cToon's odds in yourself. Turn on auto-balance to
+        have drop odds computed automatically from each cToon's remaining supply instead —
+        and recomputed again every time this pack is edited, goes live, or a cToon in it
+        sells out — so every cToon in a rarity tends to run out around the same time.
       </p>
 
       <!-- ╭──────────────────────── PACK FORM ─────────────────────────╮ -->
@@ -479,7 +479,7 @@ const inCmart     = ref(false)
 const scheduledAtLocal    = ref('')
 const scheduledOffAtLocal = ref('')
 const sellOutBehavior     = ref('REMOVE_ON_ANY_RARITY_EMPTY')
-const autoBalanceOdds     = ref(true)
+const autoBalanceOdds     = ref(false)
 const weights             = reactive({})
 const dailyPurchaseLimit  = ref(5)
 const maxBuysPerUser      = ref(null)

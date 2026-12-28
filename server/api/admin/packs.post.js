@@ -43,9 +43,10 @@ function validatePayload (meta) {
     throw createError({ statusCode: 400, statusMessage: 'Invalid sellOutBehavior value' })
   }
 
-  // Odds are server-computed by default (autoBalanceOdds: true/omitted). When explicitly turned
-  // off, the admin's own per-cToon weights are what's saved, so each one must be a real odds value.
-  if (meta.autoBalanceOdds === false) {
+  // Manual odds by default (autoBalanceOdds: false/omitted) — the admin's own per-cToon weights
+  // are what's saved, so each one must be a real odds value. Only skipped when the admin has
+  // explicitly opted into server-computed odds.
+  if (meta.autoBalanceOdds !== true) {
     for (const o of meta.ctoonOptions) {
       if (!isValidOdds(o.weight)) {
         throw createError({ statusCode: 400, statusMessage: `Invalid weight "${o.weight}" for cToon ${o.ctoonId}` })
@@ -188,7 +189,7 @@ export default defineEventHandler(async (event) => {
         inCmart: meta.inCmart ?? false,
         priceDecays: meta.priceDecays !== false,
         sellOutBehavior: meta.sellOutBehavior ?? 'REMOVE_ON_ANY_RARITY_EMPTY',
-        autoBalanceOdds: meta.autoBalanceOdds !== false,
+        autoBalanceOdds: meta.autoBalanceOdds === true,
         scheduledAt,
         scheduledOffAt,
         dailyPurchaseLimit: meta.dailyPurchaseLimit != null ? Number(meta.dailyPurchaseLimit) : null,
@@ -222,14 +223,15 @@ export default defineEventHandler(async (event) => {
     }
 
     if (meta.ctoonOptions?.length) {
-      // Auto mode (default): weight is a placeholder — rebalancePackOdds (below) immediately
+      // Manual mode (default): the admin's own (already-validated) weights are saved. Auto mode
+      // (explicit opt-in): weight is a placeholder — rebalancePackOdds (below) immediately
       // recomputes every option's real weight from remaining-quantity math, so nothing the client
-      // sends here matters. Manual mode: the admin's own (already-validated) weights are saved.
+      // sends here matters.
       await tx.packCtoonOption.createMany({
         data: meta.ctoonOptions.map(o => ({
           packId: pack.id,
           ctoonId: o.ctoonId,
-          weight: meta.autoBalanceOdds === false ? roundOdds(o.weight) : 1
+          weight: meta.autoBalanceOdds === true ? 1 : roundOdds(o.weight)
         }))
       })
       await rebalancePackOdds(tx, pack.id)
