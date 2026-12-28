@@ -21,11 +21,11 @@
       <!-- ───────────── FORM ───────────── -->
       <template v-else>
         <p class="text-[11px] text-gray-600 mb-3">
-          Change the thumbnail, counts, or which cToons are in the pool. With auto-balance on
-          (the default), drop odds are computed automatically from each cToon's remaining
-          supply — and recomputed again whenever this pack is saved, goes live, or a cToon in
-          it sells out — so every cToon in a rarity tends to run out around the same time.
-          Turn it off to type odds in yourself.
+          Change the thumbnail, counts, or which cToons are in the pool. By default you type
+          each cToon's odds in yourself. Turn on auto-balance to have drop odds computed
+          automatically from each cToon's remaining supply instead — and recomputed again
+          whenever this pack is saved, goes live, or a cToon in it sells out — so every cToon
+          in a rarity tends to run out around the same time.
         </p>
 
         <form
@@ -357,7 +357,7 @@ const inCmart            = ref(false)
 const scheduledAtLocal   = ref('')
 const scheduledOffAtLocal = ref('')
 const sellOutBehavior    = ref('REMOVE_ON_ANY_RARITY_EMPTY')
-const autoBalanceOdds    = ref(true)
+const autoBalanceOdds    = ref(false)
 const dailyPurchaseLimit = ref(null)
 const maxBuysPerUser     = ref(null)
 
@@ -535,7 +535,8 @@ onMounted(async () => {
     description.value = p.description
     inCmart.value     = p.inCmart
     sellOutBehavior.value    = p.sellOutBehavior || 'REMOVE_ON_ANY_RARITY_EMPTY'
-    autoBalanceOdds.value    = p.autoBalanceOdds !== false
+    // Only an explicit true turns auto-balance on — manual is the default.
+    autoBalanceOdds.value    = p.autoBalanceOdds === true
     dailyPurchaseLimit.value = p.dailyPurchaseLimit ?? null
     maxBuysPerUser.value     = p.maxBuysPerUser ?? null
     imagePreview.value= p.imagePath

@@ -73,9 +73,10 @@ function validateMeta (meta) {
     throw createError({ statusCode: 400, statusMessage: 'Invalid sellOutBehavior value' })
   }
 
-  // Odds are server-computed by default (autoBalanceOdds: true/omitted). When explicitly turned
-  // off, the admin's own per-cToon weights are what's saved, so each one must be a real odds value.
-  if (meta.autoBalanceOdds === false) {
+  // Manual odds by default (autoBalanceOdds: false/omitted) — the admin's own per-cToon weights
+  // are what's saved, so each one must be a real odds value. Only skipped when the admin has
+  // explicitly opted into server-computed odds.
+  if (meta.autoBalanceOdds !== true) {
     for (const o of meta.ctoonOptions) {
       if (!isValidOdds(o.weight)) {
         throw createError({ statusCode: 400, statusMessage: `Invalid weight "${o.weight}" for cToon ${o.ctoonId}` })
@@ -212,7 +213,7 @@ export default defineEventHandler(async (event) => {
         inCmart:            !!meta.inCmart,
         priceDecays:        meta.priceDecays !== false,
         sellOutBehavior:    meta.sellOutBehavior ?? 'REMOVE_ON_ANY_RARITY_EMPTY',
-        autoBalanceOdds:    meta.autoBalanceOdds !== false,
+        autoBalanceOdds:    meta.autoBalanceOdds === true,
         dailyPurchaseLimit: meta.dailyPurchaseLimit != null ? Number(meta.dailyPurchaseLimit) : null,
         maxBuysPerUser:     meta.maxBuysPerUser     != null ? Number(meta.maxBuysPerUser)     : null,
         scheduledOffAt,
@@ -236,14 +237,14 @@ export default defineEventHandler(async (event) => {
     /* delete old options & log count */
     await tx.packCtoonOption.deleteMany({ where: { packId } })
 
-    /* Auto mode (default): weight is a placeholder — rebalancePackOdds (below) immediately
+    /* Manual mode (default): the admin's own (already-validated) weights are what gets saved.
+       Auto mode (explicit opt-in): weight is a placeholder — rebalancePackOdds (below) immediately
        recomputes every option's real weight from remaining-quantity math, so whatever the client
-       sent (if anything) doesn't matter and was never validated above. Manual mode: the admin's
-       own (already-validated) weights are what gets saved. */
+       sent (if anything) doesn't matter and was never validated above. */
     const optionData = meta.ctoonOptions.map(o => ({
       packId,
       ctoonId: o.ctoonId,
-      weight: meta.autoBalanceOdds === false ? roundOdds(o.weight) : 1
+      weight: meta.autoBalanceOdds === true ? 1 : roundOdds(o.weight)
     }))
 
     await tx.packCtoonOption.createMany({ data: optionData })

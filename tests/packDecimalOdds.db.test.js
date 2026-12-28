@@ -26,12 +26,13 @@ before(async () => {
 after(async () => { await api?.close(); if (!skipUnlessDb) { await mintQueue.obliterate({ force: true }); await mintQueue.close() } })
 
 const mkCtoons = (n, over) => Promise.all(Array.from({ length: n }, () => mkCtoon(prisma, over)))
-const mkPack = (ctoons, weights, probabilityPercent = 100) => prisma.pack.create({
+const mkPack = (ctoons, weights, probabilityPercent = 100, over = {}) => prisma.pack.create({
   data: {
     name: 'Odds pack',
     inCmart: true,
     rarityConfigs: { create: [{ rarity: 'Common', count: 1, probabilityPercent }] },
-    ctoonOptions: { create: ctoons.map((c, i) => ({ ctoonId: c.id, weight: weights[i] })) }
+    ctoonOptions: { create: ctoons.map((c, i) => ({ ctoonId: c.id, weight: weights[i] })) },
+    ...over
   }
 })
 const odds = async (packId) => {
@@ -55,7 +56,8 @@ run('saving a pack recomputes odds from remaining supply, discarding whatever we
   const pack = await mkPack(ctoons, [70, 29, 1])
   assert.equal(await save(pack.id,
     [{ rarity: 'Common', count: 1, probabilityPercent: 100 }],
-    ctoons.map(c => ({ ctoonId: c.id, weight: 70 }))), 200) // submitted weight is ignored either way
+    ctoons.map(c => ({ ctoonId: c.id, weight: 70 })),
+    { autoBalanceOdds: true }), 200) // submitted weight is ignored either way
   const { weights } = await odds(pack.id)
   assert.deepEqual(Object.values(weights).sort(), [33.33, 33.33, 33.34])
 })
@@ -66,7 +68,7 @@ run('saves 150 cToons of one rarity with exact 2-decimal auto-computed odds', as
   const rarities = (p) => [{ rarity: 'Common', count: 1, probabilityPercent: 100 }, { rarity: 'Rare', count: 1, probabilityPercent: p }]
   const options = ctoons.map(c => ({ ctoonId: c.id }))
 
-  assert.equal(await save(pack.id, rarities(12.34), options), 200)
+  assert.equal(await save(pack.id, rarities(12.34), options, { autoBalanceOdds: true }), 200)
   const saved = await odds(pack.id)
   assert.equal(sumOdds(Object.values(saved.weights)), 100)
   // 10000 cents / 150 = 66 cents each with 100 left over — 100 options get the extra cent (0.67),
@@ -81,7 +83,7 @@ run('saves 150 cToons of one rarity with exact 2-decimal auto-computed odds', as
 
 run('a sold-out cToon\'s odds move to the others, to 2 places, with nothing lost', async () => {
   const [last, ...rest] = [await mkCtoon(prisma, { quantity: 1 }), ...await mkCtoons(3)]
-  const pack = await mkPack([last, ...rest], [10, 30, 30, 30])
+  const pack = await mkPack([last, ...rest], [10, 30, 30, 30], 100, { autoBalanceOdds: true })
   const owner = await mkUser(prisma)
   const up = await mkUserPack(prisma, owner.id, { packId: pack.id })
   // Its only copy is already gone, so opening the pack drops it from the pool.
@@ -106,7 +108,8 @@ run('a cToon with less supply left gets proportionally less weight, so it paces 
 
   assert.equal(await save(pack.id,
     [{ rarity: 'Common', count: 1, probabilityPercent: 100 }],
-    [{ ctoonId: low.id }, { ctoonId: high.id }]), 200)
+    [{ ctoonId: low.id }, { ctoonId: high.id }],
+    { autoBalanceOdds: true }), 200)
 
   const { weights } = await odds(pack.id)
   // low: 20/100 = 0.2 remaining fraction; high: 1000/1000 = 1.0 — shares are 0.2 : 1.0, i.e. 1 : 5.

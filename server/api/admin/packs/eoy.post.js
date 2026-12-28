@@ -56,6 +56,11 @@ export default defineEventHandler(async (event) => {
         inCmart: false,
         scheduledAt: releaseAt,
         sellOutBehavior,
+        // Explicit, since Pack.autoBalanceOdds now defaults to false (manual) — this pack's own
+        // weights are already a balanced split (see buildEoyPackContents), and auto mode is what
+        // lets a later sellout recompute them from remaining supply instead of just renormalizing
+        // whatever's on file, same as it always has for EOY packs.
+        autoBalanceOdds: true,
         dailyPurchaseLimit: EOY_DAILY_LIMIT,
         maxBuysPerUser: null, // only the daily limit applies
         rarityConfigs: { create: rarityConfigs },

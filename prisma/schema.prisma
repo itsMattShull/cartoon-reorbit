@@ -1721,11 +1721,12 @@ model Pack {
   sentAt             DateTime?
   scheduledOffAt     DateTime?
   sellOutBehavior    PackSellOutBehavior @default(REMOVE_ON_ANY_RARITY_EMPTY)
-  // On (default): server computes every option's weight from remaining supply (see
-  // server/utils/packOddsBalance.js), ignoring whatever an admin submits. Off: the admin's own
-  // weights are used as-is on save, and are only ever proportionally renormalized (never fully
-  // recomputed) when a sellout prunes an option from the pool.
-  autoBalanceOdds    Boolean             @default(true)
+  // Off (default): the admin's own weights are used as-is on save, and are only ever
+  // proportionally renormalized (never fully recomputed) when a sellout prunes an option from the
+  // pool. On: server computes every option's weight from remaining supply (see
+  // server/utils/packOddsBalance.js), ignoring whatever an admin submits — an explicit opt-in per
+  // pack rather than the default.
+  autoBalanceOdds    Boolean             @default(false)
   dailyPurchaseLimit Int?
   maxBuysPerUser     Int?
   // Whether the cMart price drops the longer the pack has been listed (the global decay
