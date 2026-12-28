@@ -39,7 +39,7 @@ export default defineEventHandler(async (event) => {
 
     const [owned, holidayRows] = await Promise.all([
       prisma.userCtoon.findMany({
-        where: { userId, ctoonId: { in: ids } },
+        where: { userId, burnedAt: null, ctoonId: { in: ids } },
         select: { ctoonId: true }
       }),
       prisma.holidayEventItem.findMany({

@@ -48,6 +48,7 @@ export default defineEventHandler(async (event) => {
       ctoons: {
         where: {
           isTradeable: true,
+          burnedAt: null,
           ...(filter === 'gtoon' ? { ctoon: { OR: [{ isGtoon: true }, { isOgGtoon: true }] } } : {})
         },
         include: { ctoon: { include: { cMoon: { select: { id: true, name: true, color: true } } } } }

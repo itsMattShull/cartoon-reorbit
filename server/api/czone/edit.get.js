@@ -15,7 +15,7 @@ export default defineEventHandler(async (event) => {
 
   // 1) Fetch all cToons the user owns
   const owned = await prisma.userCtoon.findMany({
-    where: { userId: user.id },
+    where: { userId: user.id, burnedAt: null },
     include: { ctoon: true },
     orderBy: {
       createdAt: 'desc',
@@ -54,7 +54,7 @@ export default defineEventHandler(async (event) => {
     zones.map((z) => ({
       background: typeof z.background === 'string' ? z.background : '',
       toons: Array.isArray(z.toons)
-        ? z.toons.map((item) => ({
+        ? z.toons.filter((item) => ctoonMeta.has(item.id)).map((item) => ({
           ...item,
           ...(ctoonMeta.get(item.id) || {})
         }))

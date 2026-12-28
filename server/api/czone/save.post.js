@@ -128,7 +128,7 @@ export default defineEventHandler(async (event) => {
   // Use rawPrisma (unextended client) so April Fools asset swaps are never
   // persisted into the cZone layout — we always store the real assetPath.
   const userCtoons = await rawPrisma.userCtoon.findMany({
-    where: { userId: user.id, id: { in: Array.from(resolvedIds) } },
+    where: { userId: user.id, burnedAt: null, id: { in: Array.from(resolvedIds) } },
     select: {
       id: true,
       mintNumber: true,

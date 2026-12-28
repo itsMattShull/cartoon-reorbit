@@ -49,7 +49,7 @@ export default defineEventHandler(async (event) => {
     // The caller either owns the copy and can see its state, or is probing.
     throw createError({
       statusCode: 409,
-      statusMessage: 'This cToon cannot be locked right now. Copies in an active auction must finish first.'
+      statusMessage: 'This cToon cannot be locked. It may be in an active auction or no longer in your collection. Try refreshing.'
     })
   }
 

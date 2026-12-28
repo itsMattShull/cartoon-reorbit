@@ -25,7 +25,7 @@ async function setup() {
   return { prisma, api }
 }
 
-run('canRecycle: above the floor and unlocked is recyclable; below the floor, locked, or burned is not', async () => {
+run('canRecycle: above the floor and unlocked is recyclable; below the floor or locked is not; burned is not listed', async () => {
   const { prisma, api } = await setup()
   const user = await mkUser(prisma)
 
@@ -59,7 +59,7 @@ run('canRecycle: above the floor and unlocked is recyclable; below the floor, lo
   assert.equal(byId.get(locked.id).canRecycle, false, 'locked: not recyclable even though above the floor')
   assert.equal(byId.get(locked.id).isLocked, true)
 
-  assert.equal(byId.get(burned.id).canRecycle, false, 'burned: not recyclable even though above the floor')
+  assert.equal(byId.has(burned.id), false, 'burned: left out of the collection')
 
   assert.equal(byId.get(ogCopy.id).isOgGtoon, true, 'OG gToon flag passes through for the new tab')
   assert.equal(byId.get(ogCopy.id).canRecycle, true, 'OG gToons use the same eligibility rule as any other cToon')
