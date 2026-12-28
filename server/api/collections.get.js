@@ -26,7 +26,9 @@ export default defineEventHandler(async (event) => {
 
   // fetch user cToons (keep fields your UI uses)
   const userCtoons = await prisma.userCtoon.findMany({
-    where: { userId: me.id },
+    // Burned copies are gone to the player, but the row can outlive the burn: an opened Holiday Item
+    // that was ever in a trade offer can't be deleted (foreign key), so filter it out here.
+    where: { userId: me.id, burnedAt: null },
     include: {
       ctoon: { include: { cMoon: { select: { id: true, name: true, color: true } } } },
       auctions: { where: { status: 'ACTIVE' }, select: { id: true } }

@@ -8,6 +8,7 @@ import { resolveBorderStyle, resolveGlowStyle } from '@/server/utils/czoneEffect
 import { ogGtoonDisplay } from '~/server/utils/ogGtoonDisplay'
 import { getOfficialUsername } from '@/server/utils/systemAccounts'
 import { gridPlacement } from '@/server/utils/recyclonRecycle'
+import { keepBurnedCzoneSlot } from '@/server/utils/czoneBurned'
 
 // How many of the most recently recycled, still-pending (isRecycled && isFlushed IS NULL)
 // copies the Official account's own cZone shows on its zone-0 Recyclon display — see this
@@ -204,14 +205,24 @@ export default defineEventHandler(async (event) => {
   }
 
   // Fetch only those userCtoons still owned
-  const ownedUserCtoons = await prisma.userCtoon.findMany({
+  const heldUserCtoons = await prisma.userCtoon.findMany({
     where: {
       id: { in: Array.from(allCZoneToonIds) },
       userId: user.id
     },
-    include: { ctoon: true }
+    include: {
+      ctoon: { include: { holidayItems: { select: { id: true }, take: 1 } } },
+      holidayRedemptionAsSource: { select: { id: true } }
+    }
   })
+  // Burned copies are never shown, but a box that is still being opened keeps its saved spot so the
+  // prize can take it (see keepBurnedCzoneSlot).
+  const ownedUserCtoons = heldUserCtoons.filter((uc) => !uc.burnedAt)
   const ownedSet = new Set(ownedUserCtoons.map((uc) => uc.id))
+  const keepSet = new Set(ownedSet)
+  for (const uc of heldUserCtoons) {
+    if (uc.burnedAt && keepBurnedCzoneSlot(uc)) keepSet.add(uc.id)
+  }
 
   // Helper: Enrich a single userCtoon ID with metadata
   const TIME_BASED_CAP = 999999999
@@ -260,7 +271,7 @@ export default defineEventHandler(async (event) => {
       let dirty = false
       const cleanedZones = z.layoutData.zones.map((subZone) => {
         const kept = (subZone.toons || []).filter((item) =>
-          ownedSet.has(item.id)
+          keepSet.has(item.id)
         )
         if (kept.length !== (subZone.toons || []).length) {
           dirty = true
@@ -281,7 +292,7 @@ export default defineEventHandler(async (event) => {
         )
       }
     } else if (Array.isArray(z.layoutData)) {
-      const kept = z.layoutData.filter((item) => ownedSet.has(item?.id))
+      const kept = z.layoutData.filter((item) => keepSet.has(item?.id))
       if (kept.length !== z.layoutData.length) {
         z.layoutData = kept
         pendingUpdates.push(
@@ -326,7 +337,8 @@ export default defineEventHandler(async (event) => {
 
   // 6) Enrich each sub-zone’s toons with metadata
   const enrichedZones = normalizedZones.map((subZone, zoneIdx) => {
-    const enrichedToons = (subZone.toons || []).map((item, itemIdx) => {
+    const visibleToons = (subZone.toons || []).filter((item) => ownedSet.has(item.id))
+    const enrichedToons = visibleToons.map((item, itemIdx) => {
       const meta = ctoonMeta[item.id] || {}
       // Replace `id` (UserCtoon ID) with a synthetic, position-stable token
       // for non-owner viewers. The cZone page uses `id` for v-for keys and

@@ -19,7 +19,11 @@ before(async () => {
   redeemWorker = (await import('../server/workers/holiday-redeem.worker.js')).default
   const handler = (await import('../server/api/holiday/redeem.post.js')).default
   const accept = (await import('../server/api/trade/offers/[id]/accept.post.js')).default
+  const czoneGet = (await import('../server/api/czone/[username].get.js')).default
+  const picker = (await import('../server/api/collection/[username].get.js')).default
   api = await startApi([
+    { method: 'get', path: '/api/czone/:username', handler: czoneGet },
+    { method: 'get', path: '/api/collection/:username', handler: picker },
     { method: 'post', path: '/api/holiday/redeem', handler },
     { method: 'post', path: '/api/trade/offers/:id/accept', handler: accept }
   ])
@@ -95,4 +99,37 @@ run('a box in a pending trade cannot be opened', async () => {
     assert.equal((await open(owner.id, uc.id)).status, 409)
     assert.equal(await statusOf(offer), 'PENDING')
   }
+})
+
+run('a burned box that could not be deleted is hidden and removed from the cZone', async () => {
+  const owner = await mkUser(prisma)
+  const { uc } = await mkBox(owner.id)
+  const kept = await mkUserCtoon(prisma, owner.id, (await mkCtoon(prisma)).id)
+  const opening = (await mkBox(owner.id)).uc
+  const longAgo = new Date(Date.now() - 3600_000)
+  // Opened an hour ago: the trade offer row blocked the delete, so the burned box is still there.
+  await mkOffer(owner.id, (await mkUser(prisma)).id, uc.id, 'OFFERED', 'REJECTED')
+  await prisma.userCtoon.update({ where: { id: uc.id }, data: { burnedAt: longAgo } })
+  await prisma.holidayRedemption.create({
+    data: {
+      eventId: (await prisma.holidayEvent.findFirst({ where: { items: { some: { ctoonId: uc.ctoonId } } } })).id,
+      userId: owner.id, itemCtoonId: uc.ctoonId, resultCtoonId: kept.ctoonId, sourceUserCtoonId: uc.id
+    }
+  })
+  // Burned just now with no prize yet: still being opened.
+  await prisma.userCtoon.update({ where: { id: opening.id }, data: { burnedAt: new Date() } })
+  const place = (id) => ({ id, x: 1, y: 1 })
+  await prisma.cZone.create({
+    data: { userId: owner.id, background: '', layoutData: { zones: [{ background: '', toons: [uc, kept, opening].map(c => place(c.id)) }] } }
+  })
+
+  const zone = await api.call('get', `/api/czone/${owner.username}`, { userId: owner.id })
+  assert.equal(zone.status, 200, JSON.stringify(zone.body))
+  assert.deepEqual(zone.body.cZone.zones[0].toons.map(t => t.id), [kept.id])
+  const saved = await prisma.cZone.findUnique({ where: { userId: owner.id } })
+  assert.deepEqual(saved.layoutData.zones[0].toons.map(t => t.id), [kept.id, opening.id])
+
+  const list = await api.call('get', `/api/collection/${owner.username}`, { userId: owner.id })
+  assert.equal(list.status, 200, JSON.stringify(list.body))
+  assert.deepEqual(list.body.map(c => c.ctoonId), [kept.ctoonId])
 })

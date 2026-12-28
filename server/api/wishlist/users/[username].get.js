@@ -39,6 +39,7 @@ export default defineEventHandler(async (event) => {
     viewerCtoons = await prisma.userCtoon.findMany({
       where: {
         userId: requesterId,
+        burnedAt: null,
         ctoonId: { in: ctoonIds }
       },
       select: { ctoonId: true, mintNumber: true }
