@@ -5480,6 +5480,7 @@ model CMoon {
   ranks               CMoonRank[]
   dispersalOfferLinks CMoonDispersalOfferCMoon[]
   dispersalClaims     CMoonDispersalClaim[]
+  quickChatMessageLinks CMoonQuickChatMessageCMoon[]
   changeRequestsFrom  CMoonChangeRequest[]       @relation("CMoonChangeRequestCurrent")
   changeRequestsTo    CMoonChangeRequest[]       @relation("CMoonChangeRequestRequested")
   // No longer rendered directly on the cMoon page (see featuredCtoons below), but still the pool
@@ -8521,10 +8522,10 @@ model CMoonEnemyTaunt {
 
 // Admin-configurable canned "quick chat" lines a player can fire off in a raid lobby or live
 // battle (see components/newsite/CMoonQuickChat.vue) — e.g. "I need heals!" — so the party can
-// coordinate without a free-text chat box to moderate. Global, not per-boss/faction: the same
-// short list is offered in every raid. No `active` flag like CMoonEnemyTaunt above — deleting a
-// message is the only "disable" an admin needs here, there's no separate "keep it but stop
-// offering it for now" case to support.
+// coordinate without a free-text chat box to moderate. Not per-boss/faction (every raid still
+// draws from one shared pool), but optionally per-cMoon — see assignedCMoons below. No `active`
+// flag like CMoonEnemyTaunt above — deleting a message is the only "disable" an admin needs here,
+// there's no separate "keep it but stop offering it for now" case to support.
 model CMoonQuickChatMessage {
   id        String   @id @default(uuid())
   text      String
@@ -8532,7 +8533,31 @@ model CMoonQuickChatMessage {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  // Which cMoon(s) this line is restricted to — see CMoonQuickChatMessageCMoon's own comment for
+  // why an EMPTY set here means "every cMoon" (the only state before this relation existed) rather
+  // than "none": every message ever created before this feature shipped, and every new one an
+  // admin doesn't explicitly restrict, keeps appearing for everybody with no backfill needed.
+  assignedCMoons CMoonQuickChatMessageCMoon[]
+
   @@index([sortOrder])
+}
+
+// Join table: restricts a CMoonQuickChatMessage to specific cMoon(s) instead of the default
+// "offered to everyone" — same shape/convention as CMoonDispersalOfferCMoon above. A player's
+// eligibility for a given message is "it has no rows at all" (unrestricted) OR "a row here matches
+// their own CURRENT cMoonId" (see server/api/cmoon/quick-chat-messages.get.js) — checked live,
+// never snapshotted, so moving a player to a new team immediately changes which lines they see,
+// same as every other live cMoonId check in this codebase.
+model CMoonQuickChatMessageCMoon {
+  id        String @id @default(uuid())
+  messageId String
+  cMoonId   String
+
+  message CMoonQuickChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  cMoon   CMoon                 @relation(fields: [cMoonId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, cMoonId])
+  @@index([cMoonId])
 }
 
 // Same shape/trigger semantics as CMoonEnemyTaunt above, scoped to ONE enemy member instead of

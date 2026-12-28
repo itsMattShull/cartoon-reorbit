@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   QUICK_CHAT_TEXT_MAX_LENGTH, isValidQuickChatText, parseQuickChatMessageBody,
   QUICK_CHAT_COOLDOWN_MS, createQuickChatCooldownTracker,
+  QUICK_CHAT_MAX_CMOONS, parseQuickChatCMoonIds,
 } from '../server/utils/cmoonQuickChat.js'
 
 test('isValidQuickChatText: non-empty after trim, within the length cap', () => {
@@ -73,4 +74,24 @@ test('quick-chat cooldown tracker: each player has their own independent window'
   assert.equal(tracker.tryConsume('bob', t0 + 1), true)
   assert.equal(tracker.tryConsume('alice', t0 + 2), false)
   assert.equal(tracker.tryConsume('bob', t0 + 3), false)
+})
+
+test('parseQuickChatCMoonIds: rejects non-arrays, dedupes, drops non-string entries, caps length', () => {
+  assert.equal(parseQuickChatCMoonIds(undefined).ok, false)
+  assert.equal(parseQuickChatCMoonIds('a').ok, false)
+
+  const empty = parseQuickChatCMoonIds([])
+  assert.equal(empty.ok, true)
+  assert.deepEqual(empty.cMoonIds, [])
+
+  const deduped = parseQuickChatCMoonIds(['a', 'b', 'a', 42, null, ''])
+  assert.equal(deduped.ok, true)
+  assert.deepEqual(deduped.cMoonIds, ['a', 'b'])
+
+  const tooMany = parseQuickChatCMoonIds(Array.from({ length: QUICK_CHAT_MAX_CMOONS + 1 }, (_, i) => `id${i}`))
+  assert.equal(tooMany.ok, false)
+
+  const atCap = parseQuickChatCMoonIds(Array.from({ length: QUICK_CHAT_MAX_CMOONS }, (_, i) => `id${i}`))
+  assert.equal(atCap.ok, true)
+  assert.equal(atCap.cMoonIds.length, QUICK_CHAT_MAX_CMOONS)
 })

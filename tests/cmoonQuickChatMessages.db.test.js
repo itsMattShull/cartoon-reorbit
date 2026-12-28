@@ -123,3 +123,94 @@ run('player GET lists every message, no admin gate, requires auth', async () => 
     await deleteMessage(admin.id, created.body.id)
   }
 })
+
+run('POST with cMoonIds restricts a message; empty/omitted stays unrestricted', async () => {
+  const admin = await mkAdmin(prisma)
+  const t = Math.random().toString(36).slice(2, 8)
+  const cmoonA = await prisma.cMoon.create({ data: { name: `QC A ${t}`, color: '#111111' } })
+  const cmoonB = await prisma.cMoon.create({ data: { name: `QC B ${t}`, color: '#222222' } })
+
+  const unrestricted = await api.call('post', '/api/admin/cmoon-quick-chat-messages', { userId: admin.id, body: { text: 'For everyone' } })
+  const restricted = await api.call('post', '/api/admin/cmoon-quick-chat-messages', {
+    userId: admin.id, body: { text: 'Team A only', cMoonIds: [cmoonA.id] },
+  })
+  assert.equal(unrestricted.status, 200)
+  assert.equal(restricted.status, 200)
+
+  try {
+    const list = await api.call('get', '/api/admin/cmoon-quick-chat-messages', { userId: admin.id })
+    const u = list.body.messages.find(m => m.id === unrestricted.body.id)
+    const r = list.body.messages.find(m => m.id === restricted.body.id)
+    assert.deepEqual(u.cMoonIds, [])
+    assert.deepEqual(r.cMoonIds, [cmoonA.id])
+
+    const badCMoon = await api.call('post', '/api/admin/cmoon-quick-chat-messages', {
+      userId: admin.id, body: { text: 'Bad', cMoonIds: ['nope'] },
+    })
+    assert.equal(badCMoon.status, 400)
+
+    const playerInA = await mkUser(prisma)
+    await prisma.user.update({ where: { id: playerInA.id }, data: { cMoonId: cmoonA.id } })
+    const playerInB = await mkUser(prisma)
+    await prisma.user.update({ where: { id: playerInB.id }, data: { cMoonId: cmoonB.id } })
+    const playerNoTeam = await mkUser(prisma)
+
+    const listForA = await api.call('get', '/api/cmoon/quick-chat-messages', { userId: playerInA.id })
+    assert.ok(listForA.body.messages.some(m => m.id === unrestricted.body.id))
+    assert.ok(listForA.body.messages.some(m => m.id === restricted.body.id))
+
+    const listForB = await api.call('get', '/api/cmoon/quick-chat-messages', { userId: playerInB.id })
+    assert.ok(listForB.body.messages.some(m => m.id === unrestricted.body.id))
+    assert.ok(!listForB.body.messages.some(m => m.id === restricted.body.id))
+
+    const listForNoTeam = await api.call('get', '/api/cmoon/quick-chat-messages', { userId: playerNoTeam.id })
+    assert.ok(listForNoTeam.body.messages.some(m => m.id === unrestricted.body.id))
+    assert.ok(!listForNoTeam.body.messages.some(m => m.id === restricted.body.id))
+  } finally {
+    await deleteMessage(admin.id, unrestricted.body.id)
+    await deleteMessage(admin.id, restricted.body.id)
+    await prisma.cMoon.deleteMany({ where: { id: { in: [cmoonA.id, cmoonB.id] } } })
+  }
+})
+
+run('PUT replaces cMoonIds when provided, leaves assignment alone when omitted', async () => {
+  const admin = await mkAdmin(prisma)
+  const t = Math.random().toString(36).slice(2, 8)
+  const cmoonA = await prisma.cMoon.create({ data: { name: `QC PUT A ${t}`, color: '#333333' } })
+  const cmoonB = await prisma.cMoon.create({ data: { name: `QC PUT B ${t}`, color: '#444444' } })
+  const created = await api.call('post', '/api/admin/cmoon-quick-chat-messages', {
+    userId: admin.id, body: { text: 'Flank left', cMoonIds: [cmoonA.id] },
+  })
+
+  try {
+    // Omitting cMoonIds on a text-only edit must not clear the existing assignment.
+    const textOnlyEdit = await api.call('put', `/api/admin/cmoon-quick-chat-messages/${created.body.id}`, {
+      userId: admin.id, body: { text: 'Flank left!' },
+    })
+    assert.equal(textOnlyEdit.status, 200)
+    let list = await api.call('get', '/api/admin/cmoon-quick-chat-messages', { userId: admin.id })
+    let row = list.body.messages.find(m => m.id === created.body.id)
+    assert.deepEqual(row.cMoonIds, [cmoonA.id])
+
+    // Explicitly replacing with a different set swaps it.
+    const replace = await api.call('put', `/api/admin/cmoon-quick-chat-messages/${created.body.id}`, {
+      userId: admin.id, body: { cMoonIds: [cmoonB.id] },
+    })
+    assert.equal(replace.status, 200)
+    list = await api.call('get', '/api/admin/cmoon-quick-chat-messages', { userId: admin.id })
+    row = list.body.messages.find(m => m.id === created.body.id)
+    assert.deepEqual(row.cMoonIds, [cmoonB.id])
+
+    // Explicitly passing an empty array clears it back to unrestricted.
+    const clear = await api.call('put', `/api/admin/cmoon-quick-chat-messages/${created.body.id}`, {
+      userId: admin.id, body: { cMoonIds: [] },
+    })
+    assert.equal(clear.status, 200)
+    list = await api.call('get', '/api/admin/cmoon-quick-chat-messages', { userId: admin.id })
+    row = list.body.messages.find(m => m.id === created.body.id)
+    assert.deepEqual(row.cMoonIds, [])
+  } finally {
+    await deleteMessage(admin.id, created.body.id)
+    await prisma.cMoon.deleteMany({ where: { id: { in: [cmoonA.id, cmoonB.id] } } })
+  }
+})
