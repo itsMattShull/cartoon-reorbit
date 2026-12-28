@@ -8,9 +8,13 @@ export default defineEventHandler(async (event) => {
 
   const messages = await db.cMoonQuickChatMessage.findMany({
     orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+    include: { assignedCMoons: { select: { cMoonId: true } } },
   })
 
   return {
-    messages: messages.map(m => ({ id: m.id, text: m.text, sortOrder: m.sortOrder })),
+    messages: messages.map(m => ({
+      id: m.id, text: m.text, sortOrder: m.sortOrder,
+      cMoonIds: m.assignedCMoons.map(a => a.cMoonId),
+    })),
   }
 })

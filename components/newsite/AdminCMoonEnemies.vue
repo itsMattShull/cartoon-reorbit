@@ -172,11 +172,14 @@
         <div class="space-y-2">
           <select v-model="selectedQuickChatViewId" class="w-full border rounded px-2 py-1.5">
             <option value="">{{ quickChatMessages.length ? 'Select a quick-chat message to view/edit…' : 'No quick-chat messages yet' }}</option>
-            <option v-for="m in quickChatMessages" :key="m.id" :value="m.id">{{ m.text }}</option>
+            <option v-for="m in quickChatMessages" :key="m.id" :value="m.id">{{ m.text }}{{ m.cMoonIds?.length ? ` (${quickChatCMoonsLabel(m)})` : '' }}</option>
           </select>
 
           <div v-if="selectedQuickChatView" class="bg-white rounded border p-3 flex items-center gap-3 flex-wrap">
-            <div class="min-w-0 flex-1 font-semibold break-words">{{ selectedQuickChatView.text }}</div>
+            <div class="min-w-0 flex-1">
+              <div class="font-semibold break-words">{{ selectedQuickChatView.text }}</div>
+              <div class="text-[11px] text-gray-500 mt-0.5">{{ quickChatCMoonsLabel(selectedQuickChatView) }}</div>
+            </div>
             <div class="flex items-center gap-3 flex-shrink-0">
               <button type="button" class="text-indigo-600 hover:underline" @click="startEditQuickChat(selectedQuickChatView)">Edit</button>
               <button
@@ -593,6 +596,22 @@
           <div class="w-28">
             <label class="block text-xs font-medium mb-1">Sort order</label>
             <input v-model.number="quickChatForm.sortOrder" type="number" class="w-full border rounded px-2 py-1" />
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium mb-1">cMoons</label>
+            <p class="text-[10px] text-gray-500 mb-1">
+              Leave every box unchecked to offer this line to every cMoon (and players not on a
+              team) — the default. Check specific cMoons to restrict it to just them.
+            </p>
+            <div class="border rounded p-2 max-h-40 overflow-y-auto space-y-1">
+              <label v-for="c in cmoonTeams" :key="c.id" class="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" :value="c.id" v-model="quickChatForm.cMoonIds" />
+                <span class="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0" :style="{ background: c.color }"></span>
+                <span>{{ c.name }}</span>
+              </label>
+              <p v-if="!cmoonTeams.length" class="text-gray-500">No cMoons configured yet.</p>
+            </div>
           </div>
 
           <div class="flex items-center gap-3 flex-wrap pt-1">
@@ -1727,6 +1746,10 @@ const specialAttacks = ref([])
 const enemyMaps = ref([])
 const elements = ref([])
 const quickChatMessages = ref([])
+// Every cMoon team, for the quick-chat cMoon-assignment checkboxes below — reuses the same
+// /api/admin/cmoons payload's own `cmoons` array (already fetched for other sections of this
+// page), never a second request.
+const cmoonTeams = ref([])
 const loading = ref(false)
 const loadError = ref('')
 
@@ -1976,6 +1999,7 @@ async function load() {
     enemyMaps.value = enemyMapsData?.maps || []
     elements.value = elementsData?.elements || []
     quickChatMessages.value = quickChatData?.messages || []
+    cmoonTeams.value = cmoonsData?.cmoons || []
   } catch (e) {
     loadError.value = e?.data?.statusMessage || 'Failed to load cMoon enemies'
   } finally {
@@ -2179,7 +2203,7 @@ const quickChatSaving = ref(false)
 const quickChatFormError = ref('')
 const deletingQuickChatId = ref('')
 const showQuickChatModal = ref(false)
-const emptyQuickChatForm = () => ({ id: '', text: '', sortOrder: 0 })
+const emptyQuickChatForm = () => ({ id: '', text: '', sortOrder: 0, cMoonIds: [] })
 const quickChatForm = reactive(emptyQuickChatForm())
 
 function resetQuickChatForm() {
@@ -2198,7 +2222,16 @@ function startEditQuickChat(m) {
   quickChatForm.id = m.id
   quickChatForm.text = m.text
   quickChatForm.sortOrder = m.sortOrder ?? 0
+  quickChatForm.cMoonIds = [...(m.cMoonIds || [])]
   showQuickChatModal.value = true
+}
+
+// Display helper for the view-card/select list below — "All cMoons" (the default, and what
+// every message had before this feature existed) vs. the specific teams it's restricted to.
+function quickChatCMoonsLabel(m) {
+  if (!m?.cMoonIds?.length) return 'All cMoons'
+  const names = m.cMoonIds.map(id => cmoonTeams.value.find(c => c.id === id)?.name || 'Unknown cMoon')
+  return names.join(', ')
 }
 
 async function saveQuickChat() {
@@ -2213,7 +2246,7 @@ async function saveQuickChat() {
 
   quickChatSaving.value = true
   try {
-    const body = { text, sortOrder }
+    const body = { text, sortOrder, cMoonIds: quickChatForm.cMoonIds }
     if (quickChatForm.id) {
       await $fetch(`/api/admin/cmoon-quick-chat-messages/${quickChatForm.id}`, { method: 'PUT', body })
     } else {

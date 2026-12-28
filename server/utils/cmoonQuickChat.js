@@ -21,6 +21,11 @@ function toNumber(value) {
 // Same create/update body shape as parseTauntBody in cmoonEnemy.js — `existing` present means
 // "update" (any field the caller omits keeps its current value), absent means "create" (an
 // omitted field falls back to a sane default).
+//
+// `cMoonIds` is handled separately from the returned `data` (it's a join-table replace, not a
+// scalar column) — see parseQuickChatCMoonIds below. The caller decides whether an omitted
+// `body.cMoonIds` means "leave the current assignment alone" (PUT) or "unrestricted" (POST), same
+// "undefined means no opinion" shape as every other field here.
 export function parseQuickChatMessageBody(body, existing) {
   const text = body?.text === undefined
     ? (existing ? existing.text : '')
@@ -37,6 +42,22 @@ export function parseQuickChatMessageBody(body, existing) {
   }
 
   return { ok: true, data: { text, sortOrder } }
+}
+
+// Max cMoons a single quick-chat message can be restricted to — generous (there are far fewer
+// cMoons than this on the live site), just a sanity ceiling against a malformed/abusive body.
+export const QUICK_CHAT_MAX_CMOONS = 100
+
+// Dedup + shape-check only — whether each id actually names a real CMoon is a DB existence check
+// the endpoint itself runs (same split as cmoon-dispersal-offers.post.js's own cMoonIds handling),
+// since this file has no DB access of its own.
+export function parseQuickChatCMoonIds(rawCMoonIds) {
+  if (!Array.isArray(rawCMoonIds)) return { ok: false, message: 'cMoonIds must be an array' }
+  const cMoonIds = [...new Set(rawCMoonIds.filter(x => typeof x === 'string' && x.length > 0))]
+  if (cMoonIds.length > QUICK_CHAT_MAX_CMOONS) {
+    return { ok: false, message: `At most ${QUICK_CHAT_MAX_CMOONS} cMoons per message` }
+  }
+  return { ok: true, cMoonIds }
 }
 
 // Per-player rate limit (see CMoonQuickChatMessage's own schema comment on why this needs
