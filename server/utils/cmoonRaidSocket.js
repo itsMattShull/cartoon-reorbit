@@ -97,7 +97,7 @@ import { resolveMapForRaid } from './cmoonEnemyMap.js'
 import { markEnemyOfferAccepted } from './cmoonEnemyAnalytics.js'
 import { announceTeamEnemiesMilestone, checkAndAnnounceSeasonGoalReached } from './cmoonDiscordEvents.js'
 import {
-  resolveRaidRound, JOIN_WINDOW_SECONDS, ROUND_TIMEOUT_SECONDS, MAX_PARTY_SIZE, RAID_MAX_ROUNDS_SAFETY,
+  resolveRaidRound, JOIN_WINDOW_SECONDS, ROUND_TIMEOUT_SECONDS, MAX_PARTY_SIZE, RAID_MAX_ROUNDS_SAFETY, LAST_JOINER_GRACE_SECONDS,
   checkRaidBossAvailability, applyRaidSpecialAttack, applyReflectDamage, applySiphonHealth, participantCMoonId, raidCMoonIds, raidPartyLabel,
   splitRaidPoints, rankTierLevel, publicParticipantTeam, buildRaidLobby, rollWindUpMove,
   effectiveHitStreakThreshold,
@@ -441,6 +441,12 @@ function publicRaidView(raid) {
     // directly. Lets the client swap the "closes in Xs" countdown copy for "won't auto-start"
     // messaging instead of implying a fight is about to begin on its own.
     joinWindowAutoStartEnabled: raid.joinWindowAutoStartEnabled !== false,
+    // Set once the party's last seat fills (see cmoonraid:join below) and cleared once combat
+    // actually starts or the party stops being full again — the client reads this to show a
+    // "starting in Xs — pick your special attack now" countdown instead of the normal join-window
+    // one, during the one window where cmoonraid:setSpecialAttack can still change what fires in
+    // round 1. null the rest of the time (not yet full, or no grace period configured at all).
+    fullPartyGraceDeadlineAt: raid.fullPartyGraceDeadlineAt || null,
     // The boss's current wind-up telegraph, if one fired this round — a DELIBERATE, narrow
     // exception to this function's usual "never reveal the enemy's action in advance" rule (see
     // this function's own header comment): a telegraph is SUPPOSED to be visible before it
@@ -801,6 +807,7 @@ function releaseReservation(raid, userId) {
 function startCombat(io, raid) {
   raid.status = 'IN_PROGRESS'
   raid.combatStartedAt = Date.now()
+  raid.fullPartyGraceDeadlineAt = null
   // Party-size HP/reward scaling — the ONE moment the final party size is actually known (joiners
   // can still arrive/leave all through FORMING; see this file's own "never retroactive" discipline
   // for every other admin-config snapshot). raid.sizeScalePercent, once set here, is read again at
@@ -1854,10 +1861,32 @@ async function destroySoloAbandonedRaid(io, raid) {
 function sweep(io) {
   const now = Date.now()
   for (const raid of Array.from(raids.values())) {
+    // The party's last seat filled and the grace period (see raid.fullPartyGraceDeadlineAt's own
+    // comment at creation) has elapsed — start combat now, UNLESS someone left during the grace
+    // window and the party is no longer full, in which case this was never really an auto-start
+    // condition to begin with: just clear it and fall through to the raid's normal join window
+    // below (leaderKeepOpen included — a full-party grace period isn't gated on that toggle, but
+    // once the party drops back under capacity this raid is exactly like any other FORMING one).
+    if (raid.status === 'FORMING' && raid.fullPartyGraceDeadlineAt && now >= raid.fullPartyGraceDeadlineAt) {
+      raid.fullPartyGraceDeadlineAt = null
+      if (raid.participants.size >= (raid.maxParticipants || MAX_PARTY_SIZE)) {
+        startCombat(io, raid)
+        continue
+      }
+      fireSync(raid.id, raid)
+      broadcast(io, raid, EV('state'))
+      broadcastLobby()
+    }
     // A leader keeping the lobby open (see cmoonraid:toggleKeepOpen) pauses this clock entirely —
     // the raid only starts via an explicit cmoonraid:forceStart, filling the party, or the leader
     // turning keepOpen back off (which re-arms a fresh full window rather than expiring instantly).
-    if (raid.status === 'FORMING' && !raid.leaderKeepOpen && now >= raid.joinDeadlineAt) {
+    // Also skipped while a full-party grace period is still pending (raid.fullPartyGraceDeadlineAt
+    // truthy — the branch above only clears it once it elapses or the party's no longer full):
+    // without this guard, a party that fills just before joinDeadlineAt with a grace period LONGER
+    // than the time remaining on the join window would hit this branch first on an earlier tick
+    // (joinDeadlineAt already past, fullPartyGraceDeadlineAt not yet) and call startCombat here
+    // immediately — bypassing the still-pending grace period this whole feature exists to honor.
+    if (raid.status === 'FORMING' && !raid.leaderKeepOpen && !raid.fullPartyGraceDeadlineAt && now >= raid.joinDeadlineAt) {
       // sweep() is synchronous and can't await a fresh GlobalGameConfig fetch per tick, so every
       // re-arm below uses raid.joinWindowMs (snapshotted at creation) rather than re-resolving
       // config — mirrors cmoonraid:toggleKeepOpen's own "re-arm a fresh full window" behavior,
@@ -2002,6 +2031,13 @@ export async function restoreCMoonRaids() {
     raid.windUpMoves ??= []
     raid.currentWindUp ??= null
     raid.captainBoostEnabled ??= false
+    // Predates this feature entirely for a raid snapshotted before it shipped — 0 is the correct
+    // backfill for lastJoinerGraceMs (old instant-start behavior), and a still-FORMING restored
+    // raid's own join handler/sweep() re-derive fullPartyGraceDeadlineAt correctly from there (a
+    // full party just resumes instant-starting, same as it always did before this feature
+    // existed) rather than ever being left as a truthy leftover from before a restart.
+    raid.lastJoinerGraceMs ??= 0
+    raid.fullPartyGraceDeadlineAt ??= null
     // Map fields — predates this feature entirely for a raid snapshotted before it shipped, so
     // every effect backfills to its off/zero default (no map resolved, no hazard/boost applied).
     raid.mapId ??= null
@@ -2368,6 +2404,23 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
         // ever gates a SOLO auto-start; this one gates timer-driven auto-start outright, at any
         // party size below the full-party instant-start the join handler already does on its own.
         joinWindowAutoStartEnabled: config?.cMoonRaidJoinWindowAutoStartEnabled !== false,
+        // GlobalGameConfig.cMoonRaidLastJoinerGraceSeconds, snapshotted now (same discipline as
+        // joinWindowMs above) — read by the join handler, which no longer calls startCombat the
+        // instant the last seat fills, and by sweep(), which actually starts combat once this
+        // many ms have passed (see fullPartyGraceDeadlineAt just below). 0 preserves the old
+        // instant-start-on-full-party behavior for an admin who turns this off.
+        lastJoinerGraceMs: (
+          Number.isInteger(config?.cMoonRaidLastJoinerGraceSeconds) && config.cMoonRaidLastJoinerGraceSeconds >= 0
+            ? config.cMoonRaidLastJoinerGraceSeconds
+            : LAST_JOINER_GRACE_SECONDS
+        ) * 1000,
+        // Set by the join handler once raid.participants.size first reaches maxParticipants —
+        // sweep() starts combat once Date.now() passes this, same polling-clock shape
+        // joinDeadlineAt/roundDeadlineAt already use rather than a raw setTimeout, so it survives
+        // a server restart via the normal Redis raid-state restore instead of silently vanishing.
+        // null whenever no grace period is currently pending (the common case: not yet full, or
+        // already started).
+        fullPartyGraceDeadlineAt: null,
         // GlobalGameConfig.cMoonCaptainBoostEnabled, snapshotted now so an admin flipping it
         // mid-raid never retroactively changes an in-flight raid — same "validate then snapshot"
         // discipline as maxParticipants/roundLimit above. Whether it's actually in effect right
@@ -2598,10 +2651,19 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
     // A join changes the speed-vote denominator (one more current participant) — re-check in case
     // this join itself completes a unanimous vote.
     maybeApplySpeedVote(raid)
+    // The party's last seat just filled — don't call startCombat synchronously here any more (see
+    // raid.fullPartyGraceDeadlineAt's own comment at creation): snapshot the deadline instead and
+    // let sweep() actually start the fight once it elapses, same polling-clock shape as every
+    // other raid timer. raid.lastJoinerGraceMs of 0 (an admin turned the grace period off) starts
+    // combat immediately, exactly as before this feature existed.
+    const reachedFullParty = raid.participants.size >= (raid.maxParticipants || MAX_PARTY_SIZE) && raid.status === 'FORMING'
+    if (reachedFullParty && raid.lastJoinerGraceMs > 0) {
+      raid.fullPartyGraceDeadlineAt = Date.now() + raid.lastJoinerGraceMs
+    }
     fireSync(raidId, raid)
     broadcast(io, raid, EV('participantJoined'))
     broadcastLobby()
-    if (raid.participants.size >= (raid.maxParticipants || MAX_PARTY_SIZE) && raid.status === 'FORMING') startCombat(io, raid)
+    if (reachedFullParty && !(raid.lastJoinerGraceMs > 0)) startCombat(io, raid)
   })
 
   socket.on(EV('leave'), async ({ raidId }) => {
@@ -2663,6 +2725,13 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
     }
     // A leave shrinks the speed-vote denominator too — re-check for the same reason as a join.
     maybeApplySpeedVote(raid)
+    // A pending full-party grace countdown (see raid.fullPartyGraceDeadlineAt's own comment at
+    // creation) no longer applies once the party isn't full any more — clear it right away rather
+    // than waiting for sweep()'s own next tick to notice, so the client's "starting in Xs" UI
+    // drops immediately instead of lagging up to SWEEP_INTERVAL_MS behind this leave.
+    if (raid.fullPartyGraceDeadlineAt && raid.participants.size < (raid.maxParticipants || MAX_PARTY_SIZE)) {
+      raid.fullPartyGraceDeadlineAt = null
+    }
     fireSync(raidId, raid)
     broadcast(io, raid, EV('participantLeft'))
     broadcastLobby()

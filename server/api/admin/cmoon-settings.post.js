@@ -141,6 +141,17 @@ export default defineEventHandler(async (event) => {
     data.cMoonRaidJoinWindowAutoStartEnabled = !!body.cMoonRaidJoinWindowAutoStartEnabled
   }
 
+  // How long combat waits after the party's last seat fills before actually starting — see
+  // GlobalGameConfig.cMoonRaidLastJoinerGraceSeconds' own schema comment. 0-30s; 0 restores the
+  // old instant-start-on-full-party behavior.
+  if (body?.cMoonRaidLastJoinerGraceSeconds !== undefined) {
+    const seconds = Number(body.cMoonRaidLastJoinerGraceSeconds)
+    if (!Number.isInteger(seconds) || seconds < 0 || seconds > 30) {
+      throw createError({ statusCode: 400, statusMessage: 'Last-joiner grace period must be a whole number of seconds between 0 and 30' })
+    }
+    data.cMoonRaidLastJoinerGraceSeconds = seconds
+  }
+
   // Solo-raid points multiplier — see GlobalGameConfig.cMoonRaidSoloRewardMultiplierPercent's own
   // schema comment. 100 = no bonus (the default), up to 500.
   if (body?.cMoonRaidSoloRewardMultiplierPercent !== undefined) {
@@ -393,6 +404,7 @@ export default defineEventHandler(async (event) => {
       cMoonRaidBossDiscordChannelId: existing?.cMoonRaidBossDiscordChannelId,
       cMoonRaidJoinWindowSeconds: existing?.cMoonRaidJoinWindowSeconds,
       cMoonRaidJoinWindowAutoStartEnabled: existing?.cMoonRaidJoinWindowAutoStartEnabled,
+      cMoonRaidLastJoinerGraceSeconds: existing?.cMoonRaidLastJoinerGraceSeconds,
       cMoonRaidSoloRewardMultiplierPercent: existing?.cMoonRaidSoloRewardMultiplierPercent,
       cMoonEnemyBattleDefaultHp: existing?.cMoonEnemyBattleDefaultHp,
       cMoonEnemyBattleStartingStamina: existing?.cMoonEnemyBattleStartingStamina,
@@ -439,6 +451,7 @@ export default defineEventHandler(async (event) => {
       cMoonRaidBossDiscordChannelId: updated.cMoonRaidBossDiscordChannelId,
       cMoonRaidJoinWindowSeconds: updated.cMoonRaidJoinWindowSeconds,
       cMoonRaidJoinWindowAutoStartEnabled: updated.cMoonRaidJoinWindowAutoStartEnabled,
+      cMoonRaidLastJoinerGraceSeconds: updated.cMoonRaidLastJoinerGraceSeconds,
       cMoonRaidSoloRewardMultiplierPercent: updated.cMoonRaidSoloRewardMultiplierPercent,
       cMoonEnemyBattleDefaultHp: updated.cMoonEnemyBattleDefaultHp,
       cMoonEnemyBattleStartingStamina: updated.cMoonEnemyBattleStartingStamina,
@@ -488,6 +501,7 @@ export default defineEventHandler(async (event) => {
     cMoonRaidBossDiscordChannelId: updated.cMoonRaidBossDiscordChannelId,
     cMoonRaidJoinWindowSeconds: updated.cMoonRaidJoinWindowSeconds,
     cMoonRaidJoinWindowAutoStartEnabled: updated.cMoonRaidJoinWindowAutoStartEnabled,
+    cMoonRaidLastJoinerGraceSeconds: updated.cMoonRaidLastJoinerGraceSeconds,
     cMoonRaidSoloRewardMultiplierPercent: updated.cMoonRaidSoloRewardMultiplierPercent,
     cMoonEnemyBattleDefaultHp: updated.cMoonEnemyBattleDefaultHp,
     cMoonEnemyBattleStartingStamina: updated.cMoonEnemyBattleStartingStamina,
