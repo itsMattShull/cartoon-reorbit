@@ -111,7 +111,7 @@ const AFK_KICK_ROUNDS = 4
  *                                     // all admin-configured, snapshotted once at creation, never
  *                                     // retroactive mid-match — same discipline as every raid field.
  *   roundNumber, roundDeadlineAt, joinDeadlineAt, joinWindowMs,
- *   participants: Map<userId, { userId, username, team: 'A'|'B', hpRemaining, maxHp, knockedOutAt,
+ *   participants: Map<userId, { userId, username, avatar, team: 'A'|'B', hpRemaining, maxHp, knockedOutAt,
  *                                isInitiator, pendingAction, pendingJoin, joinedAt,
  *                                consecutiveAfkRounds, hitStreak, specialCharged,
  *                                poisonAmount, poisonTurnsRemaining,
@@ -240,6 +240,10 @@ function publicPvpMatchView(match, viewerTeam = null) {
       return {
         userId: p.userId,
         username: p.username,
+        // Player's own avatar, shown on CMoonRaidFighter.vue's shared crest instead of the team's
+        // — same change cmoonRaidSocket.js's publicRaidView made, kept in sync since both features
+        // render through that one component.
+        avatar: p.avatar || null,
         team: p.team,
         hpRemaining: hidden ? null : p.hpRemaining,
         maxHp: p.maxHp,
@@ -355,6 +359,7 @@ async function loadPvpParticipantProfile(userId) {
   const user = await db.user.findUnique({
     where: { id: userId },
     select: {
+      avatar: true,
       cMoonId: true,
       currentCMoonRank: { select: { name: true, cMoonId: true, tierId: true, tier: { select: { name: true } } } },
       chosenSpecialAttack: { select: SPECIAL_ATTACK_SELECT },
@@ -383,6 +388,9 @@ async function loadPvpParticipantProfile(userId) {
   let specialAttack = pickEffectiveSpecialAttack(user.chosenSpecialAttack, cMoon?.specialAttack)
   if (specialAttack?.pvpEligible === false) specialAttack = null
   return {
+    // Same change cmoonRaidSocket.js's loadParticipantProfile made — see publicPvpMatchView's
+    // own comment on why this is shown instead of the cMoon crest.
+    avatar: user.avatar || null,
     cMoonId: cMoon?.id || null,
     cMoonName: cMoon?.name || null,
     cMoonColor: cMoon?.color || null,
@@ -408,6 +416,7 @@ function addParticipant(match, { userId, username, team, isInitiator, maxHp, pro
     consecutiveAfkRounds: 0,
     hitStreak: 0, specialCharged: false,
     poisonAmount: 0, poisonTurnsRemaining: 0,
+    avatar: null,
     cMoonId: null, cMoonName: null, cMoonColor: null, cMoonAvatarPath: null, isCaptain: false,
     cMoonIsPrestige: false, prestigeLevel: 0,
     rankName: null, rankTierName: null, rankTierLevel: 0, rankTierCount: 0,

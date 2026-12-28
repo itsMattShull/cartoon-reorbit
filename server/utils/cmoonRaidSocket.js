@@ -491,6 +491,11 @@ function publicRaidView(raid) {
     participants: Array.from(raid.participants.values()).map(p => ({
       userId: p.userId,
       username: p.username,
+      // The player's OWN avatar (User.avatar), not their cMoon's crest — shown on the raid
+      // screen's fighter card instead of the team avatar per player feedback; the team's color
+      // still carries through via publicParticipantTeam's own cMoonColor below (see
+      // CMoonRaidFighter.vue's crest/sash split).
+      avatar: p.avatar || null,
       hpRemaining: p.hpRemaining,
       // Per-participant, not a single shared value — a party can genuinely have different max
       // HPs if members' cMoon ranks differ (see getPlayerCombatMaxHp() in server/utils/cmoon.js).
@@ -659,6 +664,7 @@ async function loadParticipantProfile(userId, cMoonId) {
     db.user.findUnique({
       where: { id: userId },
       select: {
+        avatar: true,
         currentCMoonRank: { select: { name: true, cMoonId: true, tierId: true, tier: { select: { name: true } } } },
         chosenSpecialAttack: { select: SPECIAL_ATTACK_SELECT },
         prestigeLevel: true,
@@ -688,6 +694,9 @@ async function loadParticipantProfile(userId, cMoonId) {
   // changes an already-joined raid's math.
   const effectiveElement = pickEffectiveElement(user?.chosenElement)
   return {
+    // The player's own avatar — see publicRaidView's own comment on why this is shown instead of
+    // the cMoon crest. Snapshotted once here, same stance as every other field in this profile.
+    avatar: user?.avatar || null,
     cMoonId: cMoon.id,
     cMoonName: cMoon.name,
     cMoonColor: cMoon.color || null,
@@ -765,6 +774,7 @@ function addParticipant(raid, { userId, username, isInitiator, maxHp, profile = 
     consecutiveAfkRounds: 0,
     hitStreak: 0, specialCharged: false,
     poisonAmount: 0, poisonTurnsRemaining: 0,
+    avatar: null,
     cMoonId: null, cMoonName: null, cMoonColor: null, cMoonAvatarPath: null, isCaptain: false,
     cMoonIsPrestige: false, prestigeLevel: 0,
     rankName: null, rankTierName: null, rankTierLevel: 0, rankTierCount: 0,
