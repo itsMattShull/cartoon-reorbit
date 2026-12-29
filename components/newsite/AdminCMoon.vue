@@ -838,7 +838,9 @@
              above (which just counts how many times a player has prestiged) and from every
              cMoon's own universal rank ladder (Manage Rank Tiers elsewhere in this admin). Only
              ever mirrored onto cMoons flagged "✦ Prestige cMoon" below — see
-             prisma/schema.prisma's CMoonPrestigeRankTier comment. -->
+             prisma/schema.prisma's CMoonPrestigeRankTier comment. Each rung offers one or more
+             reward OPTIONS (any combination of points/cToons/avatars/backgrounds/packs per
+             option) — the member picks exactly one once their cMoonPoints reach the threshold. -->
         <div class="border-t pt-3 mt-3">
           <div class="flex items-center justify-between mb-1">
             <h2 class="text-sm font-semibold">Prestige Ranks</h2>
@@ -847,8 +849,9 @@
           <p class="text-[11px] text-gray-600 mb-2">
             A SECOND rank ladder, only climbable while a member of a "✦ Prestige cMoon" (below) —
             separate from each cMoon's own universal ranks and separate from Prestige Levels
-            above. Each rung auto-grants its own reward the moment a member's cMoonPoints reach
-            its threshold.
+            above. Each rung offers one or more reward options (any combination of points, cToons,
+            avatars, backgrounds, and packs) — the member picks exactly one once their cMoonPoints
+            reach the threshold.
           </p>
           <div v-if="prestigeRankTiersLoading" class="text-[11px] text-gray-500">Loading…</div>
           <div v-else-if="prestigeRankTiers.length" class="space-y-1">
@@ -856,112 +859,54 @@
               <div v-if="prestigeRankTierForm.id !== t.id" class="flex items-center gap-2 text-[11px]">
                 <span class="text-gray-500 w-24 flex-shrink-0 truncate" :title="t.name">{{ t.name }}</span>
                 <span class="text-gray-500 flex-shrink-0">{{ t.pointThreshold.toLocaleString() }} pts</span>
-                <span class="flex-1 min-w-0 truncate">{{ prestigeRankRewardLabel(t) }}</span>
+                <span class="flex-1 min-w-0 truncate" :title="prestigeRankOptionsSummary(t)">{{ prestigeRankOptionsSummary(t) }}</span>
                 <button type="button" class="cm-tap text-indigo-600" @click="startEditPrestigeRankTier(t)">Edit</button>
                 <button type="button" class="cm-tap text-red-600" @click="removePrestigeRankTier(t)">Delete</button>
               </div>
-              <div v-else class="flex items-center gap-2 text-[11px] flex-wrap bg-gray-50 rounded p-2">
-                <label class="flex items-center gap-1 flex-1 min-w-[100px]">Name
-                  <input v-model="prestigeRankTierForm.name" type="text" maxlength="60" class="cm-field flex-1 border rounded px-1" style="font-size:16px" />
-                </label>
-                <label class="flex items-center gap-1">Order
-                  <input v-model.number="prestigeRankTierForm.sortOrder" type="number" inputmode="numeric" class="cm-field w-14 border rounded px-1" style="font-size:16px" />
-                </label>
-                <label class="flex items-center gap-1">Points
-                  <input v-model.number="prestigeRankTierForm.pointThreshold" type="number" min="0" inputmode="numeric" class="cm-field w-28 border rounded px-1" style="font-size:16px" />
-                </label>
-                <label class="flex items-center gap-1">Reward
-                  <select v-model="prestigeRankTierForm.rewardType" class="cm-field border rounded px-1" style="font-size:16px">
-                    <option value="POINTS">Points</option>
-                    <option value="CTOON">cToon</option>
-                    <option value="AVATAR">Avatar</option>
-                    <option value="BACKGROUND">Background</option>
-                    <option value="PACK">Pack</option>
-                  </select>
-                </label>
-                <label v-if="prestigeRankTierForm.rewardType === 'CTOON'" class="flex items-center gap-1 flex-1 min-w-[140px]">cToon
-                  <select v-model="prestigeRankTierForm.ctoonId" class="cm-field flex-1 border rounded px-1" style="font-size:16px">
-                    <option value="">Select…</option>
-                    <option v-for="c in ctoons" :key="c.id" :value="c.id">{{ c.name }}</option>
-                  </select>
-                </label>
-                <label v-else-if="prestigeRankTierForm.rewardType === 'AVATAR'" class="flex items-center gap-1 flex-1 min-w-[140px]">Avatar
-                  <select v-model="prestigeRankTierForm.avatarId" class="cm-field flex-1 border rounded px-1" style="font-size:16px">
-                    <option value="">Select…</option>
-                    <option v-for="av in avatarsCatalog" :key="av.id" :value="av.id">{{ av.label || av.filename }}</option>
-                  </select>
-                </label>
-                <label v-else-if="prestigeRankTierForm.rewardType === 'BACKGROUND'" class="flex items-center gap-1 flex-1 min-w-[140px]">Background
-                  <select v-model="prestigeRankTierForm.backgroundId" class="cm-field flex-1 border rounded px-1" style="font-size:16px">
-                    <option value="">Select…</option>
-                    <option v-for="bg in backgrounds" :key="bg.id" :value="bg.id">{{ bg.label || bg.filename }}</option>
-                  </select>
-                </label>
-                <label v-else-if="prestigeRankTierForm.rewardType === 'PACK'" class="flex items-center gap-1 flex-1 min-w-[140px]">Pack
-                  <select v-model="prestigeRankTierForm.packId" class="cm-field flex-1 border rounded px-1" style="font-size:16px">
-                    <option value="">Select…</option>
-                    <option v-for="p in prestigeRankPacksCatalog" :key="p.id" :value="p.id">{{ p.name }}</option>
-                  </select>
-                </label>
-                <label v-if="prestigeRankTierForm.rewardType === 'CTOON' || prestigeRankTierForm.rewardType === 'PACK' || prestigeRankTierForm.rewardType === 'POINTS'" class="flex items-center gap-1">
-                  {{ prestigeRankTierForm.rewardType === 'POINTS' ? 'Amount' : 'Qty' }}
-                  <input v-model.number="prestigeRankTierForm.quantity" type="number" min="1" inputmode="numeric" class="cm-field w-20 border rounded px-1" style="font-size:16px" />
-                </label>
-                <button type="button" class="cm-tap text-indigo-600 font-semibold" :disabled="prestigeRankTierSaving" @click="savePrestigeRankTierForm">{{ prestigeRankTierSaving ? 'Saving…' : 'Save' }}</button>
-                <button type="button" class="cm-tap text-gray-600" @click="cancelPrestigeRankTierForm">Cancel</button>
+              <div v-else class="text-[11px] bg-gray-50 rounded p-2 space-y-2">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <label class="flex items-center gap-1 flex-1 min-w-[100px]">Name
+                    <input v-model="prestigeRankTierForm.name" type="text" maxlength="60" class="cm-field flex-1 border rounded px-1" style="font-size:16px" />
+                  </label>
+                  <label class="flex items-center gap-1">Order
+                    <input v-model.number="prestigeRankTierForm.sortOrder" type="number" inputmode="numeric" class="cm-field w-14 border rounded px-1" style="font-size:16px" />
+                  </label>
+                  <label class="flex items-center gap-1">Points
+                    <input v-model.number="prestigeRankTierForm.pointThreshold" type="number" min="0" inputmode="numeric" class="cm-field w-28 border rounded px-1" style="font-size:16px" />
+                  </label>
+                </div>
+                <PrestigeRankOptionsEditor
+                  v-model="prestigeRankTierForm.options"
+                  :ctoons="ctoons" :avatars-catalog="avatarsCatalog" :backgrounds="backgrounds" :packs-catalog="prestigeRankPacksCatalog"
+                />
+                <div class="flex items-center gap-2">
+                  <button type="button" class="cm-tap text-indigo-600 font-semibold" :disabled="prestigeRankTierSaving" @click="savePrestigeRankTierForm">{{ prestigeRankTierSaving ? 'Saving…' : 'Save' }}</button>
+                  <button type="button" class="cm-tap text-gray-600" @click="cancelPrestigeRankTierForm">Cancel</button>
+                </div>
               </div>
             </template>
           </div>
           <div v-else-if="prestigeRankTierForm.id !== 'new'" class="text-[11px] text-gray-500">No prestige ranks configured yet.</div>
-          <div v-if="prestigeRankTierForm.id === 'new'" class="flex items-center gap-2 text-[11px] flex-wrap bg-gray-50 rounded p-2 mt-1">
-            <label class="flex items-center gap-1 flex-1 min-w-[100px]">Name
-              <input v-model="prestigeRankTierForm.name" type="text" maxlength="60" class="cm-field flex-1 border rounded px-1" style="font-size:16px" />
-            </label>
-            <label class="flex items-center gap-1">Order
-              <input v-model.number="prestigeRankTierForm.sortOrder" type="number" inputmode="numeric" class="cm-field w-14 border rounded px-1" style="font-size:16px" />
-            </label>
-            <label class="flex items-center gap-1">Points
-              <input v-model.number="prestigeRankTierForm.pointThreshold" type="number" min="0" inputmode="numeric" class="cm-field w-28 border rounded px-1" style="font-size:16px" />
-            </label>
-            <label class="flex items-center gap-1">Reward
-              <select v-model="prestigeRankTierForm.rewardType" class="cm-field border rounded px-1" style="font-size:16px">
-                <option value="POINTS">Points</option>
-                <option value="CTOON">cToon</option>
-                <option value="AVATAR">Avatar</option>
-                <option value="BACKGROUND">Background</option>
-                <option value="PACK">Pack</option>
-              </select>
-            </label>
-            <label v-if="prestigeRankTierForm.rewardType === 'CTOON'" class="flex items-center gap-1 flex-1 min-w-[140px]">cToon
-              <select v-model="prestigeRankTierForm.ctoonId" class="cm-field flex-1 border rounded px-1" style="font-size:16px">
-                <option value="">Select…</option>
-                <option v-for="c in ctoons" :key="c.id" :value="c.id">{{ c.name }}</option>
-              </select>
-            </label>
-            <label v-else-if="prestigeRankTierForm.rewardType === 'AVATAR'" class="flex items-center gap-1 flex-1 min-w-[140px]">Avatar
-              <select v-model="prestigeRankTierForm.avatarId" class="cm-field flex-1 border rounded px-1" style="font-size:16px">
-                <option value="">Select…</option>
-                <option v-for="av in avatarsCatalog" :key="av.id" :value="av.id">{{ av.label || av.filename }}</option>
-              </select>
-            </label>
-            <label v-else-if="prestigeRankTierForm.rewardType === 'BACKGROUND'" class="flex items-center gap-1 flex-1 min-w-[140px]">Background
-              <select v-model="prestigeRankTierForm.backgroundId" class="cm-field flex-1 border rounded px-1" style="font-size:16px">
-                <option value="">Select…</option>
-                <option v-for="bg in backgrounds" :key="bg.id" :value="bg.id">{{ bg.label || bg.filename }}</option>
-              </select>
-            </label>
-            <label v-else-if="prestigeRankTierForm.rewardType === 'PACK'" class="flex items-center gap-1 flex-1 min-w-[140px]">Pack
-              <select v-model="prestigeRankTierForm.packId" class="cm-field flex-1 border rounded px-1" style="font-size:16px">
-                <option value="">Select…</option>
-                <option v-for="p in prestigeRankPacksCatalog" :key="p.id" :value="p.id">{{ p.name }}</option>
-              </select>
-            </label>
-            <label v-if="prestigeRankTierForm.rewardType === 'CTOON' || prestigeRankTierForm.rewardType === 'PACK' || prestigeRankTierForm.rewardType === 'POINTS'" class="flex items-center gap-1">
-              {{ prestigeRankTierForm.rewardType === 'POINTS' ? 'Amount' : 'Qty' }}
-              <input v-model.number="prestigeRankTierForm.quantity" type="number" min="1" inputmode="numeric" class="cm-field w-20 border rounded px-1" style="font-size:16px" />
-            </label>
-            <button type="button" class="cm-tap text-indigo-600 font-semibold" :disabled="prestigeRankTierSaving" @click="savePrestigeRankTierForm">{{ prestigeRankTierSaving ? 'Saving…' : 'Save' }}</button>
-            <button type="button" class="cm-tap text-gray-600" @click="cancelPrestigeRankTierForm">Cancel</button>
+          <div v-if="prestigeRankTierForm.id === 'new'" class="text-[11px] bg-gray-50 rounded p-2 mt-1 space-y-2">
+            <div class="flex items-center gap-2 flex-wrap">
+              <label class="flex items-center gap-1 flex-1 min-w-[100px]">Name
+                <input v-model="prestigeRankTierForm.name" type="text" maxlength="60" class="cm-field flex-1 border rounded px-1" style="font-size:16px" />
+              </label>
+              <label class="flex items-center gap-1">Order
+                <input v-model.number="prestigeRankTierForm.sortOrder" type="number" inputmode="numeric" class="cm-field w-14 border rounded px-1" style="font-size:16px" />
+              </label>
+              <label class="flex items-center gap-1">Points
+                <input v-model.number="prestigeRankTierForm.pointThreshold" type="number" min="0" inputmode="numeric" class="cm-field w-28 border rounded px-1" style="font-size:16px" />
+              </label>
+            </div>
+            <PrestigeRankOptionsEditor
+              v-model="prestigeRankTierForm.options"
+              :ctoons="ctoons" :avatars-catalog="avatarsCatalog" :backgrounds="backgrounds" :packs-catalog="prestigeRankPacksCatalog"
+            />
+            <div class="flex items-center gap-2">
+              <button type="button" class="cm-tap text-indigo-600 font-semibold" :disabled="prestigeRankTierSaving" @click="savePrestigeRankTierForm">{{ prestigeRankTierSaving ? 'Saving…' : 'Save' }}</button>
+              <button type="button" class="cm-tap text-gray-600" @click="cancelPrestigeRankTierForm">Cancel</button>
+            </div>
           </div>
           <p v-if="prestigeRankTiersError" class="text-[11px] text-red-600 mt-1">{{ prestigeRankTiersError }}</p>
         </div>
@@ -3018,20 +2963,28 @@ const prestigeRankPacksCatalog = ref([])
 const prestigeRankTiers = ref([])
 const prestigeRankTiersLoading = ref(false)
 const prestigeRankTiersError = ref('')
+const emptyPrestigeRankOption = () => ({
+  _key: `new-${Date.now()}-${Math.random()}`, label: '', points: null, ctoons: [], avatars: [], backgrounds: [], packs: [],
+})
 const emptyPrestigeRankTierForm = () => ({
-  id: '', name: '', sortOrder: 0, pointThreshold: 0, rewardType: 'POINTS',
-  ctoonId: '', avatarId: '', backgroundId: '', packId: '', quantity: 1,
+  id: '', name: '', sortOrder: 0, pointThreshold: 0, options: [emptyPrestigeRankOption()],
 })
 const prestigeRankTierForm = reactive(emptyPrestigeRankTierForm())
 const prestigeRankTierSaving = ref(false)
 
-function prestigeRankRewardLabel(t) {
-  if (t.rewardType === 'POINTS') return `${t.quantity.toLocaleString()} points`
-  if (t.rewardType === 'CTOON') return `${t.ctoon?.name || 'Unknown cToon'} ×${t.quantity}`
-  if (t.rewardType === 'AVATAR') return t.avatar?.label || 'Unknown avatar'
-  if (t.rewardType === 'BACKGROUND') return t.background?.label || 'Unknown background'
-  if (t.rewardType === 'PACK') return `${t.pack?.name || 'Unknown pack'} ×${t.quantity}`
-  return '—'
+function prestigeOptionSummary(opt) {
+  const parts = []
+  if (opt.ctoons?.length) parts.push(opt.ctoons.map(c => `${c.name} ×${c.quantity}`).join(', '))
+  if (opt.avatars?.length) parts.push(opt.avatars.map(a => a.label).join(', '))
+  if (opt.backgrounds?.length) parts.push(opt.backgrounds.map(b => b.label).join(', '))
+  if (opt.packs?.length) parts.push(opt.packs.map(p => `${p.name} pack ×${p.quantity}`).join(', '))
+  if (opt.points) parts.push(`${opt.points.toLocaleString()} pts`)
+  return `${opt.label}: ${parts.join(' + ') || 'nothing yet'}`
+}
+function prestigeRankOptionsSummary(t) {
+  if (!t.options?.length) return 'No reward options configured'
+  if (t.options.length === 1) return prestigeOptionSummary(t.options[0])
+  return `${t.options.length} options — ${t.options.map(o => o.label).join(', ')}`
 }
 
 async function loadPrestigeRankTiers() {
@@ -3055,9 +3008,15 @@ function startAddPrestigeRankTier() {
 }
 function startEditPrestigeRankTier(t) {
   Object.assign(prestigeRankTierForm, {
-    id: t.id, name: t.name, sortOrder: t.sortOrder, pointThreshold: t.pointThreshold, rewardType: t.rewardType,
-    ctoonId: t.ctoonId || '', avatarId: t.avatarId || '', backgroundId: t.backgroundId || '', packId: t.packId || '',
-    quantity: t.quantity,
+    id: t.id, name: t.name, sortOrder: t.sortOrder, pointThreshold: t.pointThreshold,
+    options: (t.options?.length ? t.options : [{}]).map(o => ({
+      _key: o.id || `new-${Date.now()}-${Math.random()}`,
+      id: o.id, label: o.label || '', points: o.points ?? null,
+      ctoons: (o.ctoons || []).map(c => ({ ...c })),
+      avatars: (o.avatars || []).map(a => ({ ...a })),
+      backgrounds: (o.backgrounds || []).map(b => ({ ...b })),
+      packs: (o.packs || []).map(p => ({ ...p })),
+    })),
   })
 }
 function cancelPrestigeRankTierForm() {
@@ -3069,12 +3028,11 @@ async function savePrestigeRankTierForm() {
   try {
     const body = {
       name: prestigeRankTierForm.name, sortOrder: prestigeRankTierForm.sortOrder,
-      pointThreshold: prestigeRankTierForm.pointThreshold, rewardType: prestigeRankTierForm.rewardType,
-      ctoonId: prestigeRankTierForm.rewardType === 'CTOON' ? prestigeRankTierForm.ctoonId : null,
-      avatarId: prestigeRankTierForm.rewardType === 'AVATAR' ? prestigeRankTierForm.avatarId : null,
-      backgroundId: prestigeRankTierForm.rewardType === 'BACKGROUND' ? prestigeRankTierForm.backgroundId : null,
-      packId: prestigeRankTierForm.rewardType === 'PACK' ? prestigeRankTierForm.packId : null,
-      quantity: prestigeRankTierForm.quantity,
+      pointThreshold: prestigeRankTierForm.pointThreshold,
+      options: prestigeRankTierForm.options.map(o => ({
+        id: o.id, label: o.label, points: o.points,
+        ctoons: o.ctoons, avatars: o.avatars, backgrounds: o.backgrounds, packs: o.packs,
+      })),
     }
     if (prestigeRankTierForm.id === 'new') {
       await $fetch('/api/admin/cmoon-prestige-rank-tiers', { method: 'POST', body })

@@ -409,6 +409,21 @@
           <span>cMoon Offers</span>
           <span v-if="openUnclaimedOfferCount > 0" class="cmp-offers-badge">{{ openUnclaimedOfferCount }}</span>
         </button>
+
+        <!-- Prestige-rank reward claims (the SECOND, prestige-exclusive ladder — see
+             CMoonPrestigeRankTier's own schema comment) get their own dedicated modal rather than
+             the inline claim cards above, which are the universal ladder's own. Only ever shown
+             on a prestige cMoon's own page, for a current member with at least one pending
+             (reached-but-unclaimed) prestige rank reward. -->
+        <button
+          v-if="pendingPrestigeRankClaims.length"
+          type="button"
+          class="cmp-offers-trigger"
+          @click="showPrestigeRankClaimModal = true"
+        >
+          <span>✦ Prestige Rank Rewards</span>
+          <span class="cmp-offers-badge">{{ pendingPrestigeRankClaims.length }}</span>
+        </button>
       </div>
     </template>
 
@@ -422,6 +437,13 @@
       :errors="offerErrors"
       @close="showOffersModal = false"
       @claim="claimOffer"
+    />
+
+    <CMoonPrestigeRankClaimModal
+      v-if="showPrestigeRankClaimModal && pendingPrestigeRankClaims.length"
+      :claims="pendingPrestigeRankClaims"
+      @close="showPrestigeRankClaimModal = false"
+      @claimed="onPrestigeRankClaimed"
     />
   </div>
 </template>
@@ -498,6 +520,25 @@ const pendingRankClaims = computed(() => rankProgress.value?.unclaimedRankReward
 const rankClaimChoices = reactive({})
 const rankClaiming = reactive({})
 const rankClaimErrors = reactive({})
+
+// Pending prestige-rank reward claims (the SECOND, prestige-exclusive ladder — see
+// server/api/cmoon/[id]/prestige-rank-claims.get.js) — surfaced through their own dedicated
+// modal (CMoonPrestigeRankClaimModal) rather than the inline cards above.
+const prestigeRankClaims = ref([])
+const pendingPrestigeRankClaims = computed(() => prestigeRankClaims.value || [])
+const showPrestigeRankClaimModal = ref(false)
+async function loadPrestigeRankClaims(id) {
+  if (!id) { prestigeRankClaims.value = []; return }
+  try {
+    const res = await $fetch(`/api/cmoon/${encodeURIComponent(id)}/prestige-rank-claims`)
+    prestigeRankClaims.value = res.claims || []
+  } catch {
+    prestigeRankClaims.value = []
+  }
+}
+function onPrestigeRankClaimed({ tierId }) {
+  prestigeRankClaims.value = prestigeRankClaims.value.filter(c => c.tierId !== tierId)
+}
 
 const leaderboardView = ref('points')
 const leaderboardRows = computed(() => {
@@ -869,7 +910,7 @@ async function load(id) {
   contributeOpen.value = false
   try {
     cmoon.value = await $fetch(`/api/cmoon/${encodeURIComponent(id)}`)
-    await Promise.all([loadOffers(id), loadButtonPills(id), loadAffinity(id), loadRankProgress(id)])
+    await Promise.all([loadOffers(id), loadButtonPills(id), loadAffinity(id), loadRankProgress(id), loadPrestigeRankClaims(id)])
   } catch (err) {
     cmoon.value = null
     error.value = err?.data?.statusMessage || 'Failed to load this cMoon.'
@@ -944,7 +985,10 @@ watch(() => route.params.id, (id) => load(id), { immediate: true })
 let rankPollHandle = null
 onMounted(() => {
   rankPollHandle = setInterval(() => {
-    if (cmoon.value?.id && !loading.value) loadRankProgress(cmoon.value.id)
+    if (cmoon.value?.id && !loading.value) {
+      loadRankProgress(cmoon.value.id)
+      loadPrestigeRankClaims(cmoon.value.id)
+    }
   }, 30000)
 })
 onBeforeUnmount(() => {

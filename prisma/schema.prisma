@@ -575,7 +575,7 @@ model Ctoon {
   cMoonEnemyCaptureRewards   CMoonEnemyCaptureReward[]
   cMoonPvpRewards            CMoonPvpReward[]
   dailyStreakRewards         DailyStreakReward[]
-  cMoonPrestigeRankTiers     CMoonPrestigeRankTier[]
+  cMoonPrestigeRankOptions   CMoonPrestigeRankOptionCtoon[]
   imageHash                  CtoonImageHash?
   userSuggestions            CtoonUserSuggestion[]
 
@@ -989,6 +989,14 @@ model User {
   // cMoonId change (reassignUserCMoon), exactly like currentCMoonRankId already is.
   currentCMoonPrestigeRankId String?
   currentCMoonPrestigeRank   CMoonPrestigeRank?   @relation("CurrentCMoonPrestigeRank", fields: [currentCMoonPrestigeRankId], references: [id], onDelete: SetNull)
+  // One row per CMoonPrestigeRankTier this player has ever reached (pointThreshold crossed while
+  // a member of that tier's mirrored prestige cMoon) — optionId/claimedAt are null until the
+  // player picks which of the tier's admin-configured reward options to receive. Every tier
+  // crossed gets its own row (no skip-ahead the way currentCMoonPrestigeRankId's single pointer
+  // has), so a player who jumps several thresholds at once, or simply hasn't claimed yet, can
+  // still claim each one — see maybeRecordCMoonPrestigeRankReach/claimCMoonPrestigeRankReward in
+  // server/utils/cmoonPrestigeRankTiers.js.
+  cMoonPrestigeRankClaims    CMoonPrestigeRankClaim[]
 
   // Which of this user's earned cMoon-affinity cZone borders (see UserCMoonBorder) is currently
   // displayed on their cZone — a player can outrank the border threshold for more than one cMoon
@@ -1746,7 +1754,7 @@ model Pack {
   cMoonPvpRewards        CMoonPvpReward[]
   dailyStreakRewards     DailyStreakReward[]
   cMoonDispersalOptions  CMoonDispersalOption[]
-  cMoonPrestigeRankTiers CMoonPrestigeRankTier[]
+  cMoonPrestigeRankOptions CMoonPrestigeRankOptionPack[]
   cMoonDispersalClaims   CMoonDispersalClaim[]
   ogGtoonsWinConfigs     GameConfig[]            @relation("OgGtoonsWinPack")
   ogGtoonPackAwards      OgGtoonPackAward[]
@@ -4445,7 +4453,7 @@ model Background {
   cMoonEnemyRewards            CMoonEnemyReward[]
   cMoonEnemyCaptureRewards     CMoonEnemyCaptureReward[]
   cMoonPvpRewards              CMoonPvpReward[]
-  cMoonPrestigeRankTiers       CMoonPrestigeRankTier[]
+  cMoonPrestigeRankOptions     CMoonPrestigeRankOptionBackground[]
   recyclonDonationRewards      ReOrbitRecyclonDonationReward[]
 
   @@index([createdAt])
@@ -5692,14 +5700,6 @@ model CMoonPrizeGrantLog {
   @@unique([userId, cMoonId])
 }
 
-enum CMoonPrestigeRankRewardType {
-  CTOON
-  AVATAR
-  BACKGROUND
-  POINTS
-  PACK
-}
-
 // Admin-authored global rank ladder, mirrored ONLY onto cMoons flagged isPrestigeCMoon (see that
 // field's own schema comment) — never onto an ordinary cMoon. This is the "special prestige
 // ranks only applicable to prestige moons" ladder the Prestige feature is built around: a SECOND,
@@ -5708,37 +5708,126 @@ enum CMoonPrestigeRankRewardType {
 // CMoonPrestigeLevel (which tracks how many times a player has prestiged overall, not anything
 // about their standing within whichever prestige cMoon they currently belong to). A member of a
 // prestige cMoon climbs both ladders at once off the exact same User.cMoonPoints metric — this
-// one is just scoped to prestige cMoons, with its own (typically harsher) thresholds and its own
-// one-shot reward per rung, auto-granted on reaching it (no claim-choice UI, unlike the universal
-// ladder's up-to-6-cToon pick — see server/utils/cmoonPrestigeRankTiers.js for why that's a
-// deliberately simpler mechanic). See that same file for the provisioning/grant mechanics.
+// one is just scoped to prestige cMoons, with its own (typically harsher) thresholds. Each rung
+// offers one or more admin-configured reward OPTIONS (see CMoonPrestigeRankOption) — the player
+// picks exactly one once they cross the threshold, the same "reach, then claim-your-choice" split
+// CMoonRankTier's own up-to-6-cToon pick already uses (AchievementUser/AchievementClaim), just
+// kept self-contained here rather than routed through the Achievement engine (see
+// server/utils/cmoonPrestigeRankTiers.js for the provisioning/reach/claim mechanics).
 model CMoonPrestigeRankTier {
-  id             String                      @id @default(uuid())
-  name           String                      @unique
-  sortOrder      Int                         @unique
+  id             String   @id @default(uuid())
+  name           String   @unique
+  sortOrder      Int      @unique
   pointThreshold Int // cumulative User.cMoonPoints required — same metric CMoonRankTier uses
-  rewardType     CMoonPrestigeRankRewardType @default(POINTS)
-  // Exactly one of these four is set, matching rewardType — same XOR-by-convention shape
-  // CMoonEnemyReward's own ctoonId/avatarId/backgroundId/packId quartet already uses (see
-  // REWARD_ID_FIELD in server/utils/cmoonPrestigeRankTiers.js for the validation that enforces
-  // this app-side; there is no DB-level CHECK here since, unlike CMoonDispersalOption's two-FK
-  // pair, a fifth type — POINTS — has no id field at all, which a boolean XOR constraint can't
-  // express as cleanly).
-  ctoonId        String?
-  avatarId       String?
-  backgroundId   String?
-  packId         String?
-  // Points granted (POINTS) or copy count (CTOON/PACK) — ignored for AVATAR/BACKGROUND, which
-  // are one-time unlocks. Same dual-purpose field CMoonEnemyReward.quantity already is.
-  quantity       Int                         @default(1)
-  createdAt      DateTime                    @default(now())
-  updatedAt      DateTime                    @updatedAt
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
-  ctoon      Ctoon?              @relation(fields: [ctoonId], references: [id], onDelete: Restrict)
-  avatar     Avatar?             @relation(fields: [avatarId], references: [id], onDelete: Restrict)
-  background Background?         @relation(fields: [backgroundId], references: [id], onDelete: Restrict)
-  pack       Pack?               @relation(fields: [packId], references: [id], onDelete: Restrict)
-  ranks      CMoonPrestigeRank[]
+  ranks   CMoonPrestigeRank[]
+  options CMoonPrestigeRankOption[]
+  claims  CMoonPrestigeRankClaim[]
+}
+
+// One admin-configured reward OPTION for a CMoonPrestigeRankTier — a player who reaches that tier
+// picks exactly one option to claim (see CMoonPrestigeRankClaim). Each option is its own bundle
+// (points + any number of cToons/avatars/backgrounds/packs, each with their own quantity where
+// that applies) — same "label + bundle, player picks one" shape AchievementClaimOption/
+// AchievementReward already use for the universal ladder's own claim-choice (see those models'
+// comments), reused here as the PATTERN rather than the tables themselves, since this ladder
+// stays deliberately self-contained (see CMoonPrestigeRankTier's own comment) and additionally
+// supports avatars in a bundle, which the Achievement engine's own reward bundle does not.
+model CMoonPrestigeRankOption {
+  id        String   @id @default(uuid())
+  tierId    String
+  label     String
+  points    Int?
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tier        CMoonPrestigeRankTier               @relation(fields: [tierId], references: [id], onDelete: Cascade)
+  ctoons      CMoonPrestigeRankOptionCtoon[]
+  avatars     CMoonPrestigeRankOptionAvatar[]
+  backgrounds CMoonPrestigeRankOptionBackground[]
+  packs       CMoonPrestigeRankOptionPack[]
+  claims      CMoonPrestigeRankClaim[]
+
+  @@index([tierId, sortOrder])
+}
+
+model CMoonPrestigeRankOptionCtoon {
+  id       String @id @default(uuid())
+  optionId String
+  ctoonId  String
+  quantity Int    @default(1)
+
+  option CMoonPrestigeRankOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+  ctoon  Ctoon                   @relation(fields: [ctoonId], references: [id], onDelete: Restrict)
+
+  @@unique([optionId, ctoonId])
+  @@index([ctoonId])
+}
+
+// Avatars are one-time unlocks (see grantRewardInTx's own avatar-dedup handling), so no quantity
+// field here — same shape AchievementRewardBackground already uses for its own one-time unlocks.
+model CMoonPrestigeRankOptionAvatar {
+  id       String @id @default(uuid())
+  optionId String
+  avatarId String
+
+  option CMoonPrestigeRankOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+  avatar Avatar                  @relation(fields: [avatarId], references: [id], onDelete: Restrict)
+
+  @@unique([optionId, avatarId])
+  @@index([avatarId])
+}
+
+model CMoonPrestigeRankOptionBackground {
+  id           String @id @default(uuid())
+  optionId     String
+  backgroundId String
+
+  option     CMoonPrestigeRankOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+  background Background              @relation(fields: [backgroundId], references: [id], onDelete: Restrict)
+
+  @@unique([optionId, backgroundId])
+  @@index([backgroundId])
+}
+
+model CMoonPrestigeRankOptionPack {
+  id       String @id @default(uuid())
+  optionId String
+  packId   String
+  quantity Int    @default(1)
+
+  option CMoonPrestigeRankOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+  pack   Pack                    @relation(fields: [packId], references: [id], onDelete: Restrict)
+
+  @@unique([optionId, packId])
+  @@index([packId])
+}
+
+// One row per (tier, user) the player has ever REACHED (pointThreshold crossed while a member of
+// that tier's mirrored prestige cMoon) — optionId/claimedAt stay null until the player picks one
+// of the tier's options, same "unlocked now, claimed later" split AchievementUser/AchievementClaim
+// already keep for the universal ladder. Every tier crossed gets its own row, independent of
+// whether a later tier is reached first — see this model's own reach function in
+// server/utils/cmoonPrestigeRankTiers.js for why no tier is ever skipped the way
+// User.currentCMoonPrestigeRankId's single "current rank" pointer summarizes it for display.
+model CMoonPrestigeRankClaim {
+  id        String    @id @default(uuid())
+  tierId    String
+  userId    String
+  reachedAt DateTime  @default(now())
+  optionId  String?
+  claimedAt DateTime?
+
+  tier   CMoonPrestigeRankTier    @relation(fields: [tierId], references: [id], onDelete: Cascade)
+  user   User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  option CMoonPrestigeRankOption? @relation(fields: [optionId], references: [id], onDelete: Restrict)
+
+  @@unique([tierId, userId])
+  @@index([userId, claimedAt])
+  @@index([optionId])
 }
 
 // Per-prestige-cMoon mirror of one CMoonPrestigeRankTier — see cmoonPrestigeRankTiers.js. Exists
@@ -6141,7 +6230,7 @@ model Avatar {
   cMoonEnemyRewards      CMoonEnemyReward[]
   cMoonEnemyCaptureRewards CMoonEnemyCaptureReward[]
   cMoonPvpRewards        CMoonPvpReward[]
-  cMoonPrestigeRankTiers CMoonPrestigeRankTier[]
+  cMoonPrestigeRankOptions CMoonPrestigeRankOptionAvatar[]
   recyclonDonationRewards ReOrbitRecyclonDonationReward[]
   rewardAvatars          RewardAvatar[]                   @relation("AvatarReward")
 
