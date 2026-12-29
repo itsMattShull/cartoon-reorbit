@@ -379,6 +379,17 @@ run('POST prestige-rank-claim claims the reward over HTTP and returns 403/409/40
 // ── Prestige exemption from claimAchievementReward's cross-cMoon TIER_ALREADY_CLAIMED guard ──
 
 run('claimAchievementReward lets a player re-claim the SAME universal rank tier\'s reward after prestiging into a prestige cMoon and re-climbing it, but still blocks an ordinary cross-cMoon re-claim', async () => {
+  // Unlike CMoonPrestigeRankTier (this file's own new, self-contained tables — Cascade all the
+  // way down, so leftover rows never block an unrelated test's cleanup), CMoonRankTier is the
+  // pre-existing UNIVERSAL ladder: syncTierAcrossCMoons provisions a CMoonRank + Achievement
+  // onto EVERY cMoon that exists right now — not just the 3 made below, but also every cMoon
+  // this file's OTHER tests left behind (mkCMoon() here is never cleaned up; harmless for them
+  // since nothing else references those rows) — and Achievement.cMoonRankId is a Restrict FK.
+  // Any OTHER test file that later creates a cMoon through the real admin endpoint (which
+  // provisions every existing CMoonRankTier onto it too) and then tries to delete just its own
+  // cMoon would hit that Restrict FK if this tier were left behind — so, uniquely for this one
+  // test, everything it provisions, across ALL of those cMoons, must be torn down again before
+  // it returns.
   const home = await mkCMoon()
   const prestigeDestination = await mkCMoon({ isPrestigeCMoon: true })
   const ordinarySecondCMoon = await mkCMoon()
@@ -390,6 +401,21 @@ run('claimAchievementReward lets a player re-claim the SAME universal rank tier\
       rewardCtoons: { create: [{ ctoonId: rewardCtoon.id }] },
     },
   })
+  try {
+    await syncTierAcrossCMoonsAndRun(rankTier, home, prestigeDestination, ordinarySecondCMoon)
+  } finally {
+    // Achievement cascades away AchievementUser/AchievementClaim/AchievementClaimOption/
+    // AchievementReward; CMoonRank.tierId is also Restrict, so it must go too (scoped to this
+    // tier, across every cMoon it was provisioned onto — not just the 3 made above) before the
+    // tier itself can be deleted. The cMoons themselves are left alone: cleaning those up isn't
+    // this test's job, and this file's other tests leak them the same way.
+    await prisma.achievement.deleteMany({ where: { cMoonRankTierId: rankTier.id } })
+    await prisma.cMoonRank.deleteMany({ where: { tierId: rankTier.id } })
+    await prisma.cMoonRankTier.delete({ where: { id: rankTier.id } })
+  }
+})
+
+async function syncTierAcrossCMoonsAndRun(rankTier, home, prestigeDestination, ordinarySecondCMoon) {
   await syncTierAcrossCMoons(rankTier.id)
 
   const homeAchievement = await prisma.achievement.findFirstOrThrow({
@@ -433,4 +459,4 @@ run('claimAchievementReward lets a player re-claim the SAME universal rank tier\
     (err) => err.code === 'TIER_ALREADY_CLAIMED',
     'hopping between two ORDINARY cMoons must still be blocked from re-claiming the same tier',
   )
-})
+}
