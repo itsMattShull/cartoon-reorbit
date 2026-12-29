@@ -73,7 +73,7 @@
 
 import { randomUUID } from 'crypto'
 import { prisma as db } from '../prisma.js'
-import { getGlobalConfig, getPlayerCombatMaxHp, isCMoonCaptain, displayRankName, setChosenSpecialAttack } from './cmoon.js'
+import { getGlobalConfig, getPlayerCombatMaxHp, isCMoonCaptain, resolveCaptainDisplayCMoonId, displayRankName, setChosenSpecialAttack } from './cmoon.js'
 import { grantRewardInTx, enqueueCtoonJobs, processAchievementsForUser } from './achievements.js'
 import { recomputeCMoonPointsForUsers } from '../cron/cmoon-points-aggregate.js'
 import { announceCMoonRaidBoss, resolveCMoonRaidDiscordChannelId, sendCMoonTeamUpdate, startThreadFromMessage } from './discord.js'
@@ -659,7 +659,8 @@ async function loadRankTiers() {
 }
 
 async function loadParticipantProfile(userId, cMoonId) {
-  const [cMoon, user, tiers, isCaptain] = await Promise.all([
+  const config = await getGlobalConfig()
+  const [cMoon, user, tiers, isCaptain, homeCMoonId] = await Promise.all([
     db.cMoon.findUnique({
       where: { id: cMoonId },
       select: { id: true, name: true, color: true, avatarPath: true, specialAttack: true, isPrestigeCMoon: true },
@@ -684,6 +685,13 @@ async function loadParticipantProfile(userId, cMoonId) {
     // mid-raid keeps the cosmetic treatment for that raid, same "settings persist independent of
     // live changes" stance the rest of this snapshot already takes (team colors, rank, special).
     isCMoonCaptain(cMoonId, userId),
+    // GlobalGameConfig.cMoonCaptainDisplayHomeTeamEnabled (default on) — see
+    // resolveCaptainDisplayCMoonId's own comment. Non-null only for a captain who's prestiged
+    // away from their captained ("home") cMoon; used below to override ONLY the identity shown
+    // in this returned profile (team name/color/avatar/isCaptain) — never `cMoon` itself above,
+    // so rank-matching and the team's fallback special attack stay correctly tied to this
+    // participant's REAL current cMoon regardless of the toggle.
+    resolveCaptainDisplayCMoonId(userId, cMoonId, config),
   ])
   if (!cMoon) return null
   // A rank belongs to one cMoon; a leftover rank from a team they've since left isn't shown.
@@ -693,6 +701,13 @@ async function loadParticipantProfile(userId, cMoonId) {
   // assigned special, exactly like the solo battle now resolves it (see pickEffectiveSpecialAttack
   // in server/utils/cmoonEnemyBattle.js). Snapshotted once here, same as the rest of this profile.
   const specialAttack = pickEffectiveSpecialAttack(user?.chosenSpecialAttack, cMoon.specialAttack)
+  const displayCMoon = homeCMoonId
+    ? (await db.cMoon.findUnique({
+        where: { id: homeCMoonId },
+        select: { id: true, name: true, color: true, avatarPath: true, isPrestigeCMoon: true },
+      })) || cMoon
+    : cMoon
+  const effectiveIsCaptain = !!homeCMoonId || isCaptain
   // This participant's own effective cMoon Element — their own chosen one if it's still
   // playerChoice-enabled, else none at all (see pickEffectiveElement's own comment on why there
   // is no cMoon-level fallback the way specialAttack has one). Snapshotted once here, same as
@@ -703,21 +718,21 @@ async function loadParticipantProfile(userId, cMoonId) {
     // The player's own avatar — see publicRaidView's own comment on why this is shown instead of
     // the cMoon crest. Snapshotted once here, same stance as every other field in this profile.
     avatar: user?.avatar || null,
-    cMoonId: cMoon.id,
-    cMoonName: cMoon.name,
-    cMoonColor: cMoon.color || null,
-    cMoonAvatarPath: cMoon.avatarPath || null,
+    cMoonId: displayCMoon.id,
+    cMoonName: displayCMoon.name,
+    cMoonColor: displayCMoon.color || null,
+    cMoonAvatarPath: displayCMoon.avatarPath || null,
     // Whether the TEAM they joined as is itself a prestige cMoon, plus their own prestige level —
     // both purely cosmetic (CMoonRaidFighter.vue's holographic shimmer + "Prestige N" badge), same
     // snapshot-once-never-re-read stance as every other field here.
-    cMoonIsPrestige: !!cMoon.isPrestigeCMoon,
+    cMoonIsPrestige: !!displayCMoon.isPrestigeCMoon,
     prestigeLevel: user?.prestigeLevel || 0,
-    isCaptain,
+    isCaptain: effectiveIsCaptain,
     // Overrides the DISPLAYED rank name only, same "Captain" label swap every other surface
     // (cZone, standings, leaderboard) already applies — see displayRankName's own comment.
     // rankTierLevel/rankTierCount below are untouched, so the chevron insignia still reflects
     // their real earned tier underneath the label.
-    rankName: displayRankName(rank?.name || null, isCaptain),
+    rankName: displayRankName(rank?.name || null, effectiveIsCaptain),
     rankTierName: rank?.tier?.name || null,
     rankTierLevel: rank ? rankTierLevel(tiers, rank.tierId) : 0,
     rankTierCount: tiers.length,
@@ -868,7 +883,7 @@ function openRound(io, raid) {
   // AoE itself (applied in closeRound) lands on the exact round this flagged as the fire round.
   raid.ultimateTelegraphActive = !!raid.raidUltimateEnabled && isUltimateTelegraphRound(raid.roundNumber, raid.raidUltimateEveryRounds, raid.raidUltimateTelegraphRounds)
   raid.ultimateFiresThisRound = !!raid.raidUltimateEnabled && isUltimateFireRound(raid.roundNumber, raid.raidUltimateEveryRounds)
-  raid.roundDeadlineAt = Date.now() + ROUND_TIMEOUT_SECONDS * 1000
+  raid.roundDeadlineAt = Date.now() + (raid.roundTimeoutMs ?? ROUND_TIMEOUT_SECONDS * 1000)
   for (const p of raid.participants.values()) {
     if (!p.knockedOutAt) p.pendingAction = null
   }
@@ -952,7 +967,7 @@ const AFK_KICK_ROUNDS = 4
 // case where the kicked player was the current leader — but unlike a voluntary leave, this can
 // fire mid-IN_PROGRESS-combat, which cmoonraid:leave itself is never allowed to touch.
 async function applyAfkKicks(io, raid) {
-  const kicked = aliveParticipants(raid).filter(p => (p.consecutiveAfkRounds || 0) >= AFK_KICK_ROUNDS)
+  const kicked = aliveParticipants(raid).filter(p => (p.consecutiveAfkRounds || 0) >= (raid.afkKickRounds ?? AFK_KICK_ROUNDS))
   if (!kicked.length) return
 
   for (const p of kicked) {
@@ -2038,6 +2053,11 @@ export async function restoreCMoonRaids() {
     // existed) rather than ever being left as a truthy leftover from before a restart.
     raid.lastJoinerGraceMs ??= 0
     raid.fullPartyGraceDeadlineAt ??= null
+    // Predates these two admin-editable settings for a raid snapshotted before they shipped — the
+    // hardcoded constants are the correct backfill (that's exactly what this raid was already
+    // running on, since there was no other source for either value yet).
+    raid.roundTimeoutMs ??= ROUND_TIMEOUT_SECONDS * 1000
+    raid.afkKickRounds ??= AFK_KICK_ROUNDS
     // Map fields — predates this feature entirely for a raid snapshotted before it shipped, so
     // every effect backfills to its off/zero default (no map resolved, no hazard/boost applied).
     raid.mapId ??= null
@@ -2414,6 +2434,21 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
             ? config.cMoonRaidLastJoinerGraceSeconds
             : LAST_JOINER_GRACE_SECONDS
         ) * 1000,
+        // GlobalGameConfig.cMoonRaidRoundTimeoutSeconds, snapshotted now (same "validate then
+        // snapshot, else fall back to the constant" discipline as every other raid-wide setting
+        // above) — read wherever a fresh round's roundDeadlineAt is set, instead of the bare
+        // ROUND_TIMEOUT_SECONDS constant (now only the hardcoded fallback).
+        roundTimeoutMs: (
+          Number.isInteger(config?.cMoonRaidRoundTimeoutSeconds) && config.cMoonRaidRoundTimeoutSeconds > 0
+            ? config.cMoonRaidRoundTimeoutSeconds
+            : ROUND_TIMEOUT_SECONDS
+        ) * 1000,
+        // GlobalGameConfig.cMoonRaidAfkKickRounds, snapshotted now (same discipline as above) —
+        // read by sweep()'s AFK-kick check instead of the bare AFK_KICK_ROUNDS constant (now only
+        // the hardcoded fallback).
+        afkKickRounds: Number.isInteger(config?.cMoonRaidAfkKickRounds) && config.cMoonRaidAfkKickRounds >= 1
+          ? config.cMoonRaidAfkKickRounds
+          : AFK_KICK_ROUNDS,
         // Set by the join handler once raid.participants.size first reaches maxParticipants —
         // sweep() starts combat once Date.now() passes this, same polling-clock shape
         // joinDeadlineAt/roundDeadlineAt already use rather than a raw setTimeout, so it survives

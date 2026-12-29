@@ -9,6 +9,7 @@
 import { defineEventHandler, getQuery } from 'h3'
 import { prisma as db } from '@/server/prisma'
 import { getGlobalConfig } from '@/server/utils/cmoon'
+import { resolveCMoonPrestigeAppearance } from '@/server/utils/cmoonPrestigeAppearance'
 
 let cachedAll = null
 let cachedAt = 0
@@ -86,7 +87,12 @@ export default defineEventHandler(async (event) => {
   // comment) — only the nav view's own console screen renders it, every other view ignores the
   // extra field harmlessly.
   return view === 'nav'
-    ? { cMoonEnabled: true, cmoons, navCenterImagePath: config?.cMoonNavCenterImagePath || null }
+    ? {
+        cMoonEnabled: true,
+        cmoons,
+        navCenterImagePath: config?.cMoonNavCenterImagePath || null,
+        cMoonPrestigeAppearance: resolveCMoonPrestigeAppearance(config),
+      }
     : { cMoonEnabled: true, cmoons }
 })
 

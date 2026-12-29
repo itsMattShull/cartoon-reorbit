@@ -14,6 +14,7 @@ export default defineEventHandler(async (event) => {
       cMoonPvpEnabled: true, cMoonPvpMaxTeamSize: true, cMoonPvpTeammatesOnlyEnabled: true,
       cMoonPvpEqualizeHpEnabled: true, cMoonPvpEqualizeHpAmount: true, cMoonPvpPointsPerWin: true,
       cMoonPvpJoinWindowSeconds: true, cMoonPvpRoundLimit: true, cMoonPvpPrivateLobbiesEnabled: true,
+      cMoonPvpDefaultMusicPath: true,
     },
   })
 
@@ -27,5 +28,6 @@ export default defineEventHandler(async (event) => {
     cMoonPvpJoinWindowSeconds: config?.cMoonPvpJoinWindowSeconds ?? 60,
     cMoonPvpRoundLimit: config?.cMoonPvpRoundLimit ?? 300,
     cMoonPvpPrivateLobbiesEnabled: config?.cMoonPvpPrivateLobbiesEnabled !== false,
+    cMoonPvpDefaultMusicPath: config?.cMoonPvpDefaultMusicPath || null,
   }
 })

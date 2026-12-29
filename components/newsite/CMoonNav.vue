@@ -45,7 +45,7 @@
              inside `.site-container`'s desktop transform:scale() box — and it naturally handles
              any cMoon count from 1 to many: more cMoons (or a narrower screen) just means more
              rings and/or smaller icons, computed fresh each time, never a hardcoded slot layout. -->
-        <div v-else class="cmn-orbit">
+        <div v-else class="cmn-orbit" :style="prestigeAppearanceStyle">
           <div class="cmn-orbit-center" :style="{ width: centerSize + 'px', height: centerSize + 'px' }">
             <img :src="centerImageSrc" alt="" class="cmn-orbit-center-img" />
           </div>
@@ -184,6 +184,7 @@
 
 <script setup>
 import { isSafeCMoonColor } from '~/utils/cmoonColor'
+import { cMoonPrestigeAppearanceStyle } from '~/utils/cmoonPrestigeAppearance'
 
 // Recreates the original Cartoon Orbit "click on the world you want to visit" console screen for
 // cMoons: a metallic bezel around a screen with a hypnotic swirl background, clickable circles on
@@ -202,6 +203,11 @@ const cmoons = ref([])
 const navCenterImagePath = ref(null)
 const { logoPath: siteLogoPath } = useSiteLogo()
 const centerImageSrc = computed(() => navCenterImagePath.value || siteLogoPath.value)
+// Admin-editable "epic" prestige-cMoon look (Manage cMoons > cMoon Prestige) — see
+// resolveCMoonPrestigeAppearance in server/utils/cmoon.js. Global, so this is set once here and
+// read by every prestige tile's CSS via var(--cmoon-prestige-*), not per-tile.
+const prestigeAppearance = ref(null)
+const prestigeAppearanceStyle = computed(() => cMoonPrestigeAppearanceStyle(prestigeAppearance.value))
 // Whether to show "Join a cMoon" — true for anyone without a cMoon yet, whether they explicitly
 // opted out of the join modal or just never saw it (feature disabled, logged out, etc.), AND not
 // currently sitting out an admin-configured rejoin cooldown (see cooldownText below). Clicking it
@@ -325,6 +331,7 @@ onMounted(async () => {
   if (listResult.status === 'fulfilled') {
     cmoons.value = listResult.value?.cmoons || []
     navCenterImagePath.value = listResult.value?.navCenterImagePath || null
+    prestigeAppearance.value = listResult.value?.cMoonPrestigeAppearance || null
   } else {
     error.value = 'Unable to load cMoons right now.'
   }
@@ -768,7 +775,7 @@ const spiralStrokeWidth = (spiral.pitch * 0.52).toFixed(2)
 /* Prestige cMoons ("epic") — same holographic shimmer language as CMoonPage.vue's own
    .cmp-prestige-badge, adapted into a spinning ring behind the circle instead of a border. */
 .cmn-orbit-tile--prestige .cmn-circle {
-  border-color: #ffd75e;
+  border-color: var(--cmoon-prestige-accent, #ffd75e);
 }
 .cmn-orbit-prestige-glow {
   position: absolute;
@@ -778,14 +785,14 @@ const spiralStrokeWidth = (spiral.pitch * 0.52).toFixed(2)
   width: calc(100% + 16px);
   height: calc(100% + 16px);
   border-radius: 50%;
-  background: conic-gradient(from 0deg, #ff5ec0, #ffd75e, #4fd6ff, #8a5cf6, #ff5ec0);
-  filter: blur(3px);
-  opacity: 0.85;
+  background: conic-gradient(from 0deg, var(--cmoon-prestige-colors, #ff5ec0, #ffd75e, #4fd6ff, #8a5cf6, #ff5ec0));
+  filter: blur(var(--cmoon-prestige-blur, 3px));
+  opacity: var(--cmoon-prestige-opacity, 0.85);
   animation: cmn-orbit-prestige-spin 6s linear infinite;
 }
 .cmn-orbit-prestige-mark {
-  color: #ffd75e;
-  text-shadow: 0 0 6px rgba(255, 215, 94, 0.9);
+  color: var(--cmoon-prestige-accent, #ffd75e);
+  text-shadow: 0 0 6px var(--cmoon-prestige-accent-glow, rgba(255, 215, 94, 0.9));
 }
 @keyframes cmn-orbit-prestige-spin {
   from { transform: rotate(0deg); }

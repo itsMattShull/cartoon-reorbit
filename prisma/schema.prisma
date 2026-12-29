@@ -575,7 +575,7 @@ model Ctoon {
   cMoonEnemyCaptureRewards   CMoonEnemyCaptureReward[]
   cMoonPvpRewards            CMoonPvpReward[]
   dailyStreakRewards         DailyStreakReward[]
-  cMoonPrestigeRankTiers     CMoonPrestigeRankTier[]
+  cMoonPrestigeRankOptions   CMoonPrestigeRankOptionCtoon[]
   imageHash                  CtoonImageHash?
   userSuggestions            CtoonUserSuggestion[]
 
@@ -989,6 +989,14 @@ model User {
   // cMoonId change (reassignUserCMoon), exactly like currentCMoonRankId already is.
   currentCMoonPrestigeRankId String?
   currentCMoonPrestigeRank   CMoonPrestigeRank?   @relation("CurrentCMoonPrestigeRank", fields: [currentCMoonPrestigeRankId], references: [id], onDelete: SetNull)
+  // One row per CMoonPrestigeRankTier this player has ever reached (pointThreshold crossed while
+  // a member of that tier's mirrored prestige cMoon) — optionId/claimedAt are null until the
+  // player picks which of the tier's admin-configured reward options to receive. Every tier
+  // crossed gets its own row (no skip-ahead the way currentCMoonPrestigeRankId's single pointer
+  // has), so a player who jumps several thresholds at once, or simply hasn't claimed yet, can
+  // still claim each one — see maybeRecordCMoonPrestigeRankReach/claimCMoonPrestigeRankReward in
+  // server/utils/cmoonPrestigeRankTiers.js.
+  cMoonPrestigeRankClaims    CMoonPrestigeRankClaim[]
 
   // Which of this user's earned cMoon-affinity cZone borders (see UserCMoonBorder) is currently
   // displayed on their cZone — a player can outrank the border threshold for more than one cMoon
@@ -1746,7 +1754,7 @@ model Pack {
   cMoonPvpRewards        CMoonPvpReward[]
   dailyStreakRewards     DailyStreakReward[]
   cMoonDispersalOptions  CMoonDispersalOption[]
-  cMoonPrestigeRankTiers CMoonPrestigeRankTier[]
+  cMoonPrestigeRankOptions CMoonPrestigeRankOptionPack[]
   cMoonDispersalClaims   CMoonDispersalClaim[]
   ogGtoonsWinConfigs     GameConfig[]            @relation("OgGtoonsWinPack")
   ogGtoonPackAwards      OgGtoonPackAward[]
@@ -2561,6 +2569,33 @@ model GlobalGameConfig {
   // recorded. When off, the Settings-page prestige section and its endpoints simply report the
   // feature as unavailable; nothing about a player's existing prestigeLevel is touched.
   cMoonPrestigeEnabled                 Boolean   @default(false)
+  // Admin-editable "epic" visual treatment for any cMoon flagged isPrestigeCMoon — the rainbow
+  // gradient ring on cMoon Nav (CMoonNav.vue's .cmn-orbit-prestige-glow) and the shimmering
+  // "✦ Prestige cMoon" badge on the cMoon page (CMoonPage.vue's .cmp-prestige-badge) both read
+  // these same four fields via resolveCMoonPrestigeAppearance in server/utils/cmoon.js rather
+  // than hardcoding their own colors, so an admin can reskin the whole "prestige" look site-wide
+  // without a code change. Global, not per-cMoon, same as cMoonPrestigeEnabled above being one
+  // on/off switch rather than per-cMoon — every prestige cMoon shares one look. Null for any of
+  // these falls back to the exact colors/values this treatment originally shipped with (see the
+  // DEFAULT_CMOON_PRESTIGE_* constants in server/utils/cmoon.js), so an admin who never visits
+  // this screen sees unchanged behavior.
+  cMoonPrestigeGradientColors           String? // JSON array of 2-6 "#rrggbb" strings
+  cMoonPrestigeAccentColor              String? // "#rrggbb" — orbit tile border, ✦ mark, badge glow tint
+  cMoonPrestigeGlowBlurPx               Int? // orbit ring's blur radius in px, 0-12
+  cMoonPrestigeGlowOpacity              Float? // orbit ring's opacity, 0-1
+  // A captain keeps their CMoonCaptain row for the home cMoon they captained even after
+  // prestiging away from it (reassignUserCMoon's preserveCaptaincy option — see
+  // cmoonPrestige.js's prestigeUser and that function's own comment). This toggle (default ON)
+  // decides whether every PERSONAL display of that captain — cZone, cMoon Enemy Raid and PvP
+  // participant cards — shows them AS their captained ("home") team, with that team's name,
+  // color, avatar, and the "Captain" label, instead of the prestige cMoon they actually now
+  // belong to. See resolveCaptainDisplayCMoonId in server/utils/cmoon.js, the single resolver
+  // every one of those surfaces calls. Never affects the captained cMoon's OWN page (its
+  // captains list/"Top Ranking Members" already shows them regardless, toggle or not — see
+  // server/api/cmoon/[id].get.js's own comment), nor any actual game mechanic (cMoonPoints
+  // crediting, combat HP, which cMoon a raid reward is scored to) — purely who-you-look-like-
+  // you're-captaining, never who you actually, mechanically belong to right now.
+  cMoonCaptainDisplayHomeTeamEnabled     Boolean   @default(true)
   // Weekly cMoon team-leaderboard scoring rules (see server/utils/cmoon.js
   // runDailyCMoonScoring / recordDailyTaskCompletions). Admin-editable via
   // Admin > cMoons > Scoring Rules; changes apply forward-only to future cron
@@ -2785,6 +2820,21 @@ model GlobalGameConfig {
   cMoonRaidAfkKickPenaltyEnabled        Boolean   @default(false)
   // 0-10000 seconds; only meaningful while the toggle above is on.
   cMoonRaidAfkKickPenaltySeconds        Int       @default(0)
+  // How many seconds a player gets to choose their move each combat round before the round
+  // resolves without their input — see ROUND_TIMEOUT_SECONDS in server/utils/cmoonEnemyRaid.js,
+  // which this now overrides (that constant is only the hardcoded fallback if this row is ever
+  // unexpectedly missing). 5-120 seconds. Snapshotted onto each raid at creation (raid.roundTimeoutMs
+  // in cmoonRaidSocket.js), same as every other raid-wide toggle; never affects an already-
+  // IN_PROGRESS raid's current round.
+  cMoonRaidRoundTimeoutSeconds          Int       @default(15)
+  // How many CONSECUTIVE rounds of taking no action get a player AFK-kicked out of an
+  // IN_PROGRESS raid — see AFK_KICK_ROUNDS in cmoonRaidSocket.js, which this now overrides (that
+  // constant is only the hardcoded fallback if this row is ever unexpectedly missing). 1-20
+  // rounds. Snapshotted onto each raid at creation (raid.afkKickRounds), same as every other
+  // raid-wide toggle; never affects an already-IN_PROGRESS raid's already-accumulated
+  // consecutiveAfkRounds count or threshold. See cMoonRaidAfkKickPenaltyEnabled/Seconds above for
+  // the separate, optional extra cooldown charged once a player actually gets kicked this way.
+  cMoonRaidAfkKickRounds                Int       @default(4)
   // Every player's starting/max HP for a cMoon Enemy Battle (solo or raid), before any per-rank
   // bonus below — admin-editable here (Manage cMoons) instead of the server/utils/cmoonEnemyBattle.js
   // PLAYER_MAX_HP constant it replaces as the live source of truth; that constant now only serves
@@ -2878,6 +2928,15 @@ model GlobalGameConfig {
   // comment. True (the default) lets two pre-arranged teams duel via a shared link without a
   // separate challenge/accept flow.
   cMoonPvpPrivateLobbiesEnabled        Boolean   @default(true)
+  // Site-wide looping battle music for a cMoon PvP match — the fallback whenever the match's own
+  // resolved map (see resolveMapForPvp in server/utils/cmoonEnemyMap.js) has no
+  // CMoonEnemyMap.pvpMusicPath of its own set, or no map resolved at all. Null (the default) means
+  // silence in both cases, same "null fields mean silent, not an error" convention
+  // CMoonEnemyFaction.battleMusicPath already uses for raids. Uploaded via its own endpoint
+  // (server/api/admin/cmoon-pvp-settings/music.post.js), same magic-byte-sniffed discipline as
+  // every other admin audio upload — never settable through cmoon-pvp-settings.post.js's own
+  // plain-JSON body.
+  cMoonPvpDefaultMusicPath             String?
   // cMoon points awarded to the first solver's team for ANY CMoonRiddle (weekly or boss-lore) —
   // see claimCMoonRiddleSolve in server/utils/cmoonRiddle.js, which writes a CMoonScoreLog row of
   // this many points under category 'RIDDLE_SOLVE'. One shared value for both riddle kinds rather
@@ -4445,7 +4504,7 @@ model Background {
   cMoonEnemyRewards            CMoonEnemyReward[]
   cMoonEnemyCaptureRewards     CMoonEnemyCaptureReward[]
   cMoonPvpRewards              CMoonPvpReward[]
-  cMoonPrestigeRankTiers       CMoonPrestigeRankTier[]
+  cMoonPrestigeRankOptions     CMoonPrestigeRankOptionBackground[]
   recyclonDonationRewards      ReOrbitRecyclonDonationReward[]
 
   @@index([createdAt])
@@ -5692,14 +5751,6 @@ model CMoonPrizeGrantLog {
   @@unique([userId, cMoonId])
 }
 
-enum CMoonPrestigeRankRewardType {
-  CTOON
-  AVATAR
-  BACKGROUND
-  POINTS
-  PACK
-}
-
 // Admin-authored global rank ladder, mirrored ONLY onto cMoons flagged isPrestigeCMoon (see that
 // field's own schema comment) — never onto an ordinary cMoon. This is the "special prestige
 // ranks only applicable to prestige moons" ladder the Prestige feature is built around: a SECOND,
@@ -5708,37 +5759,126 @@ enum CMoonPrestigeRankRewardType {
 // CMoonPrestigeLevel (which tracks how many times a player has prestiged overall, not anything
 // about their standing within whichever prestige cMoon they currently belong to). A member of a
 // prestige cMoon climbs both ladders at once off the exact same User.cMoonPoints metric — this
-// one is just scoped to prestige cMoons, with its own (typically harsher) thresholds and its own
-// one-shot reward per rung, auto-granted on reaching it (no claim-choice UI, unlike the universal
-// ladder's up-to-6-cToon pick — see server/utils/cmoonPrestigeRankTiers.js for why that's a
-// deliberately simpler mechanic). See that same file for the provisioning/grant mechanics.
+// one is just scoped to prestige cMoons, with its own (typically harsher) thresholds. Each rung
+// offers one or more admin-configured reward OPTIONS (see CMoonPrestigeRankOption) — the player
+// picks exactly one once they cross the threshold, the same "reach, then claim-your-choice" split
+// CMoonRankTier's own up-to-6-cToon pick already uses (AchievementUser/AchievementClaim), just
+// kept self-contained here rather than routed through the Achievement engine (see
+// server/utils/cmoonPrestigeRankTiers.js for the provisioning/reach/claim mechanics).
 model CMoonPrestigeRankTier {
-  id             String                      @id @default(uuid())
-  name           String                      @unique
-  sortOrder      Int                         @unique
+  id             String   @id @default(uuid())
+  name           String   @unique
+  sortOrder      Int      @unique
   pointThreshold Int // cumulative User.cMoonPoints required — same metric CMoonRankTier uses
-  rewardType     CMoonPrestigeRankRewardType @default(POINTS)
-  // Exactly one of these four is set, matching rewardType — same XOR-by-convention shape
-  // CMoonEnemyReward's own ctoonId/avatarId/backgroundId/packId quartet already uses (see
-  // REWARD_ID_FIELD in server/utils/cmoonPrestigeRankTiers.js for the validation that enforces
-  // this app-side; there is no DB-level CHECK here since, unlike CMoonDispersalOption's two-FK
-  // pair, a fifth type — POINTS — has no id field at all, which a boolean XOR constraint can't
-  // express as cleanly).
-  ctoonId        String?
-  avatarId       String?
-  backgroundId   String?
-  packId         String?
-  // Points granted (POINTS) or copy count (CTOON/PACK) — ignored for AVATAR/BACKGROUND, which
-  // are one-time unlocks. Same dual-purpose field CMoonEnemyReward.quantity already is.
-  quantity       Int                         @default(1)
-  createdAt      DateTime                    @default(now())
-  updatedAt      DateTime                    @updatedAt
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
-  ctoon      Ctoon?              @relation(fields: [ctoonId], references: [id], onDelete: Restrict)
-  avatar     Avatar?             @relation(fields: [avatarId], references: [id], onDelete: Restrict)
-  background Background?         @relation(fields: [backgroundId], references: [id], onDelete: Restrict)
-  pack       Pack?               @relation(fields: [packId], references: [id], onDelete: Restrict)
-  ranks      CMoonPrestigeRank[]
+  ranks   CMoonPrestigeRank[]
+  options CMoonPrestigeRankOption[]
+  claims  CMoonPrestigeRankClaim[]
+}
+
+// One admin-configured reward OPTION for a CMoonPrestigeRankTier — a player who reaches that tier
+// picks exactly one option to claim (see CMoonPrestigeRankClaim). Each option is its own bundle
+// (points + any number of cToons/avatars/backgrounds/packs, each with their own quantity where
+// that applies) — same "label + bundle, player picks one" shape AchievementClaimOption/
+// AchievementReward already use for the universal ladder's own claim-choice (see those models'
+// comments), reused here as the PATTERN rather than the tables themselves, since this ladder
+// stays deliberately self-contained (see CMoonPrestigeRankTier's own comment) and additionally
+// supports avatars in a bundle, which the Achievement engine's own reward bundle does not.
+model CMoonPrestigeRankOption {
+  id        String   @id @default(uuid())
+  tierId    String
+  label     String
+  points    Int?
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tier        CMoonPrestigeRankTier               @relation(fields: [tierId], references: [id], onDelete: Cascade)
+  ctoons      CMoonPrestigeRankOptionCtoon[]
+  avatars     CMoonPrestigeRankOptionAvatar[]
+  backgrounds CMoonPrestigeRankOptionBackground[]
+  packs       CMoonPrestigeRankOptionPack[]
+  claims      CMoonPrestigeRankClaim[]
+
+  @@index([tierId, sortOrder])
+}
+
+model CMoonPrestigeRankOptionCtoon {
+  id       String @id @default(uuid())
+  optionId String
+  ctoonId  String
+  quantity Int    @default(1)
+
+  option CMoonPrestigeRankOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+  ctoon  Ctoon                   @relation(fields: [ctoonId], references: [id], onDelete: Restrict)
+
+  @@unique([optionId, ctoonId])
+  @@index([ctoonId])
+}
+
+// Avatars are one-time unlocks (see grantRewardInTx's own avatar-dedup handling), so no quantity
+// field here — same shape AchievementRewardBackground already uses for its own one-time unlocks.
+model CMoonPrestigeRankOptionAvatar {
+  id       String @id @default(uuid())
+  optionId String
+  avatarId String
+
+  option CMoonPrestigeRankOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+  avatar Avatar                  @relation(fields: [avatarId], references: [id], onDelete: Restrict)
+
+  @@unique([optionId, avatarId])
+  @@index([avatarId])
+}
+
+model CMoonPrestigeRankOptionBackground {
+  id           String @id @default(uuid())
+  optionId     String
+  backgroundId String
+
+  option     CMoonPrestigeRankOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+  background Background              @relation(fields: [backgroundId], references: [id], onDelete: Restrict)
+
+  @@unique([optionId, backgroundId])
+  @@index([backgroundId])
+}
+
+model CMoonPrestigeRankOptionPack {
+  id       String @id @default(uuid())
+  optionId String
+  packId   String
+  quantity Int    @default(1)
+
+  option CMoonPrestigeRankOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+  pack   Pack                    @relation(fields: [packId], references: [id], onDelete: Restrict)
+
+  @@unique([optionId, packId])
+  @@index([packId])
+}
+
+// One row per (tier, user) the player has ever REACHED (pointThreshold crossed while a member of
+// that tier's mirrored prestige cMoon) — optionId/claimedAt stay null until the player picks one
+// of the tier's options, same "unlocked now, claimed later" split AchievementUser/AchievementClaim
+// already keep for the universal ladder. Every tier crossed gets its own row, independent of
+// whether a later tier is reached first — see this model's own reach function in
+// server/utils/cmoonPrestigeRankTiers.js for why no tier is ever skipped the way
+// User.currentCMoonPrestigeRankId's single "current rank" pointer summarizes it for display.
+model CMoonPrestigeRankClaim {
+  id        String    @id @default(uuid())
+  tierId    String
+  userId    String
+  reachedAt DateTime  @default(now())
+  optionId  String?
+  claimedAt DateTime?
+
+  tier   CMoonPrestigeRankTier    @relation(fields: [tierId], references: [id], onDelete: Cascade)
+  user   User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  option CMoonPrestigeRankOption? @relation(fields: [optionId], references: [id], onDelete: Restrict)
+
+  @@unique([tierId, userId])
+  @@index([userId, claimedAt])
+  @@index([optionId])
 }
 
 // Per-prestige-cMoon mirror of one CMoonPrestigeRankTier — see cmoonPrestigeRankTiers.js. Exists
@@ -6141,7 +6281,7 @@ model Avatar {
   cMoonEnemyRewards      CMoonEnemyReward[]
   cMoonEnemyCaptureRewards CMoonEnemyCaptureReward[]
   cMoonPvpRewards        CMoonPvpReward[]
-  cMoonPrestigeRankTiers CMoonPrestigeRankTier[]
+  cMoonPrestigeRankOptions CMoonPrestigeRankOptionAvatar[]
   recyclonDonationRewards ReOrbitRecyclonDonationReward[]
   rewardAvatars          RewardAvatar[]                   @relation("AvatarReward")
 
@@ -8008,6 +8148,24 @@ model CMoonEnemyMap {
   // each side's own serialized view omits the OPPOSING team's hpRemaining/knockedOut — a player
   // always sees their own team's HP in full.
   fogOfWarEnabled       Boolean                 @default(false)
+  // Independent of assignedEnemiesOnly/active above — these two scope which GAME MODE's random
+  // pool a map can ever be drawn into, rather than whether it's in the pool at all. Both default
+  // true (every existing map keeps working in both places exactly as it did before this pair
+  // shipped). Checked only by randomPool's own context-filtered pick in
+  // server/utils/cmoonEnemyMap.js: an explicit raid boss overrideMapId or faction defaultMapId
+  // still wins outright even with usableInRaids false, same "deliberate assignment beats any
+  // pool-exclusion flag" precedent assignedEnemiesOnly already sets — PvP has no such assignment
+  // concept, so usableInPvp is the only thing ever gating a map out of PvP.
+  usableInRaids         Boolean                 @default(true)
+  usableInPvp           Boolean                 @default(true)
+  // Looping battle music for a cMoon PvP match resolved onto THIS map (server/utils/cmoonPvpSocket.js,
+  // mirroring CMoonEnemyFaction.battleMusicPath's own resolution for raids) — null falls through to
+  // GlobalGameConfig.cMoonPvpDefaultMusicPath, then silence. PvP-only: a raid never reads this field,
+  // since raid music already comes entirely from the boss's own faction and this shouldn't change
+  // that just because the model happens to be shared. Uploaded via its own endpoint (same
+  // magic-byte-sniffed discipline as every other admin audio upload), never through
+  // parseEnemyMapBody's general validation.
+  pvpMusicPath          String?
   createdAt             DateTime                @default(now())
   updatedAt             DateTime                @updatedAt
 

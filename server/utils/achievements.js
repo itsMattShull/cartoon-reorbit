@@ -6,7 +6,7 @@ import { getWordleWinCount, getWordleCurrentStreak } from '../../server/utils/wo
 import { getOgGtoonsWinCount } from '../../server/utils/ogGtoonWins.js'
 import { createMemoClient } from './memoClient.js'
 import { announceCMoonRankUp } from './cmoonDiscordEvents.js'
-import { maybeGrantCMoonPrestigeRank } from './cmoonPrestigeRankTiers.js'
+import { maybeRecordCMoonPrestigeRankReach } from './cmoonPrestigeRankTiers.js'
 
 let cachedAchievements     = null
 let cachedAchievementsTime = 0
@@ -514,8 +514,8 @@ export async function processAchievementsForUser(userId) {
   // win) rather than needing a trigger of its own; no-ops instantly for anyone not currently a
   // member of a prestige cMoon. Deliberately swallowed: a failure here must never block the
   // achievement loop below from running for this same user.
-  await maybeGrantCMoonPrestigeRank(userId).catch((err) => {
-    console.error('[achievements] maybeGrantCMoonPrestigeRank failed:', { userId, error: err?.message })
+  await maybeRecordCMoonPrestigeRankReach(userId).catch((err) => {
+    console.error('[achievements] maybeRecordCMoonPrestigeRankReach failed:', { userId, error: err?.message })
   })
 
   if (!cachedAchievements || Date.now() - cachedAchievementsTime > ACHIEVEMENTS_TTL_MS) {
@@ -593,8 +593,17 @@ export async function claimAchievementReward(userId, achievementId, optionId) {
   })
   if (!achieved) throw new AchievementClaimError('NOT_UNLOCKED')
 
-  const ach = await prisma.achievement.findUnique({ where: { id: achievementId }, select: { isClaimable: true, cMoonRankTierId: true } })
+  const ach = await prisma.achievement.findUnique({
+    where: { id: achievementId },
+    select: { isClaimable: true, cMoonRankTierId: true, cMoonRank: { select: { cMoon: { select: { isPrestigeCMoon: true } } } } },
+  })
   if (!ach?.isClaimable) throw new AchievementClaimError('NOT_CLAIMABLE')
+  // A prestige cMoon's own copy of this tier is exempt from the cross-cMoon guard below — see
+  // that check's own comment for why it exists at all. Prestiging resets cMoonPoints to 0 and
+  // (by design) lets a player re-climb the universal ladder from scratch in their new cMoon, so
+  // re-claiming the SAME tier's reward there is the intended, repeatable payoff of prestiging
+  // again — not the cMoon-hopping exploit that guard was built to close.
+  const isPrestigeCMoonTier = !!ach.cMoonRank?.cMoon?.isPrestigeCMoon
 
   const option = await prisma.achievementClaimOption.findUnique({
     where: { id: optionId },
@@ -623,7 +632,7 @@ export async function claimAchievementReward(userId, achievementId, optionId) {
       // to this user+tier, released automatically at transaction end) closes the race where two
       // concurrent claims — one against cMoon A's achievement, one against cMoon B's — could
       // otherwise both read zero prior claims before either commits.
-      if (ach.cMoonRankTierId) {
+      if (ach.cMoonRankTierId && !isPrestigeCMoonTier) {
         // $executeRaw, not $queryRaw: pg_advisory_xact_lock returns void, and Prisma's $queryRaw
         // can't deserialize a void column ("Failed to deserialize column of type 'void'"), which
         // made every cMoon-rank-tier claim fail with a 500 before this fix — pre-existing, found

@@ -318,13 +318,50 @@
           </div>
           <p class="text-[11px] text-gray-600 mt-1">
             Off by default. Stacks on top of the rejoin cooldown above, but only for a player who was
-            actually AFK-kicked out of a raid mid-combat (4 straight rounds with no action taken) —
-            never for a normal win or loss. Player feedback: when 1-2 people bail on a full party,
-            everyone else is stuck fighting at the difficulty locked in for the original headcount;
-            this gives quitting specifically its own, harsher cost. An AFK-kicked player already
-            forfeits that raid's own rewards regardless of this setting.
+            actually AFK-kicked out of a raid mid-combat ({{ raidAfkKickRounds }} straight round{{ raidAfkKickRounds === 1 ? '' : 's' }} with no action
+            taken, see the threshold below) — never for a normal win or loss. Player feedback: when
+            1-2 people bail on a full party, everyone else is stuck fighting at the difficulty locked
+            in for the original headcount; this gives quitting specifically its own, harsher cost. An
+            AFK-kicked player already forfeits that raid's own rewards regardless of this setting.
           </p>
           <p v-if="raidAfkKickPenaltyError" class="text-[11px] text-red-600 mt-1">{{ raidAfkKickPenaltyError }}</p>
+
+          <label class="block text-xs font-medium mb-1 mt-3">Move decision timer, in seconds (5-120)</label>
+          <div class="flex items-center gap-2">
+            <input
+              v-model.number="raidRoundTimeoutSeconds" type="number" min="5" max="120" inputmode="numeric"
+              class="cm-field w-20 border rounded px-2 py-1" style="font-size:16px"
+            />
+            <button
+              class="cm-tap px-3 text-xs font-semibold rounded-md border bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              :disabled="raidRoundTimeoutSaving" @click="saveRaidRoundTimeout"
+            >{{ raidRoundTimeoutSaving ? 'Saving…' : 'Save' }}</button>
+          </div>
+          <p class="text-[11px] text-gray-600 mt-1">
+            How long each player gets to choose their move every combat round before the round
+            resolves without their input (a missed deadline counts toward the AFK-kick threshold
+            below). Only affects a raid created after this is saved — never an already-IN_PROGRESS
+            round's current deadline.
+          </p>
+          <p v-if="raidRoundTimeoutError" class="text-[11px] text-red-600 mt-1">{{ raidRoundTimeoutError }}</p>
+
+          <label class="block text-xs font-medium mb-1 mt-3">AFK-kick threshold, in consecutive rounds (1-20)</label>
+          <div class="flex items-center gap-2">
+            <input
+              v-model.number="raidAfkKickRounds" type="number" min="1" max="20" inputmode="numeric"
+              class="cm-field w-20 border rounded px-2 py-1" style="font-size:16px"
+            />
+            <button
+              class="cm-tap px-3 text-xs font-semibold rounded-md border bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              :disabled="raidAfkKickRoundsSaving" @click="saveRaidAfkKickRounds"
+            >{{ raidAfkKickRoundsSaving ? 'Saving…' : 'Save' }}</button>
+          </div>
+          <p class="text-[11px] text-gray-600 mt-1">
+            How many consecutive rounds a player can take no action before being removed from an
+            IN_PROGRESS raid outright, forfeiting that raid's rewards. Only affects a raid created
+            after this is saved.
+          </p>
+          <p v-if="raidAfkKickRoundsError" class="text-[11px] text-red-600 mt-1">{{ raidAfkKickRoundsError }}</p>
 
           <label class="block text-xs font-medium mb-1 mt-3">Solo raid reward multiplier, % (100-500)</label>
           <div class="flex items-center gap-2">
@@ -838,7 +875,9 @@
              above (which just counts how many times a player has prestiged) and from every
              cMoon's own universal rank ladder (Manage Rank Tiers elsewhere in this admin). Only
              ever mirrored onto cMoons flagged "✦ Prestige cMoon" below — see
-             prisma/schema.prisma's CMoonPrestigeRankTier comment. -->
+             prisma/schema.prisma's CMoonPrestigeRankTier comment. Each rung offers one or more
+             reward OPTIONS (any combination of points/cToons/avatars/backgrounds/packs per
+             option) — the member picks exactly one once their cMoonPoints reach the threshold. -->
         <div class="border-t pt-3 mt-3">
           <div class="flex items-center justify-between mb-1">
             <h2 class="text-sm font-semibold">Prestige Ranks</h2>
@@ -847,8 +886,9 @@
           <p class="text-[11px] text-gray-600 mb-2">
             A SECOND rank ladder, only climbable while a member of a "✦ Prestige cMoon" (below) —
             separate from each cMoon's own universal ranks and separate from Prestige Levels
-            above. Each rung auto-grants its own reward the moment a member's cMoonPoints reach
-            its threshold.
+            above. Each rung offers one or more reward options (any combination of points, cToons,
+            avatars, backgrounds, and packs) — the member picks exactly one once their cMoonPoints
+            reach the threshold.
           </p>
           <div v-if="prestigeRankTiersLoading" class="text-[11px] text-gray-500">Loading…</div>
           <div v-else-if="prestigeRankTiers.length" class="space-y-1">
@@ -856,114 +896,133 @@
               <div v-if="prestigeRankTierForm.id !== t.id" class="flex items-center gap-2 text-[11px]">
                 <span class="text-gray-500 w-24 flex-shrink-0 truncate" :title="t.name">{{ t.name }}</span>
                 <span class="text-gray-500 flex-shrink-0">{{ t.pointThreshold.toLocaleString() }} pts</span>
-                <span class="flex-1 min-w-0 truncate">{{ prestigeRankRewardLabel(t) }}</span>
+                <span class="flex-1 min-w-0 truncate" :title="prestigeRankOptionsSummary(t)">{{ prestigeRankOptionsSummary(t) }}</span>
                 <button type="button" class="cm-tap text-indigo-600" @click="startEditPrestigeRankTier(t)">Edit</button>
                 <button type="button" class="cm-tap text-red-600" @click="removePrestigeRankTier(t)">Delete</button>
               </div>
-              <div v-else class="flex items-center gap-2 text-[11px] flex-wrap bg-gray-50 rounded p-2">
-                <label class="flex items-center gap-1 flex-1 min-w-[100px]">Name
-                  <input v-model="prestigeRankTierForm.name" type="text" maxlength="60" class="cm-field flex-1 border rounded px-1" style="font-size:16px" />
-                </label>
-                <label class="flex items-center gap-1">Order
-                  <input v-model.number="prestigeRankTierForm.sortOrder" type="number" inputmode="numeric" class="cm-field w-14 border rounded px-1" style="font-size:16px" />
-                </label>
-                <label class="flex items-center gap-1">Points
-                  <input v-model.number="prestigeRankTierForm.pointThreshold" type="number" min="0" inputmode="numeric" class="cm-field w-28 border rounded px-1" style="font-size:16px" />
-                </label>
-                <label class="flex items-center gap-1">Reward
-                  <select v-model="prestigeRankTierForm.rewardType" class="cm-field border rounded px-1" style="font-size:16px">
-                    <option value="POINTS">Points</option>
-                    <option value="CTOON">cToon</option>
-                    <option value="AVATAR">Avatar</option>
-                    <option value="BACKGROUND">Background</option>
-                    <option value="PACK">Pack</option>
-                  </select>
-                </label>
-                <label v-if="prestigeRankTierForm.rewardType === 'CTOON'" class="flex items-center gap-1 flex-1 min-w-[140px]">cToon
-                  <select v-model="prestigeRankTierForm.ctoonId" class="cm-field flex-1 border rounded px-1" style="font-size:16px">
-                    <option value="">Select…</option>
-                    <option v-for="c in ctoons" :key="c.id" :value="c.id">{{ c.name }}</option>
-                  </select>
-                </label>
-                <label v-else-if="prestigeRankTierForm.rewardType === 'AVATAR'" class="flex items-center gap-1 flex-1 min-w-[140px]">Avatar
-                  <select v-model="prestigeRankTierForm.avatarId" class="cm-field flex-1 border rounded px-1" style="font-size:16px">
-                    <option value="">Select…</option>
-                    <option v-for="av in avatarsCatalog" :key="av.id" :value="av.id">{{ av.label || av.filename }}</option>
-                  </select>
-                </label>
-                <label v-else-if="prestigeRankTierForm.rewardType === 'BACKGROUND'" class="flex items-center gap-1 flex-1 min-w-[140px]">Background
-                  <select v-model="prestigeRankTierForm.backgroundId" class="cm-field flex-1 border rounded px-1" style="font-size:16px">
-                    <option value="">Select…</option>
-                    <option v-for="bg in backgrounds" :key="bg.id" :value="bg.id">{{ bg.label || bg.filename }}</option>
-                  </select>
-                </label>
-                <label v-else-if="prestigeRankTierForm.rewardType === 'PACK'" class="flex items-center gap-1 flex-1 min-w-[140px]">Pack
-                  <select v-model="prestigeRankTierForm.packId" class="cm-field flex-1 border rounded px-1" style="font-size:16px">
-                    <option value="">Select…</option>
-                    <option v-for="p in prestigeRankPacksCatalog" :key="p.id" :value="p.id">{{ p.name }}</option>
-                  </select>
-                </label>
-                <label v-if="prestigeRankTierForm.rewardType === 'CTOON' || prestigeRankTierForm.rewardType === 'PACK' || prestigeRankTierForm.rewardType === 'POINTS'" class="flex items-center gap-1">
-                  {{ prestigeRankTierForm.rewardType === 'POINTS' ? 'Amount' : 'Qty' }}
-                  <input v-model.number="prestigeRankTierForm.quantity" type="number" min="1" inputmode="numeric" class="cm-field w-20 border rounded px-1" style="font-size:16px" />
-                </label>
-                <button type="button" class="cm-tap text-indigo-600 font-semibold" :disabled="prestigeRankTierSaving" @click="savePrestigeRankTierForm">{{ prestigeRankTierSaving ? 'Saving…' : 'Save' }}</button>
-                <button type="button" class="cm-tap text-gray-600" @click="cancelPrestigeRankTierForm">Cancel</button>
+              <div v-else class="text-[11px] bg-gray-50 rounded p-2 space-y-2">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <label class="flex items-center gap-1 flex-1 min-w-[100px]">Name
+                    <input v-model="prestigeRankTierForm.name" type="text" maxlength="60" class="cm-field flex-1 border rounded px-1" style="font-size:16px" />
+                  </label>
+                  <label class="flex items-center gap-1">Order
+                    <input v-model.number="prestigeRankTierForm.sortOrder" type="number" inputmode="numeric" class="cm-field w-14 border rounded px-1" style="font-size:16px" />
+                  </label>
+                  <label class="flex items-center gap-1">Points
+                    <input v-model.number="prestigeRankTierForm.pointThreshold" type="number" min="0" inputmode="numeric" class="cm-field w-28 border rounded px-1" style="font-size:16px" />
+                  </label>
+                </div>
+                <PrestigeRankOptionsEditor
+                  v-model="prestigeRankTierForm.options"
+                  :ctoons="ctoons" :avatars-catalog="avatarsCatalog" :backgrounds="backgrounds" :packs-catalog="prestigeRankPacksCatalog"
+                />
+                <div class="flex items-center gap-2">
+                  <button type="button" class="cm-tap text-indigo-600 font-semibold" :disabled="prestigeRankTierSaving" @click="savePrestigeRankTierForm">{{ prestigeRankTierSaving ? 'Saving…' : 'Save' }}</button>
+                  <button type="button" class="cm-tap text-gray-600" @click="cancelPrestigeRankTierForm">Cancel</button>
+                </div>
               </div>
             </template>
           </div>
           <div v-else-if="prestigeRankTierForm.id !== 'new'" class="text-[11px] text-gray-500">No prestige ranks configured yet.</div>
-          <div v-if="prestigeRankTierForm.id === 'new'" class="flex items-center gap-2 text-[11px] flex-wrap bg-gray-50 rounded p-2 mt-1">
-            <label class="flex items-center gap-1 flex-1 min-w-[100px]">Name
-              <input v-model="prestigeRankTierForm.name" type="text" maxlength="60" class="cm-field flex-1 border rounded px-1" style="font-size:16px" />
-            </label>
-            <label class="flex items-center gap-1">Order
-              <input v-model.number="prestigeRankTierForm.sortOrder" type="number" inputmode="numeric" class="cm-field w-14 border rounded px-1" style="font-size:16px" />
-            </label>
-            <label class="flex items-center gap-1">Points
-              <input v-model.number="prestigeRankTierForm.pointThreshold" type="number" min="0" inputmode="numeric" class="cm-field w-28 border rounded px-1" style="font-size:16px" />
-            </label>
-            <label class="flex items-center gap-1">Reward
-              <select v-model="prestigeRankTierForm.rewardType" class="cm-field border rounded px-1" style="font-size:16px">
-                <option value="POINTS">Points</option>
-                <option value="CTOON">cToon</option>
-                <option value="AVATAR">Avatar</option>
-                <option value="BACKGROUND">Background</option>
-                <option value="PACK">Pack</option>
-              </select>
-            </label>
-            <label v-if="prestigeRankTierForm.rewardType === 'CTOON'" class="flex items-center gap-1 flex-1 min-w-[140px]">cToon
-              <select v-model="prestigeRankTierForm.ctoonId" class="cm-field flex-1 border rounded px-1" style="font-size:16px">
-                <option value="">Select…</option>
-                <option v-for="c in ctoons" :key="c.id" :value="c.id">{{ c.name }}</option>
-              </select>
-            </label>
-            <label v-else-if="prestigeRankTierForm.rewardType === 'AVATAR'" class="flex items-center gap-1 flex-1 min-w-[140px]">Avatar
-              <select v-model="prestigeRankTierForm.avatarId" class="cm-field flex-1 border rounded px-1" style="font-size:16px">
-                <option value="">Select…</option>
-                <option v-for="av in avatarsCatalog" :key="av.id" :value="av.id">{{ av.label || av.filename }}</option>
-              </select>
-            </label>
-            <label v-else-if="prestigeRankTierForm.rewardType === 'BACKGROUND'" class="flex items-center gap-1 flex-1 min-w-[140px]">Background
-              <select v-model="prestigeRankTierForm.backgroundId" class="cm-field flex-1 border rounded px-1" style="font-size:16px">
-                <option value="">Select…</option>
-                <option v-for="bg in backgrounds" :key="bg.id" :value="bg.id">{{ bg.label || bg.filename }}</option>
-              </select>
-            </label>
-            <label v-else-if="prestigeRankTierForm.rewardType === 'PACK'" class="flex items-center gap-1 flex-1 min-w-[140px]">Pack
-              <select v-model="prestigeRankTierForm.packId" class="cm-field flex-1 border rounded px-1" style="font-size:16px">
-                <option value="">Select…</option>
-                <option v-for="p in prestigeRankPacksCatalog" :key="p.id" :value="p.id">{{ p.name }}</option>
-              </select>
-            </label>
-            <label v-if="prestigeRankTierForm.rewardType === 'CTOON' || prestigeRankTierForm.rewardType === 'PACK' || prestigeRankTierForm.rewardType === 'POINTS'" class="flex items-center gap-1">
-              {{ prestigeRankTierForm.rewardType === 'POINTS' ? 'Amount' : 'Qty' }}
-              <input v-model.number="prestigeRankTierForm.quantity" type="number" min="1" inputmode="numeric" class="cm-field w-20 border rounded px-1" style="font-size:16px" />
-            </label>
-            <button type="button" class="cm-tap text-indigo-600 font-semibold" :disabled="prestigeRankTierSaving" @click="savePrestigeRankTierForm">{{ prestigeRankTierSaving ? 'Saving…' : 'Save' }}</button>
-            <button type="button" class="cm-tap text-gray-600" @click="cancelPrestigeRankTierForm">Cancel</button>
+          <div v-if="prestigeRankTierForm.id === 'new'" class="text-[11px] bg-gray-50 rounded p-2 mt-1 space-y-2">
+            <div class="flex items-center gap-2 flex-wrap">
+              <label class="flex items-center gap-1 flex-1 min-w-[100px]">Name
+                <input v-model="prestigeRankTierForm.name" type="text" maxlength="60" class="cm-field flex-1 border rounded px-1" style="font-size:16px" />
+              </label>
+              <label class="flex items-center gap-1">Order
+                <input v-model.number="prestigeRankTierForm.sortOrder" type="number" inputmode="numeric" class="cm-field w-14 border rounded px-1" style="font-size:16px" />
+              </label>
+              <label class="flex items-center gap-1">Points
+                <input v-model.number="prestigeRankTierForm.pointThreshold" type="number" min="0" inputmode="numeric" class="cm-field w-28 border rounded px-1" style="font-size:16px" />
+              </label>
+            </div>
+            <PrestigeRankOptionsEditor
+              v-model="prestigeRankTierForm.options"
+              :ctoons="ctoons" :avatars-catalog="avatarsCatalog" :backgrounds="backgrounds" :packs-catalog="prestigeRankPacksCatalog"
+            />
+            <div class="flex items-center gap-2">
+              <button type="button" class="cm-tap text-indigo-600 font-semibold" :disabled="prestigeRankTierSaving" @click="savePrestigeRankTierForm">{{ prestigeRankTierSaving ? 'Saving…' : 'Save' }}</button>
+              <button type="button" class="cm-tap text-gray-600" @click="cancelPrestigeRankTierForm">Cancel</button>
+            </div>
           </div>
           <p v-if="prestigeRankTiersError" class="text-[11px] text-red-600 mt-1">{{ prestigeRankTiersError }}</p>
+        </div>
+
+        <!-- The site-wide "epic" rainbow look any ✦ Prestige cMoon gets — the gradient ring on
+             cMoon Nav (CMoonNav.vue's .cmn-orbit-prestige-glow) and the shimmering badge on its
+             cMoon page (CMoonPage.vue's .cmp-prestige-badge). One look for every prestige cMoon,
+             not per-cMoon — same as "cMoon Prestige enabled" above being one on/off switch. -->
+        <div class="border-t pt-3 mt-3">
+          <h2 class="text-sm font-semibold mb-1">Prestige cMoon Appearance</h2>
+          <p class="text-[11px] text-gray-600 mb-2">
+            The gradient colors and glow strength used for the orbit ring and badge shown on any
+            ✦ Prestige cMoon, site-wide.
+          </p>
+
+          <div class="flex items-start gap-2 mb-2">
+            <span class="text-[11px] font-medium w-28 flex-shrink-0 pt-1">Gradient colors</span>
+            <div class="flex items-center gap-1 flex-wrap flex-1 min-w-[200px]">
+              <span v-for="(c, i) in prestigeAppearanceForm.gradientColors" :key="i" class="flex items-center gap-0.5 border rounded px-1 py-0.5 bg-white">
+                <input type="color" v-model="prestigeAppearanceForm.gradientColors[i]" class="w-6 h-6 p-0 border-0 bg-transparent" />
+                <button
+                  type="button" class="cm-tap text-red-600 text-[10px] px-1 disabled:opacity-30"
+                  :disabled="prestigeAppearanceForm.gradientColors.length <= 2"
+                  @click="removePrestigeGradientColor(i)"
+                >✕</button>
+              </span>
+              <button type="button" class="cm-tap text-[11px] text-indigo-600 disabled:opacity-30" :disabled="prestigeAppearanceForm.gradientColors.length >= 6" @click="addPrestigeGradientColor">+ Add color</button>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2 mb-2">
+            <span class="text-[11px] font-medium w-28 flex-shrink-0">Accent color</span>
+            <input type="color" v-model="prestigeAppearanceForm.accentColor" class="w-6 h-6 p-0 border-0" />
+            <span class="text-[10px] text-gray-500">Orbit tile border, ✦ mark, badge glow tint</span>
+          </div>
+
+          <div class="flex items-center gap-4 mb-2 flex-wrap">
+            <label class="flex items-center gap-1 text-[11px]">Glow blur (px)
+              <input v-model.number="prestigeAppearanceForm.glowBlurPx" type="number" min="0" max="12" inputmode="numeric" class="cm-field w-16 border rounded px-1" style="font-size:16px" />
+            </label>
+            <label class="flex items-center gap-1 text-[11px]">Glow opacity (0-1)
+              <input v-model.number="prestigeAppearanceForm.glowOpacity" type="number" min="0" max="1" step="0.05" inputmode="decimal" class="cm-field w-16 border rounded px-1" style="font-size:16px" />
+            </label>
+          </div>
+
+          <!-- Live preview — same markup/CSS-var language CMoonNav.vue's ring and CMoonPage.vue's
+               badge actually render with, fed the form's own (possibly unsaved) values. -->
+          <div class="flex items-center gap-4 flex-wrap mb-2 rounded p-3" style="background:#0b1220;" :style="prestigeAppearancePreviewStyle">
+            <span class="relative inline-flex items-center justify-center flex-shrink-0" style="width:64px;height:64px;">
+              <span aria-hidden="true" style="position:absolute;inset:-8px;border-radius:50%;background:conic-gradient(from 0deg, var(--cmoon-prestige-colors));filter:blur(var(--cmoon-prestige-blur));opacity:var(--cmoon-prestige-opacity);"></span>
+              <span class="relative rounded-full" style="width:56px;height:56px;background:#334155;border:4px solid var(--cmoon-prestige-accent);"></span>
+            </span>
+            <span class="px-3 py-1 rounded-full text-white text-[11px] font-extrabold" style="background: linear-gradient(90deg, var(--cmoon-prestige-colors)); box-shadow: 0 0 14px var(--cmoon-prestige-shadow);">✦ Prestige cMoon</span>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <button type="button" class="cm-tap px-3 text-[11px] font-semibold rounded-md bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50" :disabled="prestigeAppearanceSaving" @click="savePrestigeAppearance">{{ prestigeAppearanceSaving ? 'Saving…' : 'Save Appearance' }}</button>
+            <button type="button" class="cm-tap text-[11px] text-gray-600" :disabled="prestigeAppearanceSaving" @click="resetPrestigeAppearanceToDefault">Reset to default</button>
+            <span v-if="prestigeAppearanceSaved" class="text-[11px] text-green-700">Saved.</span>
+          </div>
+          <p v-if="prestigeAppearanceError" class="text-[11px] text-red-600 mt-1">{{ prestigeAppearanceError }}</p>
+        </div>
+
+        <div class="border-t pt-3 mt-3">
+          <label class="flex items-center gap-2">
+            <input type="checkbox" v-model="captainDisplayHomeTeamEnabled" :disabled="captainDisplayHomeTeamSaving" @change="toggleCaptainDisplayHomeTeam" />
+            <span class="font-medium">Display captains with their cMoon rather than prestige</span>
+          </label>
+          <p class="text-[11px] text-gray-600 mt-1">
+            On by default. A captain who prestiges away from their captained cMoon keeps
+            captaining it — this is what shows them that way on their cZone, in cMoon Enemy Raids,
+            and in cMoon PvP: their captained team's name/color/avatar and the "Captain" label,
+            instead of the prestige cMoon they actually belong to now. Never changes the
+            captained cMoon's own page (it already always lists them as Captain), and never
+            changes any actual game mechanic — scoring, HP, and which cMoon a raid/PvP reward
+            credits all stay tied to their real current cMoon regardless of this toggle. Turning
+            it off reverts every one of those displays to the captain's real current cMoon.
+          </p>
+          <p v-if="captainDisplayHomeTeamError" class="text-[11px] text-red-600 mt-1">{{ captainDisplayHomeTeamError }}</p>
         </div>
       </div>
 
@@ -2001,6 +2060,7 @@
 import { cMoonPillStyle, isSafeCMoonColor, cMoonContrastRatio, contrast, relativeLuminance } from '~/utils/cmoonColor'
 import { cMoonPalette } from '~/utils/cmoonPalette'
 import { cmoonJoinEffectDescriptor } from '~/utils/cmoonJoinEffectDescriptor'
+import { cMoonPrestigeAppearanceStyle, FALLBACK_COLORS, FALLBACK_ACCENT, FALLBACK_BLUR_PX, FALLBACK_OPACITY } from '~/utils/cmoonPrestigeAppearance'
 
 const rs = useAdminResources()
 const { play: playPreviewEffect, active: fxActive } = useFullscreenEffect()
@@ -2048,6 +2108,12 @@ const raidAfkKickPenaltyEnabled = ref(false)
 const raidAfkKickPenaltySeconds = ref(0)
 const raidAfkKickPenaltySaving = ref(false)
 const raidAfkKickPenaltyError = ref('')
+const raidRoundTimeoutSeconds = ref(15)
+const raidRoundTimeoutSaving = ref(false)
+const raidRoundTimeoutError = ref('')
+const raidAfkKickRounds = ref(4)
+const raidAfkKickRoundsSaving = ref(false)
+const raidAfkKickRoundsError = ref('')
 const raidSoloRewardMultiplierPercent = ref(100)
 const raidSoloRewardSaving = ref(false)
 const raidSoloRewardError = ref('')
@@ -2969,6 +3035,94 @@ async function togglePrestigeFlag() {
   }
 }
 
+// ── Prestige cMoon appearance — the site-wide "epic" gradient ring/badge every isPrestigeCMoon
+// cMoon gets (see GlobalGameConfig.cMoonPrestigeGradientColors's own schema comment and
+// resolveCMoonPrestigeAppearance in server/utils/cmoon.js). Populated from the already-resolved
+// (defaults-applied) GET /api/admin/cmoons response in load() below, so this form always starts
+// from concrete values a fresh install can just save unchanged.
+const emptyPrestigeAppearanceForm = () => ({
+  gradientColors: [...FALLBACK_COLORS],
+  accentColor: FALLBACK_ACCENT,
+  glowBlurPx: FALLBACK_BLUR_PX,
+  glowOpacity: FALLBACK_OPACITY,
+})
+const prestigeAppearanceForm = reactive(emptyPrestigeAppearanceForm())
+const prestigeAppearanceSaving = ref(false)
+const prestigeAppearanceError = ref('')
+const prestigeAppearanceSaved = ref(false)
+// Live preview — the SAME util CMoonNav.vue/CMoonPage.vue use to turn an appearance object into
+// CSS vars, fed the form's current (possibly unsaved) values rather than the last-saved ones.
+const prestigeAppearancePreviewStyle = computed(() => cMoonPrestigeAppearanceStyle(prestigeAppearanceForm))
+
+function setPrestigeAppearanceForm(appearance) {
+  Object.assign(prestigeAppearanceForm, {
+    gradientColors: Array.isArray(appearance?.gradientColors) && appearance.gradientColors.length ? [...appearance.gradientColors] : [...FALLBACK_COLORS],
+    accentColor: appearance?.accentColor || FALLBACK_ACCENT,
+    glowBlurPx: Number.isFinite(appearance?.glowBlurPx) ? appearance.glowBlurPx : FALLBACK_BLUR_PX,
+    glowOpacity: Number.isFinite(appearance?.glowOpacity) ? appearance.glowOpacity : FALLBACK_OPACITY,
+  })
+}
+
+function addPrestigeGradientColor() {
+  if (prestigeAppearanceForm.gradientColors.length >= 6) return
+  prestigeAppearanceForm.gradientColors.push('#ffffff')
+}
+
+function removePrestigeGradientColor(i) {
+  if (prestigeAppearanceForm.gradientColors.length <= 2) return
+  prestigeAppearanceForm.gradientColors.splice(i, 1)
+}
+
+// Resets the FORM only (matching how every other field on this page works) — nothing is saved
+// until "Save Appearance" is clicked afterward.
+function resetPrestigeAppearanceToDefault() {
+  setPrestigeAppearanceForm(null)
+  prestigeAppearanceSaved.value = false
+}
+
+async function savePrestigeAppearance() {
+  prestigeAppearanceSaving.value = true
+  prestigeAppearanceError.value = ''
+  prestigeAppearanceSaved.value = false
+  try {
+    const res = await $fetch('/api/admin/cmoon-settings', {
+      method: 'POST',
+      body: {
+        cMoonPrestigeGradientColors: prestigeAppearanceForm.gradientColors,
+        cMoonPrestigeAccentColor: prestigeAppearanceForm.accentColor,
+        cMoonPrestigeGlowBlurPx: prestigeAppearanceForm.glowBlurPx,
+        cMoonPrestigeGlowOpacity: prestigeAppearanceForm.glowOpacity,
+      },
+    })
+    setPrestigeAppearanceForm(res.cMoonPrestigeAppearance)
+    prestigeAppearanceSaved.value = true
+  } catch (e) {
+    prestigeAppearanceError.value = e?.data?.statusMessage || 'Failed to save prestige appearance'
+  } finally {
+    prestigeAppearanceSaving.value = false
+  }
+}
+
+// ── "Display captains with their cMoon rather than prestige" — see
+// GlobalGameConfig.cMoonCaptainDisplayHomeTeamEnabled's own schema comment and
+// resolveCaptainDisplayCMoonId in server/utils/cmoon.js.
+const captainDisplayHomeTeamEnabled = ref(true)
+const captainDisplayHomeTeamSaving = ref(false)
+const captainDisplayHomeTeamError = ref('')
+async function toggleCaptainDisplayHomeTeam() {
+  const next = captainDisplayHomeTeamEnabled.value
+  captainDisplayHomeTeamSaving.value = true
+  captainDisplayHomeTeamError.value = ''
+  try {
+    await $fetch('/api/admin/cmoon-settings', { method: 'POST', body: { cMoonCaptainDisplayHomeTeamEnabled: next } })
+  } catch (e) {
+    captainDisplayHomeTeamEnabled.value = !next
+    captainDisplayHomeTeamError.value = e?.data?.statusMessage || 'Failed to update captain display setting'
+  } finally {
+    captainDisplayHomeTeamSaving.value = false
+  }
+}
+
 function startAddPrestigeLevel() {
   const nextLevel = prestigeLevels.value.length
     ? Math.max(...prestigeLevels.value.map(l => l.level)) + 1
@@ -3018,20 +3172,28 @@ const prestigeRankPacksCatalog = ref([])
 const prestigeRankTiers = ref([])
 const prestigeRankTiersLoading = ref(false)
 const prestigeRankTiersError = ref('')
+const emptyPrestigeRankOption = () => ({
+  _key: `new-${Date.now()}-${Math.random()}`, label: '', points: null, ctoons: [], avatars: [], backgrounds: [], packs: [],
+})
 const emptyPrestigeRankTierForm = () => ({
-  id: '', name: '', sortOrder: 0, pointThreshold: 0, rewardType: 'POINTS',
-  ctoonId: '', avatarId: '', backgroundId: '', packId: '', quantity: 1,
+  id: '', name: '', sortOrder: 0, pointThreshold: 0, options: [emptyPrestigeRankOption()],
 })
 const prestigeRankTierForm = reactive(emptyPrestigeRankTierForm())
 const prestigeRankTierSaving = ref(false)
 
-function prestigeRankRewardLabel(t) {
-  if (t.rewardType === 'POINTS') return `${t.quantity.toLocaleString()} points`
-  if (t.rewardType === 'CTOON') return `${t.ctoon?.name || 'Unknown cToon'} ×${t.quantity}`
-  if (t.rewardType === 'AVATAR') return t.avatar?.label || 'Unknown avatar'
-  if (t.rewardType === 'BACKGROUND') return t.background?.label || 'Unknown background'
-  if (t.rewardType === 'PACK') return `${t.pack?.name || 'Unknown pack'} ×${t.quantity}`
-  return '—'
+function prestigeOptionSummary(opt) {
+  const parts = []
+  if (opt.ctoons?.length) parts.push(opt.ctoons.map(c => `${c.name} ×${c.quantity}`).join(', '))
+  if (opt.avatars?.length) parts.push(opt.avatars.map(a => a.label).join(', '))
+  if (opt.backgrounds?.length) parts.push(opt.backgrounds.map(b => b.label).join(', '))
+  if (opt.packs?.length) parts.push(opt.packs.map(p => `${p.name} pack ×${p.quantity}`).join(', '))
+  if (opt.points) parts.push(`${opt.points.toLocaleString()} pts`)
+  return `${opt.label}: ${parts.join(' + ') || 'nothing yet'}`
+}
+function prestigeRankOptionsSummary(t) {
+  if (!t.options?.length) return 'No reward options configured'
+  if (t.options.length === 1) return prestigeOptionSummary(t.options[0])
+  return `${t.options.length} options — ${t.options.map(o => o.label).join(', ')}`
 }
 
 async function loadPrestigeRankTiers() {
@@ -3055,9 +3217,15 @@ function startAddPrestigeRankTier() {
 }
 function startEditPrestigeRankTier(t) {
   Object.assign(prestigeRankTierForm, {
-    id: t.id, name: t.name, sortOrder: t.sortOrder, pointThreshold: t.pointThreshold, rewardType: t.rewardType,
-    ctoonId: t.ctoonId || '', avatarId: t.avatarId || '', backgroundId: t.backgroundId || '', packId: t.packId || '',
-    quantity: t.quantity,
+    id: t.id, name: t.name, sortOrder: t.sortOrder, pointThreshold: t.pointThreshold,
+    options: (t.options?.length ? t.options : [{}]).map(o => ({
+      _key: o.id || `new-${Date.now()}-${Math.random()}`,
+      id: o.id, label: o.label || '', points: o.points ?? null,
+      ctoons: (o.ctoons || []).map(c => ({ ...c })),
+      avatars: (o.avatars || []).map(a => ({ ...a })),
+      backgrounds: (o.backgrounds || []).map(b => ({ ...b })),
+      packs: (o.packs || []).map(p => ({ ...p })),
+    })),
   })
 }
 function cancelPrestigeRankTierForm() {
@@ -3069,12 +3237,11 @@ async function savePrestigeRankTierForm() {
   try {
     const body = {
       name: prestigeRankTierForm.name, sortOrder: prestigeRankTierForm.sortOrder,
-      pointThreshold: prestigeRankTierForm.pointThreshold, rewardType: prestigeRankTierForm.rewardType,
-      ctoonId: prestigeRankTierForm.rewardType === 'CTOON' ? prestigeRankTierForm.ctoonId : null,
-      avatarId: prestigeRankTierForm.rewardType === 'AVATAR' ? prestigeRankTierForm.avatarId : null,
-      backgroundId: prestigeRankTierForm.rewardType === 'BACKGROUND' ? prestigeRankTierForm.backgroundId : null,
-      packId: prestigeRankTierForm.rewardType === 'PACK' ? prestigeRankTierForm.packId : null,
-      quantity: prestigeRankTierForm.quantity,
+      pointThreshold: prestigeRankTierForm.pointThreshold,
+      options: prestigeRankTierForm.options.map(o => ({
+        id: o.id, label: o.label, points: o.points,
+        ctoons: o.ctoons, avatars: o.avatars, backgrounds: o.backgrounds, packs: o.packs,
+      })),
     }
     if (prestigeRankTierForm.id === 'new') {
       await $fetch('/api/admin/cmoon-prestige-rank-tiers', { method: 'POST', body })
@@ -3363,6 +3530,8 @@ async function load() {
     cMoonEnabledAt.value = data.cMoonEnabledAt
     optOutCooldownDays.value = Number.isInteger(data.cMoonOptOutCooldownDays) ? data.cMoonOptOutCooldownDays : 14
     prestigeEnabled.value = !!data.cMoonPrestigeEnabled
+    setPrestigeAppearanceForm(data.cMoonPrestigeAppearance)
+    captainDisplayHomeTeamEnabled.value = data.cMoonCaptainDisplayHomeTeamEnabled !== false
     enemyBattlesEnabled.value = !!data.cMoonEnemyBattlesEnabled
     battlePopupChancePercent.value = Number.isInteger(data.cMoonBattlePopupChancePercent) ? data.cMoonBattlePopupChancePercent : 3
     battlePopupCooldownMinutes.value = Number.isInteger(data.cMoonBattlePopupCooldownMinutes) ? data.cMoonBattlePopupCooldownMinutes : 20
@@ -3377,6 +3546,8 @@ async function load() {
     raidRejoinCooldownSeconds.value = Number.isInteger(data.cMoonRaidRejoinCooldownSeconds) ? data.cMoonRaidRejoinCooldownSeconds : 0
     raidAfkKickPenaltyEnabled.value = !!data.cMoonRaidAfkKickPenaltyEnabled
     raidAfkKickPenaltySeconds.value = Number.isInteger(data.cMoonRaidAfkKickPenaltySeconds) ? data.cMoonRaidAfkKickPenaltySeconds : 0
+    raidRoundTimeoutSeconds.value = Number.isInteger(data.cMoonRaidRoundTimeoutSeconds) ? data.cMoonRaidRoundTimeoutSeconds : 15
+    raidAfkKickRounds.value = Number.isInteger(data.cMoonRaidAfkKickRounds) ? data.cMoonRaidAfkKickRounds : 4
     raidSoloRewardMultiplierPercent.value = data.cMoonRaidSoloRewardMultiplierPercent ?? 100
     enemyBattleDefaultHp.value = Number.isInteger(data.cMoonEnemyBattleDefaultHp) ? data.cMoonEnemyBattleDefaultHp : 5
     enemyBattleStartingStamina.value = Number.isInteger(data.cMoonEnemyBattleStartingStamina) ? data.cMoonEnemyBattleStartingStamina : 3
@@ -3813,6 +3984,38 @@ async function saveRaidAfkKickPenalty() {
     raidAfkKickPenaltyError.value = e?.data?.statusMessage || 'Failed to save AFK-kick raid penalty'
   } finally {
     raidAfkKickPenaltySaving.value = false
+  }
+}
+
+async function saveRaidRoundTimeout() {
+  raidRoundTimeoutSaving.value = true
+  raidRoundTimeoutError.value = ''
+  try {
+    const res = await $fetch('/api/admin/cmoon-settings', {
+      method: 'POST',
+      body: { cMoonRaidRoundTimeoutSeconds: raidRoundTimeoutSeconds.value },
+    })
+    raidRoundTimeoutSeconds.value = res.cMoonRaidRoundTimeoutSeconds
+  } catch (e) {
+    raidRoundTimeoutError.value = e?.data?.statusMessage || 'Failed to save move decision timer'
+  } finally {
+    raidRoundTimeoutSaving.value = false
+  }
+}
+
+async function saveRaidAfkKickRounds() {
+  raidAfkKickRoundsSaving.value = true
+  raidAfkKickRoundsError.value = ''
+  try {
+    const res = await $fetch('/api/admin/cmoon-settings', {
+      method: 'POST',
+      body: { cMoonRaidAfkKickRounds: raidAfkKickRounds.value },
+    })
+    raidAfkKickRounds.value = res.cMoonRaidAfkKickRounds
+  } catch (e) {
+    raidAfkKickRoundsError.value = e?.data?.statusMessage || 'Failed to save AFK-kick threshold'
+  } finally {
+    raidAfkKickRoundsSaving.value = false
   }
 }
 

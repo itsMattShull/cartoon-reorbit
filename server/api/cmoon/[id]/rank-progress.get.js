@@ -18,7 +18,7 @@ export default defineEventHandler(async (event) => {
   const cMoonId = event.context.params?.id
   if (!cMoonId) throw createError({ statusCode: 400, statusMessage: 'Missing cMoon id' })
 
-  const [tiers, me] = await Promise.all([
+  const [tiers, me, cMoon] = await Promise.all([
     db.cMoonRankTier.findMany({
       orderBy: { sortOrder: 'asc' },
       select: {
@@ -37,6 +37,7 @@ export default defineEventHandler(async (event) => {
       where: { id: userId },
       select: { cMoonId: true, cMoonPoints: true, createdAt: true, currentCMoonRank: { select: { id: true, name: true, sortOrder: true } } },
     }),
+    db.cMoon.findUnique({ where: { id: cMoonId }, select: { isPrestigeCMoon: true } }),
   ])
 
   const isMember = me?.cMoonId === cMoonId
@@ -99,8 +100,14 @@ export default defineEventHandler(async (event) => {
   // achievement (a player who switched teams and ranked back up to a tier they already claimed
   // — see claimAchievementReward's cross-cMoon guard), and drops any the player has since
   // dismissed from this page — see achievementTierDismissal.js's own header comment. A no-op
-  // (returns the input as-is) whenever unclaimedRankRewards is empty.
-  const annotatedUnclaimedRankRewards = await annotateUnclaimableTierClaims(userId, unclaimedRankRewards)
+  // (returns the input as-is) whenever unclaimedRankRewards is empty. Skipped entirely for a
+  // prestige cMoon's own page — claimAchievementReward itself never applies that cross-cMoon
+  // guard there either (see its own isPrestigeCMoonTier check), since re-claiming the same tier's
+  // reward after prestiging is the intended, repeatable payoff of prestiging again, not the
+  // cMoon-hopping exploit that guard exists to close.
+  const annotatedUnclaimedRankRewards = cMoon?.isPrestigeCMoon
+    ? unclaimedRankRewards.map(r => ({ ...r, blockedElsewhere: false }))
+    : await annotateUnclaimableTierClaims(userId, unclaimedRankRewards)
 
   // A captain always displays as "Captain" regardless of their actually-earned rank tier — see
   // displayRankName in server/utils/cmoon.js. sortOrder is left untouched (only the label

@@ -69,7 +69,7 @@
 
 import { randomUUID } from 'crypto'
 import { prisma as db } from '../prisma.js'
-import { getGlobalConfig, getPlayerCombatMaxHp, getPvpCombatMaxHp, isCMoonCaptain, displayRankName } from './cmoon.js'
+import { getGlobalConfig, getPlayerCombatMaxHp, getPvpCombatMaxHp, isCMoonCaptain, resolveCaptainDisplayCMoonId, displayRankName } from './cmoon.js'
 import { grantRewardInTx, enqueueCtoonJobs, processAchievementsForUser } from './achievements.js'
 import { recomputeCMoonPointsForUsers } from '../cron/cmoon-points-aggregate.js'
 import {
@@ -235,6 +235,11 @@ function publicPvpMatchView(match, viewerTeam = null) {
       healAffectsPlayers: match.mapHealAffectsPlayers !== false,
       fogOfWarEnabled: !!match.mapFogOfWarEnabled,
     } : null,
+    // Resolved once at creation (map's own pvpMusicPath, else the site-wide
+    // cMoonPvpDefaultMusicPath, else silence) — see createTournamentMatch's own comment on the
+    // exact order. Null means silent, not an error, same convention as every other optional
+    // cosmetic field here.
+    battleMusicPath: match.battleMusicPath || null,
     participants: Array.from(match.participants.values()).map(p => {
       const hidden = hideOpponentHp && p.team !== viewerTeam
       return {
@@ -387,18 +392,31 @@ async function loadPvpParticipantProfile(userId) {
   // is loaded through — never just hidden from the admin dropdown.
   let specialAttack = pickEffectiveSpecialAttack(user.chosenSpecialAttack, cMoon?.specialAttack)
   if (specialAttack?.pvpEligible === false) specialAttack = null
+  // GlobalGameConfig.cMoonCaptainDisplayHomeTeamEnabled (default on) — see
+  // resolveCaptainDisplayCMoonId's own comment and cmoonRaidSocket.js's loadParticipantProfile,
+  // which applies this identically. Overrides ONLY the identity shown below (team name/color/
+  // avatar/isCaptain) for a captain who's prestiged away from their captained ("home") cMoon;
+  // `rank` and `specialAttack` above stay tied to this participant's REAL current cMoon.
+  const homeCMoonId = await resolveCaptainDisplayCMoonId(userId, user.cMoonId, await getGlobalConfig())
+  const displayCMoon = homeCMoonId
+    ? (await db.cMoon.findUnique({
+        where: { id: homeCMoonId },
+        select: { id: true, name: true, color: true, avatarPath: true, isPrestigeCMoon: true },
+      })) || cMoon
+    : cMoon
+  const effectiveIsCaptain = !!homeCMoonId || isCaptain
   return {
     // Same change cmoonRaidSocket.js's loadParticipantProfile made — see publicPvpMatchView's
     // own comment on why this is shown instead of the cMoon crest.
     avatar: user.avatar || null,
-    cMoonId: cMoon?.id || null,
-    cMoonName: cMoon?.name || null,
-    cMoonColor: cMoon?.color || null,
-    cMoonAvatarPath: cMoon?.avatarPath || null,
-    cMoonIsPrestige: !!cMoon?.isPrestigeCMoon,
+    cMoonId: displayCMoon?.id || null,
+    cMoonName: displayCMoon?.name || null,
+    cMoonColor: displayCMoon?.color || null,
+    cMoonAvatarPath: displayCMoon?.avatarPath || null,
+    cMoonIsPrestige: !!displayCMoon?.isPrestigeCMoon,
     prestigeLevel: user.prestigeLevel || 0,
-    isCaptain,
-    rankName: displayRankName(rank?.name || null, isCaptain),
+    isCaptain: effectiveIsCaptain,
+    rankName: displayRankName(rank?.name || null, effectiveIsCaptain),
     rankTierName: rank?.tier?.name || null,
     rankTierLevel: rank ? rankTierLevel(tiers, rank.tierId) : 0,
     rankTierCount: tiers.length,
@@ -1034,6 +1052,9 @@ export async function restoreCMoonPvpMatches() {
     match.mapHealIntervalRounds ??= 0
     match.mapHealAffectsPlayers ??= true
     match.mapFogOfWarEnabled ??= false
+    // Predates this feature entirely for a match snapshotted before it shipped — silent is the
+    // correct backfill, same as every other optional field here.
+    match.battleMusicPath ??= null
     match.originalInitiatorUserId ??= Array.from(match.participants.values()).find(p => p.isInitiator)?.userId ?? null
     matches.set(matchId, match)
     for (const uid of match.participants.keys()) matchByUser.set(uid, matchId)
@@ -1117,6 +1138,11 @@ export async function createTournamentMatch({ tournamentMatchId, entryA, entryB 
     mapHealIntervalRounds: resolvedMap?.healIntervalRounds || 0,
     mapHealAffectsPlayers: resolvedMap ? !!resolvedMap.healAffectsPlayers : true,
     mapFogOfWarEnabled: !!resolvedMap?.fogOfWarEnabled,
+    // Looping battle music — the resolved map's own pvpMusicPath if it set one, else the
+    // site-wide cMoonPvpDefaultMusicPath, else silence. See CMoonEnemyMap.pvpMusicPath's own
+    // schema comment; mirrors how a raid resolves battleMusicPath from its faction, just with an
+    // extra site-wide fallback step PvP has and raids don't.
+    battleMusicPath: resolvedMap?.pvpMusicPath || config?.cMoonPvpDefaultMusicPath || null,
   }
 
   const memberSlots = []
@@ -1231,6 +1257,8 @@ export function registerCMoonPvp(io, socket, resolveSocketUser) {
         mapHealIntervalRounds: resolvedMap?.healIntervalRounds || 0,
         mapHealAffectsPlayers: resolvedMap ? !!resolvedMap.healAffectsPlayers : true,
         mapFogOfWarEnabled: !!resolvedMap?.fogOfWarEnabled,
+        // See createTournamentMatch's own identical line above for the resolution order.
+        battleMusicPath: resolvedMap?.pvpMusicPath || config?.cMoonPvpDefaultMusicPath || null,
       }
       addParticipant(match, { userId: me.id, username: elig.user.username, team: chosenTeam, isInitiator: true, maxHp: initiatorMaxHp, profile })
       matches.set(matchId, match)

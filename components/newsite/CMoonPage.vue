@@ -12,7 +12,7 @@
     <div v-if="loading" class="cmp-status">Loading…</div>
     <div v-else-if="error" class="cmp-status cmp-status--error">{{ error }}</div>
     <template v-else-if="cmoon">
-      <div class="cmp-masthead-wrap">
+      <div class="cmp-masthead-wrap" :style="prestigeAppearanceStyle">
         <span v-if="cmoon.isPrestigeCMoon" class="cmp-prestige-badge">✦ Prestige cMoon</span>
         <img
           v-if="cmoon.pageBannerImagePath"
@@ -409,6 +409,21 @@
           <span>cMoon Offers</span>
           <span v-if="openUnclaimedOfferCount > 0" class="cmp-offers-badge">{{ openUnclaimedOfferCount }}</span>
         </button>
+
+        <!-- Prestige-rank reward claims (the SECOND, prestige-exclusive ladder — see
+             CMoonPrestigeRankTier's own schema comment) get their own dedicated modal rather than
+             the inline claim cards above, which are the universal ladder's own. Only ever shown
+             on a prestige cMoon's own page, for a current member with at least one pending
+             (reached-but-unclaimed) prestige rank reward. -->
+        <button
+          v-if="pendingPrestigeRankClaims.length"
+          type="button"
+          class="cmp-offers-trigger"
+          @click="showPrestigeRankClaimModal = true"
+        >
+          <span>✦ Prestige Rank Rewards</span>
+          <span class="cmp-offers-badge">{{ pendingPrestigeRankClaims.length }}</span>
+        </button>
       </div>
     </template>
 
@@ -423,6 +438,13 @@
       @close="showOffersModal = false"
       @claim="claimOffer"
     />
+
+    <CMoonPrestigeRankClaimModal
+      v-if="showPrestigeRankClaimModal && pendingPrestigeRankClaims.length"
+      :claims="pendingPrestigeRankClaims"
+      @close="showPrestigeRankClaimModal = false"
+      @claimed="onPrestigeRankClaimed"
+    />
   </div>
 </template>
 
@@ -430,6 +452,7 @@
 import CtoonImage from '@/components/CtoonImage.vue'
 import { computed, reactive, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { cMoonPaletteStyle } from '@/utils/cmoonPalette'
+import { cMoonPrestigeAppearanceStyle } from '@/utils/cmoonPrestigeAppearance'
 import { cmoonJoinEffectDescriptor } from '@/utils/cmoonJoinEffectDescriptor'
 import { useCtoonModal } from '@/composables/useCtoonModal'
 import { useCMoonRewardModal } from '@/composables/useCMoonRewardModal'
@@ -498,6 +521,25 @@ const pendingRankClaims = computed(() => rankProgress.value?.unclaimedRankReward
 const rankClaimChoices = reactive({})
 const rankClaiming = reactive({})
 const rankClaimErrors = reactive({})
+
+// Pending prestige-rank reward claims (the SECOND, prestige-exclusive ladder — see
+// server/api/cmoon/[id]/prestige-rank-claims.get.js) — surfaced through their own dedicated
+// modal (CMoonPrestigeRankClaimModal) rather than the inline cards above.
+const prestigeRankClaims = ref([])
+const pendingPrestigeRankClaims = computed(() => prestigeRankClaims.value || [])
+const showPrestigeRankClaimModal = ref(false)
+async function loadPrestigeRankClaims(id) {
+  if (!id) { prestigeRankClaims.value = []; return }
+  try {
+    const res = await $fetch(`/api/cmoon/${encodeURIComponent(id)}/prestige-rank-claims`)
+    prestigeRankClaims.value = res.claims || []
+  } catch {
+    prestigeRankClaims.value = []
+  }
+}
+function onPrestigeRankClaimed({ tierId }) {
+  prestigeRankClaims.value = prestigeRankClaims.value.filter(c => c.tierId !== tierId)
+}
 
 const leaderboardView = ref('points')
 const leaderboardRows = computed(() => {
@@ -629,6 +671,11 @@ const paletteStyle = computed(() => cmoon.value ? cMoonPaletteStyle({
   textColor: cmoon.value.textColor,
   cardBgColor: cmoon.value.cardBgColor,
 }) : {})
+
+// Admin-editable "epic" prestige-cMoon look (Manage cMoons > cMoon Prestige) — see
+// resolveCMoonPrestigeAppearance in server/utils/cmoon.js. Only populated by the API when
+// cmoon.isPrestigeCMoon, so this harmlessly resolves to the hardcoded CSS fallbacks otherwise.
+const prestigeAppearanceStyle = computed(() => cMoonPrestigeAppearanceStyle(cmoon.value?.cMoonPrestigeAppearance))
 
 // Older rows saved before pageBannerWidth/Height existed (every banner force-cropped to a fixed
 // 1200x100 back then) have no stored dimensions — fall back to that legacy ratio for them only.
@@ -869,7 +916,7 @@ async function load(id) {
   contributeOpen.value = false
   try {
     cmoon.value = await $fetch(`/api/cmoon/${encodeURIComponent(id)}`)
-    await Promise.all([loadOffers(id), loadButtonPills(id), loadAffinity(id), loadRankProgress(id)])
+    await Promise.all([loadOffers(id), loadButtonPills(id), loadAffinity(id), loadRankProgress(id), loadPrestigeRankClaims(id)])
   } catch (err) {
     cmoon.value = null
     error.value = err?.data?.statusMessage || 'Failed to load this cMoon.'
@@ -944,7 +991,10 @@ watch(() => route.params.id, (id) => load(id), { immediate: true })
 let rankPollHandle = null
 onMounted(() => {
   rankPollHandle = setInterval(() => {
-    if (cmoon.value?.id && !loading.value) loadRankProgress(cmoon.value.id)
+    if (cmoon.value?.id && !loading.value) {
+      loadRankProgress(cmoon.value.id)
+      loadPrestigeRankClaims(cmoon.value.id)
+    }
   }, 30000)
 })
 onBeforeUnmount(() => {
@@ -1016,10 +1066,10 @@ onBeforeUnmount(() => {
   font-weight: 800;
   white-space: nowrap;
   color: #fff;
-  background: linear-gradient(90deg, #ff5ec0, #ffd75e, #4fd6ff, #8a5cf6, #ff5ec0);
+  background: linear-gradient(90deg, var(--cmoon-prestige-colors, #ff5ec0, #ffd75e, #4fd6ff, #8a5cf6, #ff5ec0));
   background-size: 300% 100%;
   animation: cmp-prestige-shimmer 3s linear infinite;
-  box-shadow: 0 0 14px rgba(138, 92, 246, 0.6);
+  box-shadow: 0 0 14px var(--cmoon-prestige-shadow, rgba(138, 92, 246, 0.6));
 }
 @keyframes cmp-prestige-shimmer {
   0% { background-position: 0% 50%; }
