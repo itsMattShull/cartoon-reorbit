@@ -24,6 +24,15 @@ export async function boot() {
   process.env.DATABASE_URL = DB_URL
   process.env.MINT_QUEUE_KEY ||= `ownershipTest-${randomUUID().slice(0, 8)}`
   delete process.env.BOT_TOKEN // handlers DM Discord when this is set
+  // server/prisma.js's pg pool defaults to 20, sized for one long-lived server process. Each
+  // *.db.test.js file disconnects this same shared client in its own after() (so the next file
+  // starts clean), which forces every file's first several queries to open a fresh connection
+  // at once. A concurrency test (several requests racing on one row) spends part of its own
+  // 5s interactive-transaction budget waiting on that connection churn — fine alone, but with
+  // enough db test files sharing one long `node --test` run, the accumulated server-side load
+  // stretches that wait enough to blow the budget. A bigger pool removes the wait instead of
+  // the race it was timing.
+  process.env.PRISMA_POOL_SIZE ||= '50'
   register('./aliasLoader.mjs', import.meta.url)
 
   const { prisma } = await import('../../server/prisma.js')
