@@ -13,7 +13,7 @@ export default defineEventHandler(async (event) => {
 
   return {
     messages: messages.map(m => ({
-      id: m.id, text: m.text, sortOrder: m.sortOrder,
+      id: m.id, text: m.text, sortOrder: m.sortOrder, captainOnly: m.captainOnly,
       cMoonIds: m.assignedCMoons.map(a => a.cMoonId),
     })),
   }

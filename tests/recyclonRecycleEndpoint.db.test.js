@@ -191,6 +191,61 @@ run('a donation-milestone reward fires only on its own threshold multiples, not 
   }
 })
 
+run('recyclonCMoonPointsCountTowardPrestige off blocks CMOON_POINTS rewards entirely for a recycler currently in a Prestige cMoon', async () => {
+  const prestigeCMoon = await prisma.cMoon.create({
+    data: { name: `Prestige cMoon ${Math.random().toString(36).slice(2, 8)}`, color: '#336699', isPrestigeCMoon: true }
+  })
+  const reward = await prisma.reOrbitRecyclonDonationReward.create({ data: { threshold: 1, rewardType: 'CMOON_POINTS', amount: 25 } })
+  await prisma.reOrbitRecyclonConfig.upsert({
+    where: { id: 'singleton' },
+    create: { id: 'singleton', perDonationRewardType: 'CMOON_POINTS', perDonationRewardAmount: 10, recyclonCMoonPointsCountTowardPrestige: false },
+    update: { perDonationRewardType: 'CMOON_POINTS', perDonationRewardAmount: 10, recyclonCMoonPointsCountTowardPrestige: false }
+  })
+  try {
+    const recycler = await mkUser(prisma)
+    await prisma.user.update({ where: { id: recycler.id }, data: { cMoonId: prestigeCMoon.id } })
+    const ctoon = await mkEligibleCtoon()
+    const uc = await mkUserCtoon(prisma, recycler.id, ctoon.id)
+
+    const res = await api.call('post', '/api/czone/recyclon/recycle', { userId: recycler.id, body: { userCtoonId: uc.id } })
+    assert.equal(res.status, 200)
+    // Neither the per-donation reward nor the threshold-1 milestone reward granted anything —
+    // both are CMOON_POINTS and the recycler is in a Prestige cMoon with the toggle off.
+    assert.equal(res.body.perDonationReward, null)
+    assert.equal(res.body.milestoneCount, 1, 'the milestone still fires/claims — only its CMOON_POINTS payout is withheld')
+
+    const scoreLogs = await prisma.cMoonScoreLog.findMany({ where: { userId: recycler.id } })
+    assert.deepEqual(scoreLogs, [], 'no CMoonScoreLog row at all — neither the per-donation nor the milestone reward may grant cMoon points here')
+  } finally {
+    await prisma.reOrbitRecyclonDonationReward.delete({ where: { id: reward.id } })
+    await prisma.reOrbitRecyclonConfig.update({ where: { id: 'singleton' }, data: { perDonationRewardType: 'NONE', perDonationRewardAmount: null, recyclonCMoonPointsCountTowardPrestige: true } })
+  }
+})
+
+run('recyclonCMoonPointsCountTowardPrestige off does NOT block CMOON_POINTS rewards for a recycler in an ordinary (non-prestige) cMoon', async () => {
+  const cmoon = await prisma.cMoon.create({ data: { name: `Ordinary cMoon ${Math.random().toString(36).slice(2, 8)}`, color: '#336699' } })
+  await prisma.reOrbitRecyclonConfig.upsert({
+    where: { id: 'singleton' },
+    create: { id: 'singleton', perDonationRewardType: 'CMOON_POINTS', perDonationRewardAmount: 10, recyclonCMoonPointsCountTowardPrestige: false },
+    update: { perDonationRewardType: 'CMOON_POINTS', perDonationRewardAmount: 10, recyclonCMoonPointsCountTowardPrestige: false }
+  })
+  try {
+    const recycler = await mkUser(prisma)
+    await prisma.user.update({ where: { id: recycler.id }, data: { cMoonId: cmoon.id } })
+    const ctoon = await mkEligibleCtoon()
+    const uc = await mkUserCtoon(prisma, recycler.id, ctoon.id)
+
+    const res = await api.call('post', '/api/czone/recyclon/recycle', { userId: recycler.id, body: { userCtoonId: uc.id } })
+    assert.equal(res.status, 200)
+    assert.deepEqual(res.body.perDonationReward, { type: 'CMOON_POINTS', amount: 10 })
+
+    const scoreLog = await prisma.cMoonScoreLog.findFirst({ where: { userId: recycler.id, category: 'RECYCLON_RECYCLE' } })
+    assert.ok(scoreLog, 'an ordinary cMoon is unaffected by this toggle — only Prestige cMoon membership gates it')
+  } finally {
+    await prisma.reOrbitRecyclonConfig.update({ where: { id: 'singleton' }, data: { perDonationRewardType: 'NONE', perDonationRewardAmount: null, recyclonCMoonPointsCountTowardPrestige: true } })
+  }
+})
+
 run('a CMOON_POINTS-only milestone still writes its claim row (nothing lands in the grantRewardInTx bundle)', async () => {
   const cmoon = await prisma.cMoon.create({ data: { name: `Recycle cMoon ${Math.random().toString(36).slice(2, 8)}`, color: '#336699' } })
   const reward = await prisma.reOrbitRecyclonDonationReward.create({ data: { threshold: 1, rewardType: 'CMOON_POINTS', amount: 25 } })

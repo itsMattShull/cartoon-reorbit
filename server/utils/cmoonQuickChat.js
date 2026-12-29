@@ -33,6 +33,9 @@ export function parseQuickChatMessageBody(body, existing) {
   const sortOrder = body?.sortOrder === undefined
     ? (existing ? existing.sortOrder : 0)
     : toNumber(body.sortOrder)
+  const captainOnly = body?.captainOnly === undefined
+    ? (existing ? !!existing.captainOnly : false)
+    : !!body.captainOnly
 
   if (!isValidQuickChatText(text)) {
     return { ok: false, message: `Text is required (max ${QUICK_CHAT_TEXT_MAX_LENGTH} characters)` }
@@ -41,7 +44,7 @@ export function parseQuickChatMessageBody(body, existing) {
     return { ok: false, message: `Sort order must be a whole number between ${SORT_ORDER_MIN} and ${SORT_ORDER_MAX}` }
   }
 
-  return { ok: true, data: { text, sortOrder } }
+  return { ok: true, data: { text, sortOrder, captainOnly } }
 }
 
 // Max cMoons a single quick-chat message can be restricted to — generous (there are far fewer

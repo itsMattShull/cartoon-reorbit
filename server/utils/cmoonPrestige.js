@@ -39,12 +39,19 @@ const RECYCLON_CMOON_SCORE_CATEGORIES = ['RECYCLON_RECYCLE', 'RECYCLON_DONATION_
 
 // User.cMoonPoints (the field both the rank ladder AND prestige eligibility read) is a flat,
 // unconditional sum of every CMoonScoreLog row for the player's current cMoon tenure — see
-// server/cron/cmoon-points-aggregate.js's own SQL. There is no per-category split there, so when
-// an admin turns ReOrbitRecyclonConfig.recyclonCMoonPointsCountTowardPrestige off, this computes
-// a SEPARATE "prestige-eligible" total by subtracting the player's own Recyclon-sourced points
-// back out — cMoonPoints itself (and the normal rank ladder/score display it drives) is never
-// touched, only what the prestige threshold check compares against.
+// server/cron/cmoon-points-aggregate.js's own SQL. recycle.post.js itself already refuses to
+// grant a Prestige cMoon member any Recyclon cMoon points at all while
+// ReOrbitRecyclonConfig.recyclonCMoonPointsCountTowardPrestige is off — this is the backstop for
+// points a player already earned before the toggle flipped off mid-tenure (or before this guard
+// existed at all), so this computes a SEPARATE "prestige-eligible" total by subtracting those
+// Recyclon-sourced points back out — cMoonPoints itself (and the normal rank ladder/score display
+// it drives) is never touched, only what the prestige threshold check compares against. Only ever
+// applies to a player CURRENTLY standing in a Prestige cMoon — same scope as the write-side guard
+// — a player in an ordinary cMoon always has Recyclon points count fully toward their first
+// prestige, regardless of this toggle.
 async function getPrestigeEligiblePoints(user) {
+  if (!user.cMoon?.isPrestigeCMoon) return user.cMoonPoints
+
   const config = await prisma.reOrbitRecyclonConfig.findUnique({
     where: { id: 'singleton' },
     select: { recyclonCMoonPointsCountTowardPrestige: true }
@@ -88,6 +95,9 @@ export async function getPrestigeStatus(userId) {
       // cMoon (currentCMoonPrestigeRankId is reset to null on every cMoon move — see
       // reassignUserCMoon).
       currentCMoonPrestigeRank: { select: { tier: { select: { name: true } } } },
+      // Scopes getPrestigeEligiblePoints' Recyclon subtraction to players currently IN a Prestige
+      // cMoon — see that function's own comment.
+      cMoon: { select: { isPrestigeCMoon: true } },
     },
   })
   if (!user) throw new CMoonPrestigeError(CMOON_PRESTIGE_ERRORS.NOT_FOUND)
@@ -154,7 +164,10 @@ export async function prestigeUser(userId, newCMoonId) {
 
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { id: true, cMoonId: true, cMoonPoints: true, cMoonSelectedAt: true, prestigeLevel: true },
+    select: {
+      id: true, cMoonId: true, cMoonPoints: true, cMoonSelectedAt: true, prestigeLevel: true,
+      cMoon: { select: { isPrestigeCMoon: true } },
+    },
   })
   if (!user) throw new CMoonPrestigeError(CMOON_PRESTIGE_ERRORS.NOT_FOUND)
   if (!user.cMoonId) throw new CMoonPrestigeError(CMOON_PRESTIGE_ERRORS.NO_CMOON)

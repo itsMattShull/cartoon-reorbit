@@ -8689,6 +8689,15 @@ model CMoonQuickChatMessage {
   id        String   @id @default(uuid())
   text      String
   sortOrder Int      @default(0)
+  // When true, a player may only send this line while they are a CURRENT CMoonCaptain of the
+  // cMoon they're representing in the raid (see participantCMoonId in cmoonEnemyRaid.js) — an
+  // ADDITIONAL gate on top of assignedCMoons below, not a replacement for it: with no cMoons
+  // assigned, any captain of any cMoon qualifies; with specific cMoons assigned, the player must
+  // be captain of one of THOSE. Enforced both in the player-facing list
+  // (server/api/cmoon/quick-chat-messages.get.js) and, authoritatively, in
+  // cmoonRaidSocket.js's own quickChat handler — same "never trust the client" stance that
+  // handler's assignedCMoons check already documents.
+  captainOnly Boolean  @default(false)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

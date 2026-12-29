@@ -173,6 +173,98 @@ run('POST with cMoonIds restricts a message; empty/omitted stays unrestricted', 
   }
 })
 
+run('POST/PUT persist captainOnly; admin GET reflects it', async () => {
+  const admin = await mkAdmin(prisma)
+  const created = await api.call('post', '/api/admin/cmoon-quick-chat-messages', { userId: admin.id, body: { text: 'Fall back!', captainOnly: true } })
+  assert.equal(created.status, 200)
+
+  try {
+    let list = await api.call('get', '/api/admin/cmoon-quick-chat-messages', { userId: admin.id })
+    let row = list.body.messages.find(m => m.id === created.body.id)
+    assert.equal(row.captainOnly, true)
+
+    const updated = await api.call('put', `/api/admin/cmoon-quick-chat-messages/${created.body.id}`, { userId: admin.id, body: { captainOnly: false } })
+    assert.equal(updated.status, 200)
+    list = await api.call('get', '/api/admin/cmoon-quick-chat-messages', { userId: admin.id })
+    row = list.body.messages.find(m => m.id === created.body.id)
+    assert.equal(row.captainOnly, false)
+    assert.equal(row.text, 'Fall back!', 'omitting text on a captainOnly-only edit must not clear it')
+  } finally {
+    await deleteMessage(admin.id, created.body.id)
+  }
+})
+
+run('player GET: a captainOnly message is hidden from a non-captain and shown to a captain of an assigned cMoon', async () => {
+  const admin = await mkAdmin(prisma)
+  const t = Math.random().toString(36).slice(2, 8)
+  const cmoonA = await prisma.cMoon.create({ data: { name: `QC Captain A ${t}`, color: '#555555' } })
+  const cmoonB = await prisma.cMoon.create({ data: { name: `QC Captain B ${t}`, color: '#666666' } })
+
+  const created = await api.call('post', '/api/admin/cmoon-quick-chat-messages', {
+    userId: admin.id, body: { text: 'Focus the boss!', captainOnly: true, cMoonIds: [cmoonA.id] },
+  })
+  assert.equal(created.status, 200)
+
+  try {
+    const captainOfA = await mkUser(prisma)
+    await prisma.user.update({ where: { id: captainOfA.id }, data: { cMoonId: cmoonA.id } })
+    await prisma.cMoonCaptain.create({ data: { cMoonId: cmoonA.id, userId: captainOfA.id } })
+
+    const memberOfA = await mkUser(prisma)
+    await prisma.user.update({ where: { id: memberOfA.id }, data: { cMoonId: cmoonA.id } })
+
+    const captainOfB = await mkUser(prisma)
+    await prisma.user.update({ where: { id: captainOfB.id }, data: { cMoonId: cmoonB.id } })
+    await prisma.cMoonCaptain.create({ data: { cMoonId: cmoonB.id, userId: captainOfB.id } })
+
+    const listForCaptainA = await api.call('get', '/api/cmoon/quick-chat-messages', { userId: captainOfA.id })
+    assert.ok(listForCaptainA.body.messages.some(m => m.id === created.body.id), 'a captain of the assigned cMoon must see it')
+
+    const listForMemberA = await api.call('get', '/api/cmoon/quick-chat-messages', { userId: memberOfA.id })
+    assert.ok(!listForMemberA.body.messages.some(m => m.id === created.body.id), 'a non-captain member of the assigned cMoon must NOT see it')
+
+    const listForCaptainB = await api.call('get', '/api/cmoon/quick-chat-messages', { userId: captainOfB.id })
+    assert.ok(!listForCaptainB.body.messages.some(m => m.id === created.body.id), 'a captain of a DIFFERENT, unassigned cMoon must NOT see it')
+  } finally {
+    await deleteMessage(admin.id, created.body.id)
+    await prisma.cMoon.deleteMany({ where: { id: { in: [cmoonA.id, cmoonB.id] } } })
+  }
+})
+
+run('player GET: an unrestricted captainOnly message is available to a captain of ANY cMoon, hidden from a non-captain', async () => {
+  const admin = await mkAdmin(prisma)
+  const t = Math.random().toString(36).slice(2, 8)
+  const cmoon = await prisma.cMoon.create({ data: { name: `QC Captain Any ${t}`, color: '#777777' } })
+
+  const created = await api.call('post', '/api/admin/cmoon-quick-chat-messages', {
+    userId: admin.id, body: { text: 'Hold the line!', captainOnly: true },
+  })
+  assert.equal(created.status, 200)
+
+  try {
+    const captain = await mkUser(prisma)
+    await prisma.user.update({ where: { id: captain.id }, data: { cMoonId: cmoon.id } })
+    await prisma.cMoonCaptain.create({ data: { cMoonId: cmoon.id, userId: captain.id } })
+
+    const member = await mkUser(prisma)
+    await prisma.user.update({ where: { id: member.id }, data: { cMoonId: cmoon.id } })
+
+    const noTeam = await mkUser(prisma)
+
+    const listForCaptain = await api.call('get', '/api/cmoon/quick-chat-messages', { userId: captain.id })
+    assert.ok(listForCaptain.body.messages.some(m => m.id === created.body.id))
+
+    const listForMember = await api.call('get', '/api/cmoon/quick-chat-messages', { userId: member.id })
+    assert.ok(!listForMember.body.messages.some(m => m.id === created.body.id))
+
+    const listForNoTeam = await api.call('get', '/api/cmoon/quick-chat-messages', { userId: noTeam.id })
+    assert.ok(!listForNoTeam.body.messages.some(m => m.id === created.body.id))
+  } finally {
+    await deleteMessage(admin.id, created.body.id)
+    await prisma.cMoon.delete({ where: { id: cmoon.id } })
+  }
+})
+
 run('PUT replaces cMoonIds when provided, leaves assignment alone when omitted', async () => {
   const admin = await mkAdmin(prisma)
   const t = Math.random().toString(36).slice(2, 8)
