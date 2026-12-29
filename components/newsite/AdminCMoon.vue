@@ -1006,6 +1006,24 @@
           </div>
           <p v-if="prestigeAppearanceError" class="text-[11px] text-red-600 mt-1">{{ prestigeAppearanceError }}</p>
         </div>
+
+        <div class="border-t pt-3 mt-3">
+          <label class="flex items-center gap-2">
+            <input type="checkbox" v-model="captainDisplayHomeTeamEnabled" :disabled="captainDisplayHomeTeamSaving" @change="toggleCaptainDisplayHomeTeam" />
+            <span class="font-medium">Display captains with their cMoon rather than prestige</span>
+          </label>
+          <p class="text-[11px] text-gray-600 mt-1">
+            On by default. A captain who prestiges away from their captained cMoon keeps
+            captaining it — this is what shows them that way on their cZone, in cMoon Enemy Raids,
+            and in cMoon PvP: their captained team's name/color/avatar and the "Captain" label,
+            instead of the prestige cMoon they actually belong to now. Never changes the
+            captained cMoon's own page (it already always lists them as Captain), and never
+            changes any actual game mechanic — scoring, HP, and which cMoon a raid/PvP reward
+            credits all stay tied to their real current cMoon regardless of this toggle. Turning
+            it off reverts every one of those displays to the captain's real current cMoon.
+          </p>
+          <p v-if="captainDisplayHomeTeamError" class="text-[11px] text-red-600 mt-1">{{ captainDisplayHomeTeamError }}</p>
+        </div>
       </div>
 
       <!-- Rank Ladder: ONE shared list of ranks — same name, order, and point threshold in
@@ -3085,6 +3103,26 @@ async function savePrestigeAppearance() {
   }
 }
 
+// ── "Display captains with their cMoon rather than prestige" — see
+// GlobalGameConfig.cMoonCaptainDisplayHomeTeamEnabled's own schema comment and
+// resolveCaptainDisplayCMoonId in server/utils/cmoon.js.
+const captainDisplayHomeTeamEnabled = ref(true)
+const captainDisplayHomeTeamSaving = ref(false)
+const captainDisplayHomeTeamError = ref('')
+async function toggleCaptainDisplayHomeTeam() {
+  const next = captainDisplayHomeTeamEnabled.value
+  captainDisplayHomeTeamSaving.value = true
+  captainDisplayHomeTeamError.value = ''
+  try {
+    await $fetch('/api/admin/cmoon-settings', { method: 'POST', body: { cMoonCaptainDisplayHomeTeamEnabled: next } })
+  } catch (e) {
+    captainDisplayHomeTeamEnabled.value = !next
+    captainDisplayHomeTeamError.value = e?.data?.statusMessage || 'Failed to update captain display setting'
+  } finally {
+    captainDisplayHomeTeamSaving.value = false
+  }
+}
+
 function startAddPrestigeLevel() {
   const nextLevel = prestigeLevels.value.length
     ? Math.max(...prestigeLevels.value.map(l => l.level)) + 1
@@ -3493,6 +3531,7 @@ async function load() {
     optOutCooldownDays.value = Number.isInteger(data.cMoonOptOutCooldownDays) ? data.cMoonOptOutCooldownDays : 14
     prestigeEnabled.value = !!data.cMoonPrestigeEnabled
     setPrestigeAppearanceForm(data.cMoonPrestigeAppearance)
+    captainDisplayHomeTeamEnabled.value = data.cMoonCaptainDisplayHomeTeamEnabled !== false
     enemyBattlesEnabled.value = !!data.cMoonEnemyBattlesEnabled
     battlePopupChancePercent.value = Number.isInteger(data.cMoonBattlePopupChancePercent) ? data.cMoonBattlePopupChancePercent : 3
     battlePopupCooldownMinutes.value = Number.isInteger(data.cMoonBattlePopupCooldownMinutes) ? data.cMoonBattlePopupCooldownMinutes : 20

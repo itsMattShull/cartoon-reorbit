@@ -3,7 +3,7 @@
 import { defineEventHandler, createError } from 'h3'
 
 import { prisma } from '@/server/prisma'
-import { getGlobalConfig, isCMoonCaptain, displayRankName } from '@/server/utils/cmoon'
+import { getGlobalConfig, isCMoonCaptain, resolveCaptainDisplayCMoonId, displayRankName } from '@/server/utils/cmoon'
 import { resolveBorderStyle, resolveGlowStyle } from '@/server/utils/czoneEffect'
 import { ogGtoonDisplay } from '~/server/utils/ogGtoonDisplay'
 import { getOfficialUsername } from '@/server/utils/systemAccounts'
@@ -375,9 +375,26 @@ export default defineEventHandler(async (event) => {
   // A captain always displays as "Captain" regardless of their actually-earned rank tier — see
   // displayRankName in server/utils/cmoon.js. Only worth the extra lookup when there's a cMoon
   // rank name to potentially override in the first place.
-  const isCaptain = (cMoonEnabled && user.cMoon)
-    ? await isCMoonCaptain(user.cMoonId, user.id)
-    : false
+  //
+  // GlobalGameConfig.cMoonCaptainDisplayHomeTeamEnabled (default on) — see
+  // resolveCaptainDisplayCMoonId's own comment: a captain who's prestiged away from their
+  // captained cMoon shows THAT team here (name/color/avatar + "Captain"), not the prestige cMoon
+  // they actually belong to now. Falls through to the ordinary per-current-cMoon check whenever
+  // there's no override (toggle off, or just an ordinary captain of their own current team).
+  let isCaptain = false
+  let displayCMoon = (cMoonEnabled && user.cMoon) || null
+  if (cMoonEnabled && user.cMoon) {
+    const homeCMoonId = await resolveCaptainDisplayCMoonId(user.id, user.cMoonId, cMoonConfig)
+    if (homeCMoonId) {
+      isCaptain = true
+      displayCMoon = await prisma.cMoon.findUnique({
+        where: { id: homeCMoonId },
+        select: { id: true, name: true, color: true, avatarPath: true, pageBannerImagePath: true },
+      }) || user.cMoon
+    } else {
+      isCaptain = await isCMoonCaptain(user.cMoonId, user.id)
+    }
+  }
 
   // 7) Return the payload containing owner info and the 3-zone array
   return {
@@ -397,8 +414,8 @@ export default defineEventHandler(async (event) => {
     isFavorited,
     favoriteCount,
     lastActivity: user.lastActivity ?? null,
-    cMoon: (cMoonEnabled && user.cMoon) || null,
-    cMoonRankName: (cMoonEnabled && user.cMoon) ? displayRankName(user.currentCMoonRank?.name, isCaptain) : null,
+    cMoon: displayCMoon,
+    cMoonRankName: displayCMoon ? displayRankName(user.currentCMoonRank?.name, isCaptain) : null,
     // Permanent personal achievement, independent of cMoonEnabled/membership — same "survives
     // leaving the cMoon that granted it" stance as the border/glow cosmetics below.
     prestigeLevel: user.prestigeLevel || 0,

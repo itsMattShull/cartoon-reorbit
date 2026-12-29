@@ -56,7 +56,7 @@ export default defineEventHandler(async (event) => {
         cMoonRaidSoloRewardMultiplierPercent: true,
         cMoonEnemyBattleDefaultHp: true,
         cMoonEnemyBattleStartingStamina: true, cMoonEnemyBattleBlockCounterDamage: true,
-        cMoonEnemyHigherTierFirst: true, cMoonCaptainBoostEnabled: true,
+        cMoonEnemyHigherTierFirst: true, cMoonCaptainBoostEnabled: true, cMoonCaptainDisplayHomeTeamEnabled: true,
         cMoonRaidSoloQueueEnabled: true, cMoonRaidPrivateLobbiesEnabled: true,
         cMoonRaidRejoinCooldownEnabled: true, cMoonRaidRejoinCooldownSeconds: true,
         cMoonRaidAfkKickPenaltyEnabled: true, cMoonRaidAfkKickPenaltySeconds: true,
@@ -95,6 +95,7 @@ export default defineEventHandler(async (event) => {
     cMoonEnemyBattleBlockCounterDamage: config?.cMoonEnemyBattleBlockCounterDamage ?? 1,
     cMoonEnemyHigherTierFirst: !!config?.cMoonEnemyHigherTierFirst,
     cMoonCaptainBoostEnabled: !!config?.cMoonCaptainBoostEnabled,
+    cMoonCaptainDisplayHomeTeamEnabled: config?.cMoonCaptainDisplayHomeTeamEnabled !== false,
     // Both default true (the existing behavior) — !== false so a row that somehow lacks the
     // column still reads as enabled, same defensive style as resolveScoringConfig's own
     // top10PointsBoardEnabled/top10CtoonsBoardEnabled checks.

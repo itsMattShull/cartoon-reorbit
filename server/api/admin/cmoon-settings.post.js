@@ -250,6 +250,14 @@ export default defineEventHandler(async (event) => {
     data.cMoonCaptainBoostEnabled = !!body.cMoonCaptainBoostEnabled
   }
 
+  // "Display captains with their cMoon rather than prestige" — see
+  // GlobalGameConfig.cMoonCaptainDisplayHomeTeamEnabled's own schema comment and
+  // resolveCaptainDisplayCMoonId in server/utils/cmoon.js, the single resolver every reader
+  // (cZone, raid/PvP participant profiles) calls.
+  if (body?.cMoonCaptainDisplayHomeTeamEnabled !== undefined) {
+    data.cMoonCaptainDisplayHomeTeamEnabled = !!body.cMoonCaptainDisplayHomeTeamEnabled
+  }
+
   // Solo raid queueing / private raid lobbies — see GlobalGameConfig.cMoonRaidSoloQueueEnabled/
   // cMoonRaidPrivateLobbiesEnabled's own schema comments. Snapshotted onto each raid at creation
   // (cmoonraid:start) same as every other raid-wide toggle, so flipping either here never
@@ -475,6 +483,7 @@ export default defineEventHandler(async (event) => {
       cMoonEnemyBattleBlockCounterDamage: existing?.cMoonEnemyBattleBlockCounterDamage,
       cMoonEnemyHigherTierFirst: existing?.cMoonEnemyHigherTierFirst,
       cMoonCaptainBoostEnabled: existing?.cMoonCaptainBoostEnabled,
+      cMoonCaptainDisplayHomeTeamEnabled: existing?.cMoonCaptainDisplayHomeTeamEnabled,
       cMoonRaidSoloQueueEnabled: existing?.cMoonRaidSoloQueueEnabled,
       cMoonRaidPrivateLobbiesEnabled: existing?.cMoonRaidPrivateLobbiesEnabled,
       cMoonRaidRejoinCooldownEnabled: existing?.cMoonRaidRejoinCooldownEnabled,
@@ -528,6 +537,7 @@ export default defineEventHandler(async (event) => {
       cMoonEnemyBattleBlockCounterDamage: updated.cMoonEnemyBattleBlockCounterDamage,
       cMoonEnemyHigherTierFirst: updated.cMoonEnemyHigherTierFirst,
       cMoonCaptainBoostEnabled: updated.cMoonCaptainBoostEnabled,
+      cMoonCaptainDisplayHomeTeamEnabled: updated.cMoonCaptainDisplayHomeTeamEnabled,
       cMoonRaidSoloQueueEnabled: updated.cMoonRaidSoloQueueEnabled,
       cMoonRaidPrivateLobbiesEnabled: updated.cMoonRaidPrivateLobbiesEnabled,
       cMoonRaidRejoinCooldownEnabled: updated.cMoonRaidRejoinCooldownEnabled,
@@ -584,6 +594,7 @@ export default defineEventHandler(async (event) => {
     cMoonEnemyBattleBlockCounterDamage: updated.cMoonEnemyBattleBlockCounterDamage,
     cMoonEnemyHigherTierFirst: updated.cMoonEnemyHigherTierFirst,
     cMoonCaptainBoostEnabled: updated.cMoonCaptainBoostEnabled,
+    cMoonCaptainDisplayHomeTeamEnabled: updated.cMoonCaptainDisplayHomeTeamEnabled,
     cMoonRaidSoloQueueEnabled: updated.cMoonRaidSoloQueueEnabled,
     cMoonRaidPrivateLobbiesEnabled: updated.cMoonRaidPrivateLobbiesEnabled,
     cMoonRaidRejoinCooldownEnabled: updated.cMoonRaidRejoinCooldownEnabled,

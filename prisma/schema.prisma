@@ -2583,6 +2583,19 @@ model GlobalGameConfig {
   cMoonPrestigeAccentColor              String? // "#rrggbb" — orbit tile border, ✦ mark, badge glow tint
   cMoonPrestigeGlowBlurPx               Int? // orbit ring's blur radius in px, 0-12
   cMoonPrestigeGlowOpacity              Float? // orbit ring's opacity, 0-1
+  // A captain keeps their CMoonCaptain row for the home cMoon they captained even after
+  // prestiging away from it (reassignUserCMoon's preserveCaptaincy option — see
+  // cmoonPrestige.js's prestigeUser and that function's own comment). This toggle (default ON)
+  // decides whether every PERSONAL display of that captain — cZone, cMoon Enemy Raid and PvP
+  // participant cards — shows them AS their captained ("home") team, with that team's name,
+  // color, avatar, and the "Captain" label, instead of the prestige cMoon they actually now
+  // belong to. See resolveCaptainDisplayCMoonId in server/utils/cmoon.js, the single resolver
+  // every one of those surfaces calls. Never affects the captained cMoon's OWN page (its
+  // captains list/"Top Ranking Members" already shows them regardless, toggle or not — see
+  // server/api/cmoon/[id].get.js's own comment), nor any actual game mechanic (cMoonPoints
+  // crediting, combat HP, which cMoon a raid reward is scored to) — purely who-you-look-like-
+  // you're-captaining, never who you actually, mechanically belong to right now.
+  cMoonCaptainDisplayHomeTeamEnabled     Boolean   @default(true)
   // Weekly cMoon team-leaderboard scoring rules (see server/utils/cmoon.js
   // runDailyCMoonScoring / recordDailyTaskCompletions). Admin-editable via
   // Admin > cMoons > Scoring Rules; changes apply forward-only to future cron

@@ -73,7 +73,7 @@
 
 import { randomUUID } from 'crypto'
 import { prisma as db } from '../prisma.js'
-import { getGlobalConfig, getPlayerCombatMaxHp, isCMoonCaptain, displayRankName, setChosenSpecialAttack } from './cmoon.js'
+import { getGlobalConfig, getPlayerCombatMaxHp, isCMoonCaptain, resolveCaptainDisplayCMoonId, displayRankName, setChosenSpecialAttack } from './cmoon.js'
 import { grantRewardInTx, enqueueCtoonJobs, processAchievementsForUser } from './achievements.js'
 import { recomputeCMoonPointsForUsers } from '../cron/cmoon-points-aggregate.js'
 import { announceCMoonRaidBoss, resolveCMoonRaidDiscordChannelId, sendCMoonTeamUpdate, startThreadFromMessage } from './discord.js'
@@ -659,7 +659,8 @@ async function loadRankTiers() {
 }
 
 async function loadParticipantProfile(userId, cMoonId) {
-  const [cMoon, user, tiers, isCaptain] = await Promise.all([
+  const config = await getGlobalConfig()
+  const [cMoon, user, tiers, isCaptain, homeCMoonId] = await Promise.all([
     db.cMoon.findUnique({
       where: { id: cMoonId },
       select: { id: true, name: true, color: true, avatarPath: true, specialAttack: true, isPrestigeCMoon: true },
@@ -684,6 +685,13 @@ async function loadParticipantProfile(userId, cMoonId) {
     // mid-raid keeps the cosmetic treatment for that raid, same "settings persist independent of
     // live changes" stance the rest of this snapshot already takes (team colors, rank, special).
     isCMoonCaptain(cMoonId, userId),
+    // GlobalGameConfig.cMoonCaptainDisplayHomeTeamEnabled (default on) — see
+    // resolveCaptainDisplayCMoonId's own comment. Non-null only for a captain who's prestiged
+    // away from their captained ("home") cMoon; used below to override ONLY the identity shown
+    // in this returned profile (team name/color/avatar/isCaptain) — never `cMoon` itself above,
+    // so rank-matching and the team's fallback special attack stay correctly tied to this
+    // participant's REAL current cMoon regardless of the toggle.
+    resolveCaptainDisplayCMoonId(userId, cMoonId, config),
   ])
   if (!cMoon) return null
   // A rank belongs to one cMoon; a leftover rank from a team they've since left isn't shown.
@@ -693,6 +701,13 @@ async function loadParticipantProfile(userId, cMoonId) {
   // assigned special, exactly like the solo battle now resolves it (see pickEffectiveSpecialAttack
   // in server/utils/cmoonEnemyBattle.js). Snapshotted once here, same as the rest of this profile.
   const specialAttack = pickEffectiveSpecialAttack(user?.chosenSpecialAttack, cMoon.specialAttack)
+  const displayCMoon = homeCMoonId
+    ? (await db.cMoon.findUnique({
+        where: { id: homeCMoonId },
+        select: { id: true, name: true, color: true, avatarPath: true, isPrestigeCMoon: true },
+      })) || cMoon
+    : cMoon
+  const effectiveIsCaptain = !!homeCMoonId || isCaptain
   // This participant's own effective cMoon Element — their own chosen one if it's still
   // playerChoice-enabled, else none at all (see pickEffectiveElement's own comment on why there
   // is no cMoon-level fallback the way specialAttack has one). Snapshotted once here, same as
@@ -703,21 +718,21 @@ async function loadParticipantProfile(userId, cMoonId) {
     // The player's own avatar — see publicRaidView's own comment on why this is shown instead of
     // the cMoon crest. Snapshotted once here, same stance as every other field in this profile.
     avatar: user?.avatar || null,
-    cMoonId: cMoon.id,
-    cMoonName: cMoon.name,
-    cMoonColor: cMoon.color || null,
-    cMoonAvatarPath: cMoon.avatarPath || null,
+    cMoonId: displayCMoon.id,
+    cMoonName: displayCMoon.name,
+    cMoonColor: displayCMoon.color || null,
+    cMoonAvatarPath: displayCMoon.avatarPath || null,
     // Whether the TEAM they joined as is itself a prestige cMoon, plus their own prestige level —
     // both purely cosmetic (CMoonRaidFighter.vue's holographic shimmer + "Prestige N" badge), same
     // snapshot-once-never-re-read stance as every other field here.
-    cMoonIsPrestige: !!cMoon.isPrestigeCMoon,
+    cMoonIsPrestige: !!displayCMoon.isPrestigeCMoon,
     prestigeLevel: user?.prestigeLevel || 0,
-    isCaptain,
+    isCaptain: effectiveIsCaptain,
     // Overrides the DISPLAYED rank name only, same "Captain" label swap every other surface
     // (cZone, standings, leaderboard) already applies — see displayRankName's own comment.
     // rankTierLevel/rankTierCount below are untouched, so the chevron insignia still reflects
     // their real earned tier underneath the label.
-    rankName: displayRankName(rank?.name || null, isCaptain),
+    rankName: displayRankName(rank?.name || null, effectiveIsCaptain),
     rankTierName: rank?.tier?.name || null,
     rankTierLevel: rank ? rankTierLevel(tiers, rank.tierId) : 0,
     rankTierCount: tiers.length,

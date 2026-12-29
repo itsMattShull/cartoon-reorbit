@@ -69,7 +69,7 @@
 
 import { randomUUID } from 'crypto'
 import { prisma as db } from '../prisma.js'
-import { getGlobalConfig, getPlayerCombatMaxHp, getPvpCombatMaxHp, isCMoonCaptain, displayRankName } from './cmoon.js'
+import { getGlobalConfig, getPlayerCombatMaxHp, getPvpCombatMaxHp, isCMoonCaptain, resolveCaptainDisplayCMoonId, displayRankName } from './cmoon.js'
 import { grantRewardInTx, enqueueCtoonJobs, processAchievementsForUser } from './achievements.js'
 import { recomputeCMoonPointsForUsers } from '../cron/cmoon-points-aggregate.js'
 import {
@@ -392,18 +392,31 @@ async function loadPvpParticipantProfile(userId) {
   // is loaded through — never just hidden from the admin dropdown.
   let specialAttack = pickEffectiveSpecialAttack(user.chosenSpecialAttack, cMoon?.specialAttack)
   if (specialAttack?.pvpEligible === false) specialAttack = null
+  // GlobalGameConfig.cMoonCaptainDisplayHomeTeamEnabled (default on) — see
+  // resolveCaptainDisplayCMoonId's own comment and cmoonRaidSocket.js's loadParticipantProfile,
+  // which applies this identically. Overrides ONLY the identity shown below (team name/color/
+  // avatar/isCaptain) for a captain who's prestiged away from their captained ("home") cMoon;
+  // `rank` and `specialAttack` above stay tied to this participant's REAL current cMoon.
+  const homeCMoonId = await resolveCaptainDisplayCMoonId(userId, user.cMoonId, await getGlobalConfig())
+  const displayCMoon = homeCMoonId
+    ? (await db.cMoon.findUnique({
+        where: { id: homeCMoonId },
+        select: { id: true, name: true, color: true, avatarPath: true, isPrestigeCMoon: true },
+      })) || cMoon
+    : cMoon
+  const effectiveIsCaptain = !!homeCMoonId || isCaptain
   return {
     // Same change cmoonRaidSocket.js's loadParticipantProfile made — see publicPvpMatchView's
     // own comment on why this is shown instead of the cMoon crest.
     avatar: user.avatar || null,
-    cMoonId: cMoon?.id || null,
-    cMoonName: cMoon?.name || null,
-    cMoonColor: cMoon?.color || null,
-    cMoonAvatarPath: cMoon?.avatarPath || null,
-    cMoonIsPrestige: !!cMoon?.isPrestigeCMoon,
+    cMoonId: displayCMoon?.id || null,
+    cMoonName: displayCMoon?.name || null,
+    cMoonColor: displayCMoon?.color || null,
+    cMoonAvatarPath: displayCMoon?.avatarPath || null,
+    cMoonIsPrestige: !!displayCMoon?.isPrestigeCMoon,
     prestigeLevel: user.prestigeLevel || 0,
-    isCaptain,
-    rankName: displayRankName(rank?.name || null, isCaptain),
+    isCaptain: effectiveIsCaptain,
+    rankName: displayRankName(rank?.name || null, effectiveIsCaptain),
     rankTierName: rank?.tier?.name || null,
     rankTierLevel: rank ? rankTierLevel(tiers, rank.tierId) : 0,
     rankTierCount: tiers.length,
