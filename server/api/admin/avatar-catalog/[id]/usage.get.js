@@ -28,7 +28,7 @@ export default defineEventHandler(async (event) => {
     db.cMoonEnemyReward.count({ where: { avatarId: id } }),
     db.cMoonEnemyCaptureReward.count({ where: { avatarId: id } }),
     db.cMoonPvpReward.count({ where: { avatarId: id } }),
-    db.cMoonPrestigeRankTier.count({ where: { avatarId: id } }),
+    db.cMoonPrestigeRankOptionAvatar.count({ where: { avatarId: id } }),
     db.reOrbitRecyclonDonationReward.count({ where: { avatarId: id } }),
     db.rewardAvatar.count({ where: { avatarId: id } })
   ])
