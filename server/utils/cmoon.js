@@ -922,6 +922,12 @@ export function isValidDiscordSnowflake(value) {
   return typeof value === 'string' && DISCORD_SNOWFLAKE_RE.test(value)
 }
 
+// Prestige-cMoon appearance resolution/validation (GlobalGameConfig.cMoonPrestigeGradientColors
+// etc.) lives in its own pure, DB-free module — server/utils/cmoonPrestigeAppearance.js — same
+// "pure logic gets its own testable file" precedent cmoonEnemyMap.js already sets, rather than
+// adding to this already-heavy module (prisma, BullMQ queues, Discord). Import from there
+// directly, not from here.
+
 // Allow-list checked before any value reaches Prisma, matching the isValidHexColor /
 // isValidDiscordSnowflake convention above — an invalid enum value should fail with a clean 400
 // here, not surface as an unhandled Prisma validation error from the write itself. Imported from
@@ -957,6 +963,31 @@ export async function isCMoonCaptain(cMoonId, userId) {
   if (!cMoonId || !userId) return false
   const row = await prisma.cMoonCaptain.findUnique({ where: { cMoonId_userId: { cMoonId, userId } } })
   return !!row
+}
+
+// GlobalGameConfig.cMoonCaptainDisplayHomeTeamEnabled's single resolver — see that field's own
+// schema comment for the full picture. A captain who's prestiged away from their captained
+// ("home") cMoon keeps a CMoonCaptain row there (reassignUserCMoon's preserveCaptaincy), even
+// though their own cMoonId has moved on to a prestige cMoon. When the toggle is on (default),
+// every PERSONAL display of that user — cZone, raid/PvP participant cards — should show them AS
+// their home team, not the prestige one they actually sit in now.
+//
+// Returns the home cMoon's id to display INSTEAD of currentCMoonId, or null when there's
+// nothing to override (toggle off, not a captain anywhere, or already captaining their actual
+// current cMoon — the ordinary, non-prestiged case, left to the caller's own isCMoonCaptain
+// check against currentCMoonId exactly as before). Never more than one row matches in practice —
+// every OTHER cMoon-reassignment path (admin reassignment, an accepted CMoonChangeRequest,
+// Balance Teams, a new captain placement) cleans up a moved captain's old CMoonCaptain row, so a
+// stray non-current row only ever exists via this one preserveCaptaincy path — but findFirst
+// rather than a unique lookup regardless, since the schema's own @@unique is (cMoonId, userId),
+// not userId alone.
+export async function resolveCaptainDisplayCMoonId(userId, currentCMoonId, config) {
+  if (!userId || config?.cMoonCaptainDisplayHomeTeamEnabled === false) return null
+  const row = await prisma.cMoonCaptain.findFirst({
+    where: currentCMoonId ? { userId, cMoonId: { not: currentCMoonId } } : { userId },
+    select: { cMoonId: true },
+  })
+  return row?.cMoonId || null
 }
 
 // GlobalGameConfig is read on the selection page/API on every load; cache briefly

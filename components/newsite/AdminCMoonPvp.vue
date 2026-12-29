@@ -77,6 +77,27 @@
           </div>
         </div>
 
+        <div class="pt-2 border-t">
+          <span class="font-medium text-xs">Default PvP music</span>
+          <p class="text-[11px] text-gray-500 mt-0.5">
+            Site-wide fallback looping battle music for a PvP match — played whenever that match's own
+            resolved map (<strong>Manage cMoon Enemy Maps</strong>) has no PvP music of its own set.
+            Null/not set means silence either way.
+          </p>
+          <div class="flex items-center gap-4 flex-wrap mt-1">
+            <audio v-if="settings.cMoonPvpDefaultMusicPath" :src="settings.cMoonPvpDefaultMusicPath" controls class="h-8" style="max-width: 220px;" />
+            <span v-else class="text-[10px] text-gray-400">No music set</span>
+            <div class="space-y-2 flex-1 min-w-[200px]">
+              <input type="file" accept="audio/mpeg,audio/ogg,audio/wav,.mp3,.ogg,.wav" class="block w-full" @change="uploadDefaultMusic" />
+              <p v-if="defaultMusicError" class="text-red-600">{{ defaultMusicError }}</p>
+              <button
+                v-if="settings.cMoonPvpDefaultMusicPath" type="button" class="text-red-600 hover:underline disabled:opacity-40"
+                :disabled="defaultMusicSaving" @click="removeDefaultMusic"
+              >Remove</button>
+            </div>
+          </div>
+        </div>
+
         <p v-if="settingsError" class="text-red-600">{{ settingsError }}</p>
         <button
           type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
@@ -312,6 +333,7 @@ const emptySettings = () => ({
   cMoonPvpEnabled: false, cMoonPvpMaxTeamSize: 4, cMoonPvpTeammatesOnlyEnabled: false,
   cMoonPvpEqualizeHpEnabled: false, cMoonPvpEqualizeHpAmount: 7, cMoonPvpPointsPerWin: 0,
   cMoonPvpJoinWindowSeconds: 60, cMoonPvpRoundLimit: 300, cMoonPvpPrivateLobbiesEnabled: true,
+  cMoonPvpDefaultMusicPath: '',
 })
 const settings = reactive(emptySettings())
 const savingSettings = ref(false)
@@ -321,12 +343,64 @@ async function saveSettings() {
   settingsError.value = ''
   savingSettings.value = true
   try {
-    const res = await $fetch('/api/admin/cmoon-pvp-settings', { method: 'POST', body: { ...settings } })
+    // cMoonPvpDefaultMusicPath is uploaded/removed through its own endpoint (see
+    // uploadDefaultMusic/removeDefaultMusic below) — never sent through this plain-JSON body,
+    // same split cmoon-settings.post.js/cmoon-settings/capture-music.post.js already use.
+    const { cMoonPvpDefaultMusicPath, ...body } = settings
+    const res = await $fetch('/api/admin/cmoon-pvp-settings', { method: 'POST', body })
     Object.assign(settings, res)
   } catch (e) {
     settingsError.value = e?.data?.statusMessage || 'Failed to save settings'
   } finally {
     savingSettings.value = false
+  }
+}
+
+// ── Default PvP music — uploaded/removed immediately on action, same "no separate Save step"
+// pattern AdminCMoonEnemies.vue's own capture-music control uses.
+const defaultMusicSaving = ref(false)
+const defaultMusicError = ref('')
+
+async function uploadDefaultMusic(ev) {
+  defaultMusicError.value = ''
+  const f = ev.target.files?.[0] || null
+  if (!f) return
+  if (!['audio/mpeg', 'audio/ogg', 'audio/wav'].includes(f.type)) {
+    // A fast client-side hint only — the real check is server-side magic-byte sniffing
+    // (audioUploadValidation.js), since browsers are inconsistent about audio MIME types.
+    defaultMusicError.value = 'MP3, OGG, or WAV only.'
+    ev.target.value = ''
+    return
+  }
+  if (f.size > 3 * 1024 * 1024) {
+    defaultMusicError.value = 'Audio must be 3MB or smaller.'
+    ev.target.value = ''
+    return
+  }
+  defaultMusicSaving.value = true
+  try {
+    const fd = new FormData()
+    fd.append('audio', f)
+    const res = await $fetch('/api/admin/cmoon-pvp-settings/music', { method: 'POST', body: fd })
+    settings.cMoonPvpDefaultMusicPath = res.cMoonPvpDefaultMusicPath || ''
+  } catch (e) {
+    defaultMusicError.value = e?.data?.statusMessage || 'Upload failed.'
+  } finally {
+    defaultMusicSaving.value = false
+    ev.target.value = ''
+  }
+}
+
+async function removeDefaultMusic() {
+  defaultMusicError.value = ''
+  defaultMusicSaving.value = true
+  try {
+    await $fetch('/api/admin/cmoon-pvp-settings/music', { method: 'DELETE' })
+    settings.cMoonPvpDefaultMusicPath = ''
+  } catch (e) {
+    defaultMusicError.value = e?.data?.statusMessage || 'Failed to remove'
+  } finally {
+    defaultMusicSaving.value = false
   }
 }
 

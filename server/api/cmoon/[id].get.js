@@ -14,6 +14,7 @@ import { defineEventHandler, createError, setHeader } from 'h3'
 import { prisma as db } from '@/server/prisma'
 import { EXCLUDED_SYSTEM_USER_ID } from '@/server/utils/economyValuation'
 import { getPollResults, displayRankName, getGlobalConfig } from '@/server/utils/cmoon'
+import { resolveCMoonPrestigeAppearance } from '@/server/utils/cmoonPrestigeAppearance'
 import { isCMoonMember, resolveNominationPollPhase } from '@/server/utils/cmoonPoll'
 import { OG_GTOON_DISPLAY_SELECT } from '~/server/utils/ogGtoonDisplay'
 
@@ -297,6 +298,7 @@ export default defineEventHandler(async (event) => {
     memberCount: cmoon.memberCount,
     teamScore: cmoon.teamScore,
     isPrestigeCMoon: cmoon.isPrestigeCMoon,
+    cMoonPrestigeAppearance: cmoon.isPrestigeCMoon ? resolveCMoonPrestigeAppearance(config) : null,
     rank: rankRows[0].count + 1,
     captains: [...captainUsernames],
     topPointContributors: topPointContributors.map(u => ({ username: u.username, avatar: u.avatar, points: u.points })),

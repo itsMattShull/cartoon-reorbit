@@ -2,6 +2,7 @@
 import { defineEventHandler } from 'h3'
 import { prisma as db } from '@/server/prisma'
 import { requireAdmin } from '@/server/utils/requireAdmin'
+import { resolveCMoonPrestigeAppearance } from '@/server/utils/cmoonPrestigeAppearance'
 
 export default defineEventHandler(async (event) => {
   await requireAdmin(event)
@@ -55,7 +56,7 @@ export default defineEventHandler(async (event) => {
         cMoonRaidSoloRewardMultiplierPercent: true,
         cMoonEnemyBattleDefaultHp: true,
         cMoonEnemyBattleStartingStamina: true, cMoonEnemyBattleBlockCounterDamage: true,
-        cMoonEnemyHigherTierFirst: true, cMoonCaptainBoostEnabled: true,
+        cMoonEnemyHigherTierFirst: true, cMoonCaptainBoostEnabled: true, cMoonCaptainDisplayHomeTeamEnabled: true,
         cMoonRaidSoloQueueEnabled: true, cMoonRaidPrivateLobbiesEnabled: true,
         cMoonRaidRejoinCooldownEnabled: true, cMoonRaidRejoinCooldownSeconds: true,
         cMoonRaidAfkKickPenaltyEnabled: true, cMoonRaidAfkKickPenaltySeconds: true,
@@ -67,6 +68,8 @@ export default defineEventHandler(async (event) => {
         cMoonSeasonMvpRecapEnabled: true,
         cMoonSharedBossDefeatAnnounceEnabled: true,
         cMoonEnemyCaptureMusicPath: true,
+        cMoonPrestigeGradientColors: true, cMoonPrestigeAccentColor: true,
+        cMoonPrestigeGlowBlurPx: true, cMoonPrestigeGlowOpacity: true,
       },
     }),
   ])
@@ -92,6 +95,7 @@ export default defineEventHandler(async (event) => {
     cMoonEnemyBattleBlockCounterDamage: config?.cMoonEnemyBattleBlockCounterDamage ?? 1,
     cMoonEnemyHigherTierFirst: !!config?.cMoonEnemyHigherTierFirst,
     cMoonCaptainBoostEnabled: !!config?.cMoonCaptainBoostEnabled,
+    cMoonCaptainDisplayHomeTeamEnabled: config?.cMoonCaptainDisplayHomeTeamEnabled !== false,
     // Both default true (the existing behavior) — !== false so a row that somehow lacks the
     // column still reads as enabled, same defensive style as resolveScoringConfig's own
     // top10PointsBoardEnabled/top10CtoonsBoardEnabled checks.
@@ -116,6 +120,7 @@ export default defineEventHandler(async (event) => {
     cMoonSeasonMvpRecapEnabled: !!config?.cMoonSeasonMvpRecapEnabled,
     cMoonSharedBossDefeatAnnounceEnabled: !!config?.cMoonSharedBossDefeatAnnounceEnabled,
     cMoonEnemyCaptureMusicPath: config?.cMoonEnemyCaptureMusicPath || null,
+    cMoonPrestigeAppearance: resolveCMoonPrestigeAppearance(config),
     cmoons: cmoons.map(c => ({
       id: c.id,
       name: c.name,

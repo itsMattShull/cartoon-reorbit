@@ -8,7 +8,8 @@
         Animated backgrounds shown during raid battles — NPC cMoon raids and cMoon PvP matches only,
         never solo battles. Each map is off by default; turn it on to let it be rolled by the weighted
         random pool, assign it as a faction's default or a specific raid boss's override in
-        <strong>Manage cMoon Enemies</strong>, or both.
+        <strong>Manage cMoon Enemies</strong>, or both. "Usable in raids"/"Usable in cMoon PvP" below
+        further scope which of those two pools a map's random-pool slot belongs to.
       </p>
 
       <p v-if="loadError" class="text-red-600">{{ loadError }}</p>
@@ -30,6 +31,8 @@
               {{ m.active ? 'Active' : 'Inactive' }}
             </span>
             <span v-if="m.assignedEnemiesOnly" class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 text-[10px] flex-shrink-0">Assigned only</span>
+            <span v-if="m.usableInRaids === false" class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 text-[10px] flex-shrink-0">Not in raids</span>
+            <span v-if="m.usableInPvp === false" class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 text-[10px] flex-shrink-0">Not in PvP</span>
             <span class="text-gray-500 flex-shrink-0">{{ m.factionUsageCount }} faction(s) · {{ m.memberUsageCount }} boss(es)</span>
           </button>
         </div>
@@ -68,6 +71,23 @@
         <p class="text-[11px] text-gray-500">
           "Assigned enemies only" keeps this map OUT of the random pool entirely — it only ever shows up
           when it's a faction's default map or a specific raid boss's override map.
+        </p>
+
+        <div class="flex gap-4 flex-wrap">
+          <label class="flex items-center gap-2">
+            <input type="checkbox" v-model="form.usableInRaids" :disabled="form.isBaseMap" />
+            <span class="text-[11px] font-medium">Usable in raids</span>
+          </label>
+          <label class="flex items-center gap-2">
+            <input type="checkbox" v-model="form.usableInPvp" :disabled="form.isBaseMap" />
+            <span class="text-[11px] font-medium">Usable in cMoon PvP</span>
+          </label>
+        </div>
+        <p class="text-[11px] text-gray-500">
+          Scopes the random pool above to one game mode or the other — an explicit faction default or
+          raid boss override map still works even with "Usable in raids" off, same as "Assigned
+          enemies only"; cMoon PvP has no such assignment, so "Usable in cMoon PvP" is the only thing
+          that can ever keep a map out of it. Both on by default.
         </p>
 
         <div class="flex gap-2 flex-wrap items-end">
@@ -157,6 +177,26 @@
           </p>
         </div>
 
+        <div v-if="selectedId" class="pt-2 border-t">
+          <span class="font-medium text-xs">cMoon PvP music</span>
+          <p class="text-[11px] text-gray-500 mt-0.5">
+            Looping battle music for a PvP match that resolves to THIS map — PvP only, never affects a
+            raid even though the map itself is shared. Falls back to the site-wide default PvP music
+            (Manage cMoon PvP &gt; Settings) when not set here.
+          </p>
+          <div class="flex items-center gap-4 flex-wrap mt-1">
+            <audio v-if="mapMusicPath" :src="mapMusicPath" controls class="h-8" style="max-width: 220px;" />
+            <span v-else class="text-[10px] text-gray-400">No music set</span>
+            <div class="space-y-2 flex-1 min-w-[200px]">
+              <input
+                type="file" accept="audio/mpeg,audio/ogg,audio/wav,.mp3,.ogg,.wav" class="block w-full"
+                :disabled="mapMusicSaving" @change="uploadMapMusic"
+              />
+              <p v-if="mapMusicError" class="text-red-600">{{ mapMusicError }}</p>
+            </div>
+          </div>
+        </div>
+
         <div class="flex gap-2">
           <button
             type="button" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
@@ -188,13 +228,20 @@ const saving = ref(false)
 const deleting = ref(false)
 const formError = ref('')
 
+// cMoon PvP music — uploaded immediately on file pick, same "no separate Save step" pattern
+// AdminCMoonEnemies.vue's own capture-music control uses, rather than the faction music control's
+// two-step pending-file pattern (there's no enclosing modal/form-save step here to piggyback on).
+const mapMusicPath = ref('')
+const mapMusicSaving = ref(false)
+const mapMusicError = ref('')
+
 function emptyForm() {
   return {
     name: '', active: false, isBaseMap: false, backgroundAnimation: 'STATIC_COLOR', backgroundColor: '#000000',
     occurrenceWeight: 50, assignedEnemiesOnly: false, specialThresholdReduction: 0,
     poisonAmount: 0, poisonIntervalRounds: 0, poisonAffectsPlayers: true, poisonAffectsEnemies: true,
     healAmount: 0, healIntervalRounds: 0, healAffectsPlayers: true, healAffectsEnemies: true,
-    fogOfWarEnabled: false,
+    fogOfWarEnabled: false, usableInRaids: true, usableInPvp: true,
   }
 }
 
@@ -212,12 +259,47 @@ function selectMap(m) {
   selectedId.value = m.id
   formError.value = ''
   form.value = { ...emptyForm(), ...m }
+  mapMusicPath.value = m.pvpMusicPath || ''
+  mapMusicError.value = ''
 }
 
 function newMap() {
   selectedId.value = null
   formError.value = ''
   form.value = emptyForm()
+  mapMusicPath.value = ''
+  mapMusicError.value = ''
+}
+
+async function uploadMapMusic(ev) {
+  mapMusicError.value = ''
+  const f = ev.target.files?.[0] || null
+  if (!f || !selectedId.value) return
+  if (!['audio/mpeg', 'audio/ogg', 'audio/wav'].includes(f.type)) {
+    // A fast client-side hint only — the real check is server-side magic-byte sniffing
+    // (audioUploadValidation.js), since browsers are inconsistent about audio MIME types.
+    mapMusicError.value = 'MP3, OGG, or WAV only.'
+    ev.target.value = ''
+    return
+  }
+  if (f.size > 3 * 1024 * 1024) {
+    mapMusicError.value = 'Audio must be 3MB or smaller.'
+    ev.target.value = ''
+    return
+  }
+  mapMusicSaving.value = true
+  try {
+    const fd = new FormData()
+    fd.append('audio', f)
+    const res = await $fetch(`/api/admin/cmoon-enemy-maps/${selectedId.value}/music`, { method: 'POST', body: fd })
+    mapMusicPath.value = res.pvpMusicPath || mapMusicPath.value
+    await loadMaps()
+  } catch (e) {
+    mapMusicError.value = e?.data?.statusMessage || 'Upload failed.'
+  } finally {
+    mapMusicSaving.value = false
+    ev.target.value = ''
+  }
 }
 
 async function saveMap() {

@@ -1,11 +1,12 @@
 // server/api/admin/cmoon-prestige-rank-tiers.post.js — add a rung to the prestige-exclusive rank
-// ladder and mirror it onto every cMoon currently flagged isPrestigeCMoon. See
-// server/utils/cmoonPrestigeRankTiers.js for the provisioning mechanics.
+// ladder (with its reward options) and mirror it onto every cMoon currently flagged
+// isPrestigeCMoon. See server/utils/cmoonPrestigeRankTiers.js for the provisioning mechanics.
 import { defineEventHandler, readBody, createError } from 'h3'
 import { prisma as db } from '@/server/prisma'
 import { logAdminChange } from '@/server/utils/adminChangeLog'
 import { requireAdmin, assertSameOrigin } from '@/server/utils/requireAdmin'
 import { parsePrestigeRankTierBody, provisionTierAcrossPrestigeCMoons } from '@/server/utils/cmoonPrestigeRankTiers'
+import { parsePrestigeRankOptionsBody, validatePrestigeRankRewardBundleRefs } from '@/server/utils/cmoonPrestigeRankRewardBundle'
 
 export default defineEventHandler(async (event) => {
   const me = await requireAdmin(event)
@@ -14,40 +15,40 @@ export default defineEventHandler(async (event) => {
   const body = await readBody(event)
   const parsed = parsePrestigeRankTierBody(body)
   if (parsed.error) throw createError({ statusCode: 400, statusMessage: parsed.error })
-  const { name, sortOrder, pointThreshold, rewardType, ctoonId, avatarId, backgroundId, packId, quantity } = parsed
+  const { name, sortOrder, pointThreshold } = parsed
 
-  if (ctoonId) {
-    const exists = await db.ctoon.count({ where: { id: ctoonId } })
-    if (!exists) throw createError({ statusCode: 400, statusMessage: 'Reward cToon not found' })
-  }
-  if (avatarId) {
-    const exists = await db.avatar.count({ where: { id: avatarId } })
-    if (!exists) throw createError({ statusCode: 400, statusMessage: 'Reward avatar not found' })
-  }
-  if (backgroundId) {
-    const exists = await db.background.count({ where: { id: backgroundId } })
-    if (!exists) throw createError({ statusCode: 400, statusMessage: 'Reward background not found' })
-  }
-  if (packId) {
-    const exists = await db.pack.count({ where: { id: packId } })
-    if (!exists) throw createError({ statusCode: 400, statusMessage: 'Reward pack not found' })
-  }
+  const optionsParsed = parsePrestigeRankOptionsBody(body?.options)
+  if (optionsParsed.error) throw createError({ statusCode: 400, statusMessage: optionsParsed.error })
+  const { options } = optionsParsed
+  await validatePrestigeRankRewardBundleRefs(db, options)
 
-  let created
+  let createdId
   try {
-    created = await db.cMoonPrestigeRankTier.create({
-      data: { name, sortOrder, pointThreshold, rewardType, ctoonId, avatarId, backgroundId, packId, quantity },
+    createdId = await db.$transaction(async (tx) => {
+      const created = await tx.cMoonPrestigeRankTier.create({ data: { name, sortOrder, pointThreshold } })
+      for (const opt of options) {
+        await tx.cMoonPrestigeRankOption.create({
+          data: {
+            tierId: created.id, label: opt.label, points: opt.points, sortOrder: opt.sortOrder,
+            ctoons: { create: opt.ctoons },
+            avatars: { create: opt.avatars },
+            backgrounds: { create: opt.backgrounds },
+            packs: { create: opt.packs },
+          },
+        })
+      }
+      return created.id
     })
   } catch (err) {
     if (err?.code === 'P2002') throw createError({ statusCode: 409, statusMessage: 'Another prestige rank tier already uses that name or order' })
     throw err
   }
 
-  await provisionTierAcrossPrestigeCMoons(created.id)
+  await provisionTierAcrossPrestigeCMoons(createdId)
   await logAdminChange(db, {
-    userId: me.id, area: 'CMoonPrestigeRankTier', key: `create:${created.id}`,
-    prevValue: null, newValue: { name, sortOrder, pointThreshold, rewardType, quantity },
+    userId: me.id, area: 'CMoonPrestigeRankTier', key: `create:${createdId}`,
+    prevValue: null, newValue: { name, sortOrder, pointThreshold, options: options.map(o => ({ label: o.label, points: o.points })) },
   })
 
-  return { id: created.id }
+  return { id: createdId }
 })

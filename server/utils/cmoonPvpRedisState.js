@@ -89,6 +89,9 @@ function serializeMatch(match) {
     mapHealIntervalRounds: match.mapHealIntervalRounds,
     mapHealAffectsPlayers: match.mapHealAffectsPlayers,
     mapFogOfWarEnabled: match.mapFogOfWarEnabled,
+    // Resolved once at creation (see createTournamentMatch's own comment in cmoonPvpSocket.js) —
+    // same missing-field trap as every other snapshot above.
+    battleMusicPath: match.battleMusicPath,
   }
 }
 
