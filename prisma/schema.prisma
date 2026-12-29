@@ -2793,6 +2793,21 @@ model GlobalGameConfig {
   cMoonRaidAfkKickPenaltyEnabled        Boolean   @default(false)
   // 0-10000 seconds; only meaningful while the toggle above is on.
   cMoonRaidAfkKickPenaltySeconds        Int       @default(0)
+  // How many seconds a player gets to choose their move each combat round before the round
+  // resolves without their input — see ROUND_TIMEOUT_SECONDS in server/utils/cmoonEnemyRaid.js,
+  // which this now overrides (that constant is only the hardcoded fallback if this row is ever
+  // unexpectedly missing). 5-120 seconds. Snapshotted onto each raid at creation (raid.roundTimeoutMs
+  // in cmoonRaidSocket.js), same as every other raid-wide toggle; never affects an already-
+  // IN_PROGRESS raid's current round.
+  cMoonRaidRoundTimeoutSeconds          Int       @default(15)
+  // How many CONSECUTIVE rounds of taking no action get a player AFK-kicked out of an
+  // IN_PROGRESS raid — see AFK_KICK_ROUNDS in cmoonRaidSocket.js, which this now overrides (that
+  // constant is only the hardcoded fallback if this row is ever unexpectedly missing). 1-20
+  // rounds. Snapshotted onto each raid at creation (raid.afkKickRounds), same as every other
+  // raid-wide toggle; never affects an already-IN_PROGRESS raid's already-accumulated
+  // consecutiveAfkRounds count or threshold. See cMoonRaidAfkKickPenaltyEnabled/Seconds above for
+  // the separate, optional extra cooldown charged once a player actually gets kicked this way.
+  cMoonRaidAfkKickRounds                Int       @default(4)
   // Every player's starting/max HP for a cMoon Enemy Battle (solo or raid), before any per-rank
   // bonus below — admin-editable here (Manage cMoons) instead of the server/utils/cmoonEnemyBattle.js
   // PLAYER_MAX_HP constant it replaces as the live source of truth; that constant now only serves

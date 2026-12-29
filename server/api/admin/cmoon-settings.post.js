@@ -243,6 +243,26 @@ export default defineEventHandler(async (event) => {
     data.cMoonRaidAfkKickPenaltySeconds = seconds
   }
 
+  // How long a player gets to choose their move each combat round — see
+  // GlobalGameConfig.cMoonRaidRoundTimeoutSeconds' own schema comment. 5-120s.
+  if (body?.cMoonRaidRoundTimeoutSeconds !== undefined) {
+    const seconds = Number(body.cMoonRaidRoundTimeoutSeconds)
+    if (!Number.isInteger(seconds) || seconds < 5 || seconds > 120) {
+      throw createError({ statusCode: 400, statusMessage: 'Raid round timeout must be a whole number of seconds between 5 and 120' })
+    }
+    data.cMoonRaidRoundTimeoutSeconds = seconds
+  }
+
+  // How many consecutive rounds of inaction get a player AFK-kicked from an IN_PROGRESS raid —
+  // see GlobalGameConfig.cMoonRaidAfkKickRounds' own schema comment. 1-20 rounds.
+  if (body?.cMoonRaidAfkKickRounds !== undefined) {
+    const rounds = Number(body.cMoonRaidAfkKickRounds)
+    if (!Number.isInteger(rounds) || rounds < 1 || rounds > 20) {
+      throw createError({ statusCode: 400, statusMessage: 'AFK-kick round threshold must be a whole number between 1 and 20' })
+    }
+    data.cMoonRaidAfkKickRounds = rounds
+  }
+
   // cMoon points awarded for solving a riddle (either kind) — see claimCMoonRiddleSolve in
   // server/utils/cmoonRiddle.js, the only reader.
   if (body?.cMoonRiddlePoints !== undefined) {
@@ -417,6 +437,8 @@ export default defineEventHandler(async (event) => {
       cMoonRaidRejoinCooldownSeconds: existing?.cMoonRaidRejoinCooldownSeconds,
       cMoonRaidAfkKickPenaltyEnabled: existing?.cMoonRaidAfkKickPenaltyEnabled,
       cMoonRaidAfkKickPenaltySeconds: existing?.cMoonRaidAfkKickPenaltySeconds,
+      cMoonRaidRoundTimeoutSeconds: existing?.cMoonRaidRoundTimeoutSeconds,
+      cMoonRaidAfkKickRounds: existing?.cMoonRaidAfkKickRounds,
       cMoonRiddlePoints: existing?.cMoonRiddlePoints,
       cMoonRiddleRotationEnabled: existing?.cMoonRiddleRotationEnabled,
       cMoonRiddleRotationDayOfWeek: existing?.cMoonRiddleRotationDayOfWeek,
@@ -464,6 +486,8 @@ export default defineEventHandler(async (event) => {
       cMoonRaidRejoinCooldownSeconds: updated.cMoonRaidRejoinCooldownSeconds,
       cMoonRaidAfkKickPenaltyEnabled: updated.cMoonRaidAfkKickPenaltyEnabled,
       cMoonRaidAfkKickPenaltySeconds: updated.cMoonRaidAfkKickPenaltySeconds,
+      cMoonRaidRoundTimeoutSeconds: updated.cMoonRaidRoundTimeoutSeconds,
+      cMoonRaidAfkKickRounds: updated.cMoonRaidAfkKickRounds,
       cMoonRiddlePoints: updated.cMoonRiddlePoints,
       cMoonRiddleRotationEnabled: updated.cMoonRiddleRotationEnabled,
       cMoonRiddleRotationDayOfWeek: updated.cMoonRiddleRotationDayOfWeek,
@@ -514,6 +538,8 @@ export default defineEventHandler(async (event) => {
     cMoonRaidRejoinCooldownSeconds: updated.cMoonRaidRejoinCooldownSeconds,
     cMoonRaidAfkKickPenaltyEnabled: updated.cMoonRaidAfkKickPenaltyEnabled,
     cMoonRaidAfkKickPenaltySeconds: updated.cMoonRaidAfkKickPenaltySeconds,
+    cMoonRaidRoundTimeoutSeconds: updated.cMoonRaidRoundTimeoutSeconds,
+    cMoonRaidAfkKickRounds: updated.cMoonRaidAfkKickRounds,
     cMoonRiddlePoints: updated.cMoonRiddlePoints,
     cMoonRiddleRotationEnabled: updated.cMoonRiddleRotationEnabled,
     cMoonRiddleRotationDayOfWeek: updated.cMoonRiddleRotationDayOfWeek,

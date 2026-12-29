@@ -318,13 +318,50 @@
           </div>
           <p class="text-[11px] text-gray-600 mt-1">
             Off by default. Stacks on top of the rejoin cooldown above, but only for a player who was
-            actually AFK-kicked out of a raid mid-combat (4 straight rounds with no action taken) —
-            never for a normal win or loss. Player feedback: when 1-2 people bail on a full party,
-            everyone else is stuck fighting at the difficulty locked in for the original headcount;
-            this gives quitting specifically its own, harsher cost. An AFK-kicked player already
-            forfeits that raid's own rewards regardless of this setting.
+            actually AFK-kicked out of a raid mid-combat ({{ raidAfkKickRounds }} straight round{{ raidAfkKickRounds === 1 ? '' : 's' }} with no action
+            taken, see the threshold below) — never for a normal win or loss. Player feedback: when
+            1-2 people bail on a full party, everyone else is stuck fighting at the difficulty locked
+            in for the original headcount; this gives quitting specifically its own, harsher cost. An
+            AFK-kicked player already forfeits that raid's own rewards regardless of this setting.
           </p>
           <p v-if="raidAfkKickPenaltyError" class="text-[11px] text-red-600 mt-1">{{ raidAfkKickPenaltyError }}</p>
+
+          <label class="block text-xs font-medium mb-1 mt-3">Move decision timer, in seconds (5-120)</label>
+          <div class="flex items-center gap-2">
+            <input
+              v-model.number="raidRoundTimeoutSeconds" type="number" min="5" max="120" inputmode="numeric"
+              class="cm-field w-20 border rounded px-2 py-1" style="font-size:16px"
+            />
+            <button
+              class="cm-tap px-3 text-xs font-semibold rounded-md border bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              :disabled="raidRoundTimeoutSaving" @click="saveRaidRoundTimeout"
+            >{{ raidRoundTimeoutSaving ? 'Saving…' : 'Save' }}</button>
+          </div>
+          <p class="text-[11px] text-gray-600 mt-1">
+            How long each player gets to choose their move every combat round before the round
+            resolves without their input (a missed deadline counts toward the AFK-kick threshold
+            below). Only affects a raid created after this is saved — never an already-IN_PROGRESS
+            round's current deadline.
+          </p>
+          <p v-if="raidRoundTimeoutError" class="text-[11px] text-red-600 mt-1">{{ raidRoundTimeoutError }}</p>
+
+          <label class="block text-xs font-medium mb-1 mt-3">AFK-kick threshold, in consecutive rounds (1-20)</label>
+          <div class="flex items-center gap-2">
+            <input
+              v-model.number="raidAfkKickRounds" type="number" min="1" max="20" inputmode="numeric"
+              class="cm-field w-20 border rounded px-2 py-1" style="font-size:16px"
+            />
+            <button
+              class="cm-tap px-3 text-xs font-semibold rounded-md border bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              :disabled="raidAfkKickRoundsSaving" @click="saveRaidAfkKickRounds"
+            >{{ raidAfkKickRoundsSaving ? 'Saving…' : 'Save' }}</button>
+          </div>
+          <p class="text-[11px] text-gray-600 mt-1">
+            How many consecutive rounds a player can take no action before being removed from an
+            IN_PROGRESS raid outright, forfeiting that raid's rewards. Only affects a raid created
+            after this is saved.
+          </p>
+          <p v-if="raidAfkKickRoundsError" class="text-[11px] text-red-600 mt-1">{{ raidAfkKickRoundsError }}</p>
 
           <label class="block text-xs font-medium mb-1 mt-3">Solo raid reward multiplier, % (100-500)</label>
           <div class="flex items-center gap-2">
@@ -1993,6 +2030,12 @@ const raidAfkKickPenaltyEnabled = ref(false)
 const raidAfkKickPenaltySeconds = ref(0)
 const raidAfkKickPenaltySaving = ref(false)
 const raidAfkKickPenaltyError = ref('')
+const raidRoundTimeoutSeconds = ref(15)
+const raidRoundTimeoutSaving = ref(false)
+const raidRoundTimeoutError = ref('')
+const raidAfkKickRounds = ref(4)
+const raidAfkKickRoundsSaving = ref(false)
+const raidAfkKickRoundsError = ref('')
 const raidSoloRewardMultiplierPercent = ref(100)
 const raidSoloRewardSaving = ref(false)
 const raidSoloRewardError = ref('')
@@ -3335,6 +3378,8 @@ async function load() {
     raidRejoinCooldownSeconds.value = Number.isInteger(data.cMoonRaidRejoinCooldownSeconds) ? data.cMoonRaidRejoinCooldownSeconds : 0
     raidAfkKickPenaltyEnabled.value = !!data.cMoonRaidAfkKickPenaltyEnabled
     raidAfkKickPenaltySeconds.value = Number.isInteger(data.cMoonRaidAfkKickPenaltySeconds) ? data.cMoonRaidAfkKickPenaltySeconds : 0
+    raidRoundTimeoutSeconds.value = Number.isInteger(data.cMoonRaidRoundTimeoutSeconds) ? data.cMoonRaidRoundTimeoutSeconds : 15
+    raidAfkKickRounds.value = Number.isInteger(data.cMoonRaidAfkKickRounds) ? data.cMoonRaidAfkKickRounds : 4
     raidSoloRewardMultiplierPercent.value = data.cMoonRaidSoloRewardMultiplierPercent ?? 100
     enemyBattleDefaultHp.value = Number.isInteger(data.cMoonEnemyBattleDefaultHp) ? data.cMoonEnemyBattleDefaultHp : 5
     enemyBattleStartingStamina.value = Number.isInteger(data.cMoonEnemyBattleStartingStamina) ? data.cMoonEnemyBattleStartingStamina : 3
@@ -3771,6 +3816,38 @@ async function saveRaidAfkKickPenalty() {
     raidAfkKickPenaltyError.value = e?.data?.statusMessage || 'Failed to save AFK-kick raid penalty'
   } finally {
     raidAfkKickPenaltySaving.value = false
+  }
+}
+
+async function saveRaidRoundTimeout() {
+  raidRoundTimeoutSaving.value = true
+  raidRoundTimeoutError.value = ''
+  try {
+    const res = await $fetch('/api/admin/cmoon-settings', {
+      method: 'POST',
+      body: { cMoonRaidRoundTimeoutSeconds: raidRoundTimeoutSeconds.value },
+    })
+    raidRoundTimeoutSeconds.value = res.cMoonRaidRoundTimeoutSeconds
+  } catch (e) {
+    raidRoundTimeoutError.value = e?.data?.statusMessage || 'Failed to save move decision timer'
+  } finally {
+    raidRoundTimeoutSaving.value = false
+  }
+}
+
+async function saveRaidAfkKickRounds() {
+  raidAfkKickRoundsSaving.value = true
+  raidAfkKickRoundsError.value = ''
+  try {
+    const res = await $fetch('/api/admin/cmoon-settings', {
+      method: 'POST',
+      body: { cMoonRaidAfkKickRounds: raidAfkKickRounds.value },
+    })
+    raidAfkKickRounds.value = res.cMoonRaidAfkKickRounds
+  } catch (e) {
+    raidAfkKickRoundsError.value = e?.data?.statusMessage || 'Failed to save AFK-kick threshold'
+  } finally {
+    raidAfkKickRoundsSaving.value = false
   }
 }
 

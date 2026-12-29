@@ -868,7 +868,7 @@ function openRound(io, raid) {
   // AoE itself (applied in closeRound) lands on the exact round this flagged as the fire round.
   raid.ultimateTelegraphActive = !!raid.raidUltimateEnabled && isUltimateTelegraphRound(raid.roundNumber, raid.raidUltimateEveryRounds, raid.raidUltimateTelegraphRounds)
   raid.ultimateFiresThisRound = !!raid.raidUltimateEnabled && isUltimateFireRound(raid.roundNumber, raid.raidUltimateEveryRounds)
-  raid.roundDeadlineAt = Date.now() + ROUND_TIMEOUT_SECONDS * 1000
+  raid.roundDeadlineAt = Date.now() + (raid.roundTimeoutMs ?? ROUND_TIMEOUT_SECONDS * 1000)
   for (const p of raid.participants.values()) {
     if (!p.knockedOutAt) p.pendingAction = null
   }
@@ -952,7 +952,7 @@ const AFK_KICK_ROUNDS = 4
 // case where the kicked player was the current leader — but unlike a voluntary leave, this can
 // fire mid-IN_PROGRESS-combat, which cmoonraid:leave itself is never allowed to touch.
 async function applyAfkKicks(io, raid) {
-  const kicked = aliveParticipants(raid).filter(p => (p.consecutiveAfkRounds || 0) >= AFK_KICK_ROUNDS)
+  const kicked = aliveParticipants(raid).filter(p => (p.consecutiveAfkRounds || 0) >= (raid.afkKickRounds ?? AFK_KICK_ROUNDS))
   if (!kicked.length) return
 
   for (const p of kicked) {
@@ -2038,6 +2038,11 @@ export async function restoreCMoonRaids() {
     // existed) rather than ever being left as a truthy leftover from before a restart.
     raid.lastJoinerGraceMs ??= 0
     raid.fullPartyGraceDeadlineAt ??= null
+    // Predates these two admin-editable settings for a raid snapshotted before they shipped — the
+    // hardcoded constants are the correct backfill (that's exactly what this raid was already
+    // running on, since there was no other source for either value yet).
+    raid.roundTimeoutMs ??= ROUND_TIMEOUT_SECONDS * 1000
+    raid.afkKickRounds ??= AFK_KICK_ROUNDS
     // Map fields — predates this feature entirely for a raid snapshotted before it shipped, so
     // every effect backfills to its off/zero default (no map resolved, no hazard/boost applied).
     raid.mapId ??= null
@@ -2414,6 +2419,21 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
             ? config.cMoonRaidLastJoinerGraceSeconds
             : LAST_JOINER_GRACE_SECONDS
         ) * 1000,
+        // GlobalGameConfig.cMoonRaidRoundTimeoutSeconds, snapshotted now (same "validate then
+        // snapshot, else fall back to the constant" discipline as every other raid-wide setting
+        // above) — read wherever a fresh round's roundDeadlineAt is set, instead of the bare
+        // ROUND_TIMEOUT_SECONDS constant (now only the hardcoded fallback).
+        roundTimeoutMs: (
+          Number.isInteger(config?.cMoonRaidRoundTimeoutSeconds) && config.cMoonRaidRoundTimeoutSeconds > 0
+            ? config.cMoonRaidRoundTimeoutSeconds
+            : ROUND_TIMEOUT_SECONDS
+        ) * 1000,
+        // GlobalGameConfig.cMoonRaidAfkKickRounds, snapshotted now (same discipline as above) —
+        // read by sweep()'s AFK-kick check instead of the bare AFK_KICK_ROUNDS constant (now only
+        // the hardcoded fallback).
+        afkKickRounds: Number.isInteger(config?.cMoonRaidAfkKickRounds) && config.cMoonRaidAfkKickRounds >= 1
+          ? config.cMoonRaidAfkKickRounds
+          : AFK_KICK_ROUNDS,
         // Set by the join handler once raid.participants.size first reaches maxParticipants —
         // sweep() starts combat once Date.now() passes this, same polling-clock shape
         // joinDeadlineAt/roundDeadlineAt already use rather than a raw setTimeout, so it survives
