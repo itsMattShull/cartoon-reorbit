@@ -202,8 +202,17 @@ export default defineEventHandler(async (event) => {
         await grantRewardInTx(tx, userId, { points: config.perDonationRewardAmount }, 'RECYCLON_RECYCLE')
         perDonationGranted = { type: 'POINTS', amount: config.perDonationRewardAmount }
       } else if (config?.perDonationRewardType === 'CMOON_POINTS' && (config.perDonationRewardAmount || 0) > 0) {
-        const recycler = await tx.user.findUnique({ where: { id: userId }, select: { cMoonId: true } })
-        if (recycler?.cMoonId) {
+        const recycler = await tx.user.findUnique({
+          where: { id: userId },
+          select: { cMoonId: true, cMoon: { select: { isPrestigeCMoon: true } } }
+        })
+        // ReOrbitRecyclonConfig.recyclonCMoonPointsCountTowardPrestige, off: Recyclon grants NO
+        // cMoon points at all to a player currently standing in a Prestige cMoon — not even
+        // toward that Prestige cMoon's own Prestige Rank climb (getPrestigeEligiblePoints in
+        // cmoonPrestige.js backs this up for points already granted before the toggle flipped
+        // off mid-tenure). A player in an ordinary cMoon is unaffected either way.
+        const blockedInPrestigeCMoon = config?.recyclonCMoonPointsCountTowardPrestige === false && recycler?.cMoon?.isPrestigeCMoon
+        if (recycler?.cMoonId && !blockedInPrestigeCMoon) {
           await tx.cMoonScoreLog.create({
             data: { cMoonId: recycler.cMoonId, userId, category: 'RECYCLON_RECYCLE', weekStart: new Date(), detail: 'per-donation', points: config.perDonationRewardAmount }
           })
@@ -254,8 +263,13 @@ export default defineEventHandler(async (event) => {
 
       let cmoonMilestonePointsGranted = false
       if (cmoonPointsRows.length) {
-        const recycler = await tx.user.findUnique({ where: { id: userId }, select: { cMoonId: true } })
-        if (recycler?.cMoonId) {
+        const recycler = await tx.user.findUnique({
+          where: { id: userId },
+          select: { cMoonId: true, cMoon: { select: { isPrestigeCMoon: true } } }
+        })
+        // Same Prestige-cMoon gate as the per-donation reward above.
+        const blockedInPrestigeCMoon = config?.recyclonCMoonPointsCountTowardPrestige === false && recycler?.cMoon?.isPrestigeCMoon
+        if (recycler?.cMoonId && !blockedInPrestigeCMoon) {
           for (const r of cmoonPointsRows) {
             const amount = Math.max(0, Number(r.amount || 0))
             if (amount <= 0) continue
