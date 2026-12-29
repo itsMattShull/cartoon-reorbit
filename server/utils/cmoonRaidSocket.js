@@ -2962,23 +2962,32 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
     }
     const message = await db.cMoonQuickChatMessage.findUnique({
       where: { id: String(messageId || '') },
-      select: { id: true, text: true, assignedCMoons: { select: { cMoonId: true } } },
+      select: { id: true, text: true, captainOnly: true, assignedCMoons: { select: { cMoonId: true } } },
     })
     if (!message) return socket.emit(EV('error'), { message: 'Unknown quick-chat message' })
+    const senderCMoonId = participantCMoonId(raid, raid.participants.get(me.id))
     // A message restricted to specific cMoon(s) — see CMoonQuickChatMessage.assignedCMoons' own
     // schema comment — must never be sendable by someone outside that list, regardless of what
     // the client's own picker shows (the real gate is the list GET endpoint's own filter; this is
     // the same "never trust the client" backstop setSpecialAttack's status check above already
     // applies). An empty assignedCMoons means unrestricted, same convention everywhere else.
-    if (message.assignedCMoons.length) {
-      const senderCMoonId = participantCMoonId(raid, raid.participants.get(me.id))
-      if (!message.assignedCMoons.some(a => a.cMoonId === senderCMoonId)) {
-        return socket.emit(EV('error'), { message: 'That quick-chat message is not available to your cMoon' })
-      }
+    if (message.assignedCMoons.length && !message.assignedCMoons.some(a => a.cMoonId === senderCMoonId)) {
+      return socket.emit(EV('error'), { message: 'That quick-chat message is not available to your cMoon' })
     }
-    // Checked AFTER validating messageId/cMoon eligibility — a stale option (the admin deleted or
-    // reassigned it after this player's list loaded) shouldn't burn their cooldown window for a
-    // request that broadcasts nothing.
+    // Same backstop for CMoonQuickChatMessage.captainOnly — must never be sendable by a
+    // non-captain regardless of what the client's own picker shows. senderCMoonId is the
+    // player's DISPLAY cMoon (participantCMoonId) — for a captain prestiging away from their
+    // home team, this is still their home cMoon (see loadParticipantProfile), matching the
+    // captaincy the CMoonCaptain row actually tracks.
+    if (message.captainOnly) {
+      const isCaptain = senderCMoonId
+        ? !!(await db.cMoonCaptain.findUnique({ where: { cMoonId_userId: { cMoonId: senderCMoonId, userId: me.id } } }))
+        : false
+      if (!isCaptain) return socket.emit(EV('error'), { message: 'That quick-chat message is for captains only' })
+    }
+    // Checked AFTER validating messageId/cMoon/captaincy eligibility — a stale option (the admin
+    // deleted or reassigned it after this player's list loaded) shouldn't burn their cooldown
+    // window for a request that broadcasts nothing.
     if (!quickChatCooldown.tryConsume(me.id)) return
     io.local.to(raidRoom(raidId)).emit(EV('quickChat'), {
       id: randomUUID(), userId: me.id, username: me.username, text: message.text, at: Date.now(),
