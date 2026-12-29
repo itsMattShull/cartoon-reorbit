@@ -543,6 +543,24 @@ watch(() => match.value?.status, (status) => {
   showMapInfoModal.value = true
 })
 
+// ── Battle music — resolved once at match creation (the map's own pvpMusicPath, else the
+// site-wide default, see cmoonPvpSocket.js's own comment), loops for as long as combat is
+// actually running. Mirrors cmoon-raid/[id].vue's own identical watcher verbatim, including the
+// `{ immediate: true }` fix for a mount that resumes an ALREADY-IN_PROGRESS match (see that
+// file's own comment for the "music sometimes doesn't play" bug this avoids) and the `match`
+// composable reading off a module-level socket singleton that outlives this component.
+const { enabled: soundsEnabled } = useHapticSoundsPref()
+const battleMusic = useBattleMusic()
+watch(() => match.value?.status, (status) => {
+  if (status === 'IN_PROGRESS' && soundsEnabled.value) battleMusic.start(match.value?.battleMusicPath)
+  else battleMusic.stop()
+}, { immediate: true })
+watch(soundsEnabled, (on) => {
+  if (match.value?.status !== 'IN_PROGRESS') return
+  if (on) battleMusic.start(match.value?.battleMusicPath)
+  else battleMusic.stop()
+})
+
 onMounted(() => {
   pvpSocket.getState(matchId.value)
   countdownTimer = setInterval(() => { tickCountdown(); tickSecondsSinceStart() }, 250)
@@ -556,6 +574,7 @@ onUnmounted(() => {
   if (shakeTimer) clearTimeout(shakeTimer)
   if (captainEntranceTimer) clearTimeout(captainEntranceTimer)
   if (resultFlashTimer) clearTimeout(resultFlashTimer)
+  battleMusic.stop()
 })
 
 function participantHpFillClass(p) {

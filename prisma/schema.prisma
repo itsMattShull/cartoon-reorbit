@@ -2901,6 +2901,15 @@ model GlobalGameConfig {
   // comment. True (the default) lets two pre-arranged teams duel via a shared link without a
   // separate challenge/accept flow.
   cMoonPvpPrivateLobbiesEnabled        Boolean   @default(true)
+  // Site-wide looping battle music for a cMoon PvP match — the fallback whenever the match's own
+  // resolved map (see resolveMapForPvp in server/utils/cmoonEnemyMap.js) has no
+  // CMoonEnemyMap.pvpMusicPath of its own set, or no map resolved at all. Null (the default) means
+  // silence in both cases, same "null fields mean silent, not an error" convention
+  // CMoonEnemyFaction.battleMusicPath already uses for raids. Uploaded via its own endpoint
+  // (server/api/admin/cmoon-pvp-settings/music.post.js), same magic-byte-sniffed discipline as
+  // every other admin audio upload — never settable through cmoon-pvp-settings.post.js's own
+  // plain-JSON body.
+  cMoonPvpDefaultMusicPath             String?
   // cMoon points awarded to the first solver's team for ANY CMoonRiddle (weekly or boss-lore) —
   // see claimCMoonRiddleSolve in server/utils/cmoonRiddle.js, which writes a CMoonScoreLog row of
   // this many points under category 'RIDDLE_SOLVE'. One shared value for both riddle kinds rather
@@ -8112,6 +8121,24 @@ model CMoonEnemyMap {
   // each side's own serialized view omits the OPPOSING team's hpRemaining/knockedOut — a player
   // always sees their own team's HP in full.
   fogOfWarEnabled       Boolean                 @default(false)
+  // Independent of assignedEnemiesOnly/active above — these two scope which GAME MODE's random
+  // pool a map can ever be drawn into, rather than whether it's in the pool at all. Both default
+  // true (every existing map keeps working in both places exactly as it did before this pair
+  // shipped). Checked only by randomPool's own context-filtered pick in
+  // server/utils/cmoonEnemyMap.js: an explicit raid boss overrideMapId or faction defaultMapId
+  // still wins outright even with usableInRaids false, same "deliberate assignment beats any
+  // pool-exclusion flag" precedent assignedEnemiesOnly already sets — PvP has no such assignment
+  // concept, so usableInPvp is the only thing ever gating a map out of PvP.
+  usableInRaids         Boolean                 @default(true)
+  usableInPvp           Boolean                 @default(true)
+  // Looping battle music for a cMoon PvP match resolved onto THIS map (server/utils/cmoonPvpSocket.js,
+  // mirroring CMoonEnemyFaction.battleMusicPath's own resolution for raids) — null falls through to
+  // GlobalGameConfig.cMoonPvpDefaultMusicPath, then silence. PvP-only: a raid never reads this field,
+  // since raid music already comes entirely from the boss's own faction and this shouldn't change
+  // that just because the model happens to be shared. Uploaded via its own endpoint (same
+  // magic-byte-sniffed discipline as every other admin audio upload), never through
+  // parseEnemyMapBody's general validation.
+  pvpMusicPath          String?
   createdAt             DateTime                @default(now())
   updatedAt             DateTime                @updatedAt
 

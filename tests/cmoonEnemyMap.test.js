@@ -92,3 +92,49 @@ test('resolveMapForPvp: null when no maps are eligible', () => {
   assert.equal(resolveMapForPvp([]), null)
   assert.equal(resolveMapForPvp([{ id: 'x', active: false }]), null)
 })
+
+test('resolveMapForRaid: the random pool excludes usableInRaids: false, independent of assignedEnemiesOnly', () => {
+  const excluded = { id: 'excluded', active: true, assignedEnemiesOnly: false, usableInRaids: false, occurrenceWeight: 1000 }
+  const eligible = { id: 'eligible', active: true, assignedEnemiesOnly: false, usableInRaids: true, occurrenceWeight: 1 }
+  const enemyMember = { isRaidBoss: false, overrideMap: null }
+  const faction = { defaultMap: null }
+  for (let i = 0; i < 20; i++) {
+    assert.equal(resolveMapForRaid(enemyMember, faction, [excluded, eligible]), eligible)
+  }
+})
+
+test('resolveMapForRaid: a raid boss\'s own overrideMap still wins even with usableInRaids: false', () => {
+  const overrideMap = { id: 'override', usableInRaids: false }
+  const enemyMember = { isRaidBoss: true, overrideMap }
+  assert.equal(resolveMapForRaid(enemyMember, { defaultMap: null }, []), overrideMap)
+})
+
+test('resolveMapForPvp: the random pool excludes usableInPvp: false, independent of assignedEnemiesOnly', () => {
+  const excluded = { id: 'excluded', active: true, assignedEnemiesOnly: false, usableInPvp: false, occurrenceWeight: 1000 }
+  const eligible = { id: 'eligible', active: true, assignedEnemiesOnly: false, usableInPvp: true, occurrenceWeight: 1 }
+  for (let i = 0; i < 20; i++) {
+    assert.equal(resolveMapForPvp([excluded, eligible]), eligible)
+  }
+})
+
+test('resolveMapForRaid/resolveMapForPvp: usableInRaids/usableInPvp are scoped independently — a map excluded from one pool stays eligible for the other', () => {
+  const raidOnly = { id: 'raidOnly', active: true, assignedEnemiesOnly: false, usableInRaids: true, usableInPvp: false, occurrenceWeight: 1 }
+  const pvpOnly = { id: 'pvpOnly', active: true, assignedEnemiesOnly: false, usableInRaids: false, usableInPvp: true, occurrenceWeight: 1 }
+  const enemyMember = { isRaidBoss: false, overrideMap: null }
+  const faction = { defaultMap: null }
+  for (let i = 0; i < 20; i++) {
+    assert.equal(resolveMapForRaid(enemyMember, faction, [raidOnly]), raidOnly)
+    assert.equal(resolveMapForPvp([pvpOnly]), pvpOnly)
+  }
+  // raidOnly is never offered to PvP, and pvpOnly is never offered to a raid.
+  assert.equal(resolveMapForPvp([raidOnly]), null)
+  assert.equal(resolveMapForRaid(enemyMember, faction, [pvpOnly]), null)
+})
+
+test('resolveMapForRaid/resolveMapForPvp: a map row missing usableInRaids/usableInPvp entirely (predates the feature) is treated as usable in both', () => {
+  const legacy = { id: 'legacy', active: true, assignedEnemiesOnly: false, occurrenceWeight: 1 }
+  const enemyMember = { isRaidBoss: false, overrideMap: null }
+  const faction = { defaultMap: null }
+  assert.equal(resolveMapForRaid(enemyMember, faction, [legacy]), legacy)
+  assert.equal(resolveMapForPvp([legacy]), legacy)
+})

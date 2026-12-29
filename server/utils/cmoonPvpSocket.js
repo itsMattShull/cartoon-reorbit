@@ -235,6 +235,11 @@ function publicPvpMatchView(match, viewerTeam = null) {
       healAffectsPlayers: match.mapHealAffectsPlayers !== false,
       fogOfWarEnabled: !!match.mapFogOfWarEnabled,
     } : null,
+    // Resolved once at creation (map's own pvpMusicPath, else the site-wide
+    // cMoonPvpDefaultMusicPath, else silence) — see createTournamentMatch's own comment on the
+    // exact order. Null means silent, not an error, same convention as every other optional
+    // cosmetic field here.
+    battleMusicPath: match.battleMusicPath || null,
     participants: Array.from(match.participants.values()).map(p => {
       const hidden = hideOpponentHp && p.team !== viewerTeam
       return {
@@ -1034,6 +1039,9 @@ export async function restoreCMoonPvpMatches() {
     match.mapHealIntervalRounds ??= 0
     match.mapHealAffectsPlayers ??= true
     match.mapFogOfWarEnabled ??= false
+    // Predates this feature entirely for a match snapshotted before it shipped — silent is the
+    // correct backfill, same as every other optional field here.
+    match.battleMusicPath ??= null
     match.originalInitiatorUserId ??= Array.from(match.participants.values()).find(p => p.isInitiator)?.userId ?? null
     matches.set(matchId, match)
     for (const uid of match.participants.keys()) matchByUser.set(uid, matchId)
@@ -1117,6 +1125,11 @@ export async function createTournamentMatch({ tournamentMatchId, entryA, entryB 
     mapHealIntervalRounds: resolvedMap?.healIntervalRounds || 0,
     mapHealAffectsPlayers: resolvedMap ? !!resolvedMap.healAffectsPlayers : true,
     mapFogOfWarEnabled: !!resolvedMap?.fogOfWarEnabled,
+    // Looping battle music — the resolved map's own pvpMusicPath if it set one, else the
+    // site-wide cMoonPvpDefaultMusicPath, else silence. See CMoonEnemyMap.pvpMusicPath's own
+    // schema comment; mirrors how a raid resolves battleMusicPath from its faction, just with an
+    // extra site-wide fallback step PvP has and raids don't.
+    battleMusicPath: resolvedMap?.pvpMusicPath || config?.cMoonPvpDefaultMusicPath || null,
   }
 
   const memberSlots = []
@@ -1231,6 +1244,8 @@ export function registerCMoonPvp(io, socket, resolveSocketUser) {
         mapHealIntervalRounds: resolvedMap?.healIntervalRounds || 0,
         mapHealAffectsPlayers: resolvedMap ? !!resolvedMap.healAffectsPlayers : true,
         mapFogOfWarEnabled: !!resolvedMap?.fogOfWarEnabled,
+        // See createTournamentMatch's own identical line above for the resolution order.
+        battleMusicPath: resolvedMap?.pvpMusicPath || config?.cMoonPvpDefaultMusicPath || null,
       }
       addParticipant(match, { userId: me.id, username: elig.user.username, team: chosenTeam, isInitiator: true, maxHp: initiatorMaxHp, profile })
       matches.set(matchId, match)

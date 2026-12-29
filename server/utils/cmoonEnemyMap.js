@@ -15,8 +15,9 @@
 // boss is a deliberate choice that shouldn't silently stop working the moment the map is
 // toggled off (same "persists independent of the flag" stance CMoonEnemyMember.raidRoundLimit
 // etc. already take). Else the faction's own defaultMapId, same "still honored even if
-// inactive" rule. Else a weighted-random pick from the active, non-assignedEnemiesOnly pool.
-// PvP has no faction/boss concept at all, so it always draws from that same random pool.
+// inactive" rule. Else a weighted-random pick from the active, non-assignedEnemiesOnly,
+// usableInRaids pool. PvP has no faction/boss concept at all, so it always draws from that same
+// random pool, scoped instead by usableInPvp (see randomPool's own `context` parameter below).
 //
 // Deliberately NOT importing isValidHexColor from cmoon.js here, even though the check is
 // identical (see HEX_COLOR_RE there) — cmoon.js transitively pulls in queues.js's BullMQ/Redis
@@ -51,9 +52,19 @@ export function pickWeightedMap(candidates) {
 
 // The pool a random pick (raid fallback or any PvP match) draws from — every map actually
 // biddable for THIS roll. A map excluded by assignedEnemiesOnly can still be reached via an
-// explicit override/default, just never by this random pool.
-function randomPool(activeMaps) {
-  return (activeMaps || []).filter(m => m?.active && !m.assignedEnemiesOnly)
+// explicit override/default, just never by this random pool; a map excluded by
+// usableInRaids/usableInPvp for the given `context` behaves the same way for that one context
+// (a raid boss override/faction default still wins outright even with usableInRaids false — see
+// resolveMapForRaid; PvP has no such assignment, so usableInPvp is the only gate it has).
+// Missing fields (a map row loaded before this toggle pair shipped) treat as true, same
+// "undefined/null means the old always-on behavior" convention poisonAffectsPlayers etc. use.
+function randomPool(activeMaps, context) {
+  return (activeMaps || []).filter(m => {
+    if (!m?.active || m.assignedEnemiesOnly) return false
+    if (context === 'raid') return m.usableInRaids !== false
+    if (context === 'pvp') return m.usableInPvp !== false
+    return true
+  })
 }
 
 // `enemyMember` is the raid boss actually being fought ({ isRaidBoss, overrideMap } — the
@@ -64,12 +75,13 @@ function randomPool(activeMaps) {
 export function resolveMapForRaid(enemyMember, faction, activeMaps) {
   if (enemyMember?.isRaidBoss && enemyMember.overrideMap) return enemyMember.overrideMap
   if (faction?.defaultMap) return faction.defaultMap
-  return pickWeightedMap(randomPool(activeMaps))
+  return pickWeightedMap(randomPool(activeMaps, 'raid'))
 }
 
-// PvP has no faction/boss to check — always the same random pool a raid falls back to.
+// PvP has no faction/boss to check — always the same random pool a raid falls back to, scoped
+// to usableInPvp instead of usableInRaids.
 export function resolveMapForPvp(activeMaps) {
-  return pickWeightedMap(randomPool(activeMaps))
+  return pickWeightedMap(randomPool(activeMaps, 'pvp'))
 }
 
 /* ── Admin request-body validation ───────────────────────────────────────────────────────────── */
@@ -140,6 +152,8 @@ export function parseEnemyMapBody(body, existing) {
   const healAffectsPlayers = toBoolean(body?.healAffectsPlayers, existing ? existing.healAffectsPlayers !== false : true)
   const healAffectsEnemies = toBoolean(body?.healAffectsEnemies, existing ? existing.healAffectsEnemies !== false : true)
   const fogOfWarEnabled = toBoolean(body?.fogOfWarEnabled, existing ? !!existing.fogOfWarEnabled : false)
+  const usableInRaids = toBoolean(body?.usableInRaids, existing ? existing.usableInRaids !== false : true)
+  const usableInPvp = toBoolean(body?.usableInPvp, existing ? existing.usableInPvp !== false : true)
 
   if (!name || name.length > MAP_NAME_MAX_LENGTH) {
     return { ok: false, message: `Name is required (max ${MAP_NAME_MAX_LENGTH} characters)` }
@@ -175,6 +189,8 @@ export function parseEnemyMapBody(body, existing) {
   if (healAffectsPlayers === null) return { ok: false, message: 'Heal affects players must be true or false' }
   if (healAffectsEnemies === null) return { ok: false, message: 'Heal affects enemies must be true or false' }
   if (fogOfWarEnabled === null) return { ok: false, message: 'Fog of war must be true or false' }
+  if (usableInRaids === null) return { ok: false, message: 'Usable in raids must be true or false' }
+  if (usableInPvp === null) return { ok: false, message: 'Usable in PvP must be true or false' }
 
   return {
     ok: true,
@@ -182,6 +198,7 @@ export function parseEnemyMapBody(body, existing) {
       name, active, backgroundAnimation, backgroundColor, occurrenceWeight, assignedEnemiesOnly,
       specialThresholdReduction, poisonAmount, poisonIntervalRounds, poisonAffectsPlayers, poisonAffectsEnemies,
       healAmount, healIntervalRounds, healAffectsPlayers, healAffectsEnemies, fogOfWarEnabled,
+      usableInRaids, usableInPvp,
     },
   }
 }
