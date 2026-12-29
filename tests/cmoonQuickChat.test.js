@@ -17,10 +17,19 @@ test('isValidQuickChatText: non-empty after trim, within the length cap', () => 
   assert.equal(isValidQuickChatText(42), false)
 })
 
-test('parseQuickChatMessageBody: create requires text, trims it, defaults sortOrder to 0', () => {
+test('parseQuickChatMessageBody: create requires text, trims it, defaults sortOrder to 0 and captainOnly to false', () => {
   const ok = parseQuickChatMessageBody({ text: '  Nice!  ' }, undefined)
   assert.equal(ok.ok, true)
-  assert.deepEqual(ok.data, { text: 'Nice!', sortOrder: 0 })
+  assert.deepEqual(ok.data, { text: 'Nice!', sortOrder: 0, captainOnly: false })
+
+  const withCaptainOnly = parseQuickChatMessageBody({ text: 'Fall back!', captainOnly: true }, undefined)
+  assert.equal(withCaptainOnly.ok, true)
+  assert.equal(withCaptainOnly.data.captainOnly, true)
+
+  // Truthy/falsy coercion, not strict boolean equality — same tolerance a checkbox's serialized
+  // body could realistically send.
+  assert.equal(parseQuickChatMessageBody({ text: 'x', captainOnly: 1 }, undefined).data.captainOnly, true)
+  assert.equal(parseQuickChatMessageBody({ text: 'x', captainOnly: 0 }, undefined).data.captainOnly, false)
 
   const missing = parseQuickChatMessageBody({}, undefined)
   assert.equal(missing.ok, false)
@@ -43,14 +52,18 @@ test('parseQuickChatMessageBody: create requires text, trims it, defaults sortOr
 })
 
 test('parseQuickChatMessageBody: update keeps existing fields the caller omits', () => {
-  const existing = { text: 'Old text', sortOrder: 3 }
+  const existing = { text: 'Old text', sortOrder: 3, captainOnly: true }
   const textOnly = parseQuickChatMessageBody({ text: 'New text' }, existing)
   assert.equal(textOnly.ok, true)
-  assert.deepEqual(textOnly.data, { text: 'New text', sortOrder: 3 })
+  assert.deepEqual(textOnly.data, { text: 'New text', sortOrder: 3, captainOnly: true })
 
   const orderOnly = parseQuickChatMessageBody({ sortOrder: 9 }, existing)
   assert.equal(orderOnly.ok, true)
-  assert.deepEqual(orderOnly.data, { text: 'Old text', sortOrder: 9 })
+  assert.deepEqual(orderOnly.data, { text: 'Old text', sortOrder: 9, captainOnly: true })
+
+  const captainOnlyOnly = parseQuickChatMessageBody({ captainOnly: false }, existing)
+  assert.equal(captainOnlyOnly.ok, true)
+  assert.deepEqual(captainOnlyOnly.data, { text: 'Old text', sortOrder: 3, captainOnly: false })
 
   const clearedToEmpty = parseQuickChatMessageBody({ text: '   ' }, existing)
   assert.equal(clearedToEmpty.ok, false)

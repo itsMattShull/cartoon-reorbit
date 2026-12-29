@@ -172,13 +172,13 @@
         <div class="space-y-2">
           <select v-model="selectedQuickChatViewId" class="w-full border rounded px-2 py-1.5">
             <option value="">{{ quickChatMessages.length ? 'Select a quick-chat message to view/edit…' : 'No quick-chat messages yet' }}</option>
-            <option v-for="m in quickChatMessages" :key="m.id" :value="m.id">{{ m.text }}{{ m.cMoonIds?.length ? ` (${quickChatCMoonsLabel(m)})` : '' }}</option>
+            <option v-for="m in quickChatMessages" :key="m.id" :value="m.id">{{ m.text }}{{ (m.cMoonIds?.length || m.captainOnly) ? ` (${quickChatScopeLabel(m)})` : '' }}</option>
           </select>
 
           <div v-if="selectedQuickChatView" class="bg-white rounded border p-3 flex items-center gap-3 flex-wrap">
             <div class="min-w-0 flex-1">
               <div class="font-semibold break-words">{{ selectedQuickChatView.text }}</div>
-              <div class="text-[11px] text-gray-500 mt-0.5">{{ quickChatCMoonsLabel(selectedQuickChatView) }}</div>
+              <div class="text-[11px] text-gray-500 mt-0.5">{{ quickChatScopeLabel(selectedQuickChatView) }}</div>
             </div>
             <div class="flex items-center gap-3 flex-shrink-0">
               <button type="button" class="text-indigo-600 hover:underline" @click="startEditQuickChat(selectedQuickChatView)">Edit</button>
@@ -612,6 +612,17 @@
               </label>
               <p v-if="!cmoonTeams.length" class="text-gray-500">No cMoons configured yet.</p>
             </div>
+          </div>
+
+          <div>
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" v-model="quickChatForm.captainOnly" />
+              <span class="text-xs font-medium">Captains only</span>
+            </label>
+            <p class="text-[10px] text-gray-500 mt-1">
+              Only a player currently captaining a cMoon may send this line — of the cMoons
+              checked above, or of ANY cMoon if none are checked.
+            </p>
           </div>
 
           <div class="flex items-center gap-3 flex-wrap pt-1">
@@ -2203,7 +2214,7 @@ const quickChatSaving = ref(false)
 const quickChatFormError = ref('')
 const deletingQuickChatId = ref('')
 const showQuickChatModal = ref(false)
-const emptyQuickChatForm = () => ({ id: '', text: '', sortOrder: 0, cMoonIds: [] })
+const emptyQuickChatForm = () => ({ id: '', text: '', sortOrder: 0, cMoonIds: [], captainOnly: false })
 const quickChatForm = reactive(emptyQuickChatForm())
 
 function resetQuickChatForm() {
@@ -2223,6 +2234,7 @@ function startEditQuickChat(m) {
   quickChatForm.text = m.text
   quickChatForm.sortOrder = m.sortOrder ?? 0
   quickChatForm.cMoonIds = [...(m.cMoonIds || [])]
+  quickChatForm.captainOnly = !!m.captainOnly
   showQuickChatModal.value = true
 }
 
@@ -2232,6 +2244,13 @@ function quickChatCMoonsLabel(m) {
   if (!m?.cMoonIds?.length) return 'All cMoons'
   const names = m.cMoonIds.map(id => cmoonTeams.value.find(c => c.id === id)?.name || 'Unknown cMoon')
   return names.join(', ')
+}
+
+// Display helper — folds the captainOnly flag into the same cMoon-scope label so the select
+// option and detail card both show one combined line (e.g. "Team A only · Captains only").
+function quickChatScopeLabel(m) {
+  const base = quickChatCMoonsLabel(m)
+  return m?.captainOnly ? `${base} · Captains only` : base
 }
 
 async function saveQuickChat() {
@@ -2246,7 +2265,7 @@ async function saveQuickChat() {
 
   quickChatSaving.value = true
   try {
-    const body = { text, sortOrder, cMoonIds: quickChatForm.cMoonIds }
+    const body = { text, sortOrder, cMoonIds: quickChatForm.cMoonIds, captainOnly: quickChatForm.captainOnly }
     if (quickChatForm.id) {
       await $fetch(`/api/admin/cmoon-quick-chat-messages/${quickChatForm.id}`, { method: 'PUT', body })
     } else {
