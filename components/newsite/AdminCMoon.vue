@@ -947,6 +947,65 @@
           </div>
           <p v-if="prestigeRankTiersError" class="text-[11px] text-red-600 mt-1">{{ prestigeRankTiersError }}</p>
         </div>
+
+        <!-- The site-wide "epic" rainbow look any ✦ Prestige cMoon gets — the gradient ring on
+             cMoon Nav (CMoonNav.vue's .cmn-orbit-prestige-glow) and the shimmering badge on its
+             cMoon page (CMoonPage.vue's .cmp-prestige-badge). One look for every prestige cMoon,
+             not per-cMoon — same as "cMoon Prestige enabled" above being one on/off switch. -->
+        <div class="border-t pt-3 mt-3">
+          <h2 class="text-sm font-semibold mb-1">Prestige cMoon Appearance</h2>
+          <p class="text-[11px] text-gray-600 mb-2">
+            The gradient colors and glow strength used for the orbit ring and badge shown on any
+            ✦ Prestige cMoon, site-wide.
+          </p>
+
+          <div class="flex items-start gap-2 mb-2">
+            <span class="text-[11px] font-medium w-28 flex-shrink-0 pt-1">Gradient colors</span>
+            <div class="flex items-center gap-1 flex-wrap flex-1 min-w-[200px]">
+              <span v-for="(c, i) in prestigeAppearanceForm.gradientColors" :key="i" class="flex items-center gap-0.5 border rounded px-1 py-0.5 bg-white">
+                <input type="color" v-model="prestigeAppearanceForm.gradientColors[i]" class="w-6 h-6 p-0 border-0 bg-transparent" />
+                <button
+                  type="button" class="cm-tap text-red-600 text-[10px] px-1 disabled:opacity-30"
+                  :disabled="prestigeAppearanceForm.gradientColors.length <= 2"
+                  @click="removePrestigeGradientColor(i)"
+                >✕</button>
+              </span>
+              <button type="button" class="cm-tap text-[11px] text-indigo-600 disabled:opacity-30" :disabled="prestigeAppearanceForm.gradientColors.length >= 6" @click="addPrestigeGradientColor">+ Add color</button>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2 mb-2">
+            <span class="text-[11px] font-medium w-28 flex-shrink-0">Accent color</span>
+            <input type="color" v-model="prestigeAppearanceForm.accentColor" class="w-6 h-6 p-0 border-0" />
+            <span class="text-[10px] text-gray-500">Orbit tile border, ✦ mark, badge glow tint</span>
+          </div>
+
+          <div class="flex items-center gap-4 mb-2 flex-wrap">
+            <label class="flex items-center gap-1 text-[11px]">Glow blur (px)
+              <input v-model.number="prestigeAppearanceForm.glowBlurPx" type="number" min="0" max="12" inputmode="numeric" class="cm-field w-16 border rounded px-1" style="font-size:16px" />
+            </label>
+            <label class="flex items-center gap-1 text-[11px]">Glow opacity (0-1)
+              <input v-model.number="prestigeAppearanceForm.glowOpacity" type="number" min="0" max="1" step="0.05" inputmode="decimal" class="cm-field w-16 border rounded px-1" style="font-size:16px" />
+            </label>
+          </div>
+
+          <!-- Live preview — same markup/CSS-var language CMoonNav.vue's ring and CMoonPage.vue's
+               badge actually render with, fed the form's own (possibly unsaved) values. -->
+          <div class="flex items-center gap-4 flex-wrap mb-2 rounded p-3" style="background:#0b1220;" :style="prestigeAppearancePreviewStyle">
+            <span class="relative inline-flex items-center justify-center flex-shrink-0" style="width:64px;height:64px;">
+              <span aria-hidden="true" style="position:absolute;inset:-8px;border-radius:50%;background:conic-gradient(from 0deg, var(--cmoon-prestige-colors));filter:blur(var(--cmoon-prestige-blur));opacity:var(--cmoon-prestige-opacity);"></span>
+              <span class="relative rounded-full" style="width:56px;height:56px;background:#334155;border:4px solid var(--cmoon-prestige-accent);"></span>
+            </span>
+            <span class="px-3 py-1 rounded-full text-white text-[11px] font-extrabold" style="background: linear-gradient(90deg, var(--cmoon-prestige-colors)); box-shadow: 0 0 14px var(--cmoon-prestige-shadow);">✦ Prestige cMoon</span>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <button type="button" class="cm-tap px-3 text-[11px] font-semibold rounded-md bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50" :disabled="prestigeAppearanceSaving" @click="savePrestigeAppearance">{{ prestigeAppearanceSaving ? 'Saving…' : 'Save Appearance' }}</button>
+            <button type="button" class="cm-tap text-[11px] text-gray-600" :disabled="prestigeAppearanceSaving" @click="resetPrestigeAppearanceToDefault">Reset to default</button>
+            <span v-if="prestigeAppearanceSaved" class="text-[11px] text-green-700">Saved.</span>
+          </div>
+          <p v-if="prestigeAppearanceError" class="text-[11px] text-red-600 mt-1">{{ prestigeAppearanceError }}</p>
+        </div>
       </div>
 
       <!-- Rank Ladder: ONE shared list of ranks — same name, order, and point threshold in
@@ -1983,6 +2042,7 @@
 import { cMoonPillStyle, isSafeCMoonColor, cMoonContrastRatio, contrast, relativeLuminance } from '~/utils/cmoonColor'
 import { cMoonPalette } from '~/utils/cmoonPalette'
 import { cmoonJoinEffectDescriptor } from '~/utils/cmoonJoinEffectDescriptor'
+import { cMoonPrestigeAppearanceStyle, FALLBACK_COLORS, FALLBACK_ACCENT, FALLBACK_BLUR_PX, FALLBACK_OPACITY } from '~/utils/cmoonPrestigeAppearance'
 
 const rs = useAdminResources()
 const { play: playPreviewEffect, active: fxActive } = useFullscreenEffect()
@@ -2957,6 +3017,74 @@ async function togglePrestigeFlag() {
   }
 }
 
+// ── Prestige cMoon appearance — the site-wide "epic" gradient ring/badge every isPrestigeCMoon
+// cMoon gets (see GlobalGameConfig.cMoonPrestigeGradientColors's own schema comment and
+// resolveCMoonPrestigeAppearance in server/utils/cmoon.js). Populated from the already-resolved
+// (defaults-applied) GET /api/admin/cmoons response in load() below, so this form always starts
+// from concrete values a fresh install can just save unchanged.
+const emptyPrestigeAppearanceForm = () => ({
+  gradientColors: [...FALLBACK_COLORS],
+  accentColor: FALLBACK_ACCENT,
+  glowBlurPx: FALLBACK_BLUR_PX,
+  glowOpacity: FALLBACK_OPACITY,
+})
+const prestigeAppearanceForm = reactive(emptyPrestigeAppearanceForm())
+const prestigeAppearanceSaving = ref(false)
+const prestigeAppearanceError = ref('')
+const prestigeAppearanceSaved = ref(false)
+// Live preview — the SAME util CMoonNav.vue/CMoonPage.vue use to turn an appearance object into
+// CSS vars, fed the form's current (possibly unsaved) values rather than the last-saved ones.
+const prestigeAppearancePreviewStyle = computed(() => cMoonPrestigeAppearanceStyle(prestigeAppearanceForm))
+
+function setPrestigeAppearanceForm(appearance) {
+  Object.assign(prestigeAppearanceForm, {
+    gradientColors: Array.isArray(appearance?.gradientColors) && appearance.gradientColors.length ? [...appearance.gradientColors] : [...FALLBACK_COLORS],
+    accentColor: appearance?.accentColor || FALLBACK_ACCENT,
+    glowBlurPx: Number.isFinite(appearance?.glowBlurPx) ? appearance.glowBlurPx : FALLBACK_BLUR_PX,
+    glowOpacity: Number.isFinite(appearance?.glowOpacity) ? appearance.glowOpacity : FALLBACK_OPACITY,
+  })
+}
+
+function addPrestigeGradientColor() {
+  if (prestigeAppearanceForm.gradientColors.length >= 6) return
+  prestigeAppearanceForm.gradientColors.push('#ffffff')
+}
+
+function removePrestigeGradientColor(i) {
+  if (prestigeAppearanceForm.gradientColors.length <= 2) return
+  prestigeAppearanceForm.gradientColors.splice(i, 1)
+}
+
+// Resets the FORM only (matching how every other field on this page works) — nothing is saved
+// until "Save Appearance" is clicked afterward.
+function resetPrestigeAppearanceToDefault() {
+  setPrestigeAppearanceForm(null)
+  prestigeAppearanceSaved.value = false
+}
+
+async function savePrestigeAppearance() {
+  prestigeAppearanceSaving.value = true
+  prestigeAppearanceError.value = ''
+  prestigeAppearanceSaved.value = false
+  try {
+    const res = await $fetch('/api/admin/cmoon-settings', {
+      method: 'POST',
+      body: {
+        cMoonPrestigeGradientColors: prestigeAppearanceForm.gradientColors,
+        cMoonPrestigeAccentColor: prestigeAppearanceForm.accentColor,
+        cMoonPrestigeGlowBlurPx: prestigeAppearanceForm.glowBlurPx,
+        cMoonPrestigeGlowOpacity: prestigeAppearanceForm.glowOpacity,
+      },
+    })
+    setPrestigeAppearanceForm(res.cMoonPrestigeAppearance)
+    prestigeAppearanceSaved.value = true
+  } catch (e) {
+    prestigeAppearanceError.value = e?.data?.statusMessage || 'Failed to save prestige appearance'
+  } finally {
+    prestigeAppearanceSaving.value = false
+  }
+}
+
 function startAddPrestigeLevel() {
   const nextLevel = prestigeLevels.value.length
     ? Math.max(...prestigeLevels.value.map(l => l.level)) + 1
@@ -3364,6 +3492,7 @@ async function load() {
     cMoonEnabledAt.value = data.cMoonEnabledAt
     optOutCooldownDays.value = Number.isInteger(data.cMoonOptOutCooldownDays) ? data.cMoonOptOutCooldownDays : 14
     prestigeEnabled.value = !!data.cMoonPrestigeEnabled
+    setPrestigeAppearanceForm(data.cMoonPrestigeAppearance)
     enemyBattlesEnabled.value = !!data.cMoonEnemyBattlesEnabled
     battlePopupChancePercent.value = Number.isInteger(data.cMoonBattlePopupChancePercent) ? data.cMoonBattlePopupChancePercent : 3
     battlePopupCooldownMinutes.value = Number.isInteger(data.cMoonBattlePopupCooldownMinutes) ? data.cMoonBattlePopupCooldownMinutes : 20

@@ -5,7 +5,8 @@
 import { defineEventHandler, readBody, getRequestHeader, createError } from 'h3'
 import { prisma as db } from '@/server/prisma'
 import { logAdminChange } from '@/server/utils/adminChangeLog'
-import { invalidateGlobalConfigCache } from '@/server/utils/cmoon'
+import { invalidateGlobalConfigCache, isValidHexColor } from '@/server/utils/cmoon'
+import { parseCMoonPrestigeGradientColors, resolveCMoonPrestigeAppearance } from '@/server/utils/cmoonPrestigeAppearance'
 import { assertSameOrigin } from '@/server/utils/requireAdmin'
 
 export default defineEventHandler(async (event) => {
@@ -58,6 +59,49 @@ export default defineEventHandler(async (event) => {
   // comment and server/utils/cmoonPrestige.js.
   if (body?.cMoonPrestigeEnabled !== undefined) {
     data.cMoonPrestigeEnabled = !!body.cMoonPrestigeEnabled
+  }
+
+  // "Epic" prestige-cMoon appearance — see GlobalGameConfig.cMoonPrestigeGradientColors's own
+  // schema comment and resolveCMoonPrestigeAppearance in server/utils/cmoon.js, the only reader.
+  // Each of the four is independently omittable (undefined = leave as-is) and independently
+  // resettable to the shipped default by explicitly sending null.
+  if (body?.cMoonPrestigeGradientColors !== undefined) {
+    const parsed = parseCMoonPrestigeGradientColors(body.cMoonPrestigeGradientColors)
+    if (!parsed.ok) throw createError({ statusCode: 400, statusMessage: parsed.message })
+    data.cMoonPrestigeGradientColors = parsed.data
+  }
+  if (body?.cMoonPrestigeAccentColor !== undefined) {
+    if (body.cMoonPrestigeAccentColor !== null && !isValidHexColor(body.cMoonPrestigeAccentColor)) {
+      throw createError({ statusCode: 400, statusMessage: 'Accent color must be a hex value like #3366ff' })
+    }
+    data.cMoonPrestigeAccentColor = body.cMoonPrestigeAccentColor || null
+  }
+  if (body?.cMoonPrestigeGlowBlurPx !== undefined) {
+    if (body.cMoonPrestigeGlowBlurPx === null) {
+      data.cMoonPrestigeGlowBlurPx = null
+    } else {
+      // Strictly typeof 'number', not Number(...) — a cleared <input> can submit '' (an admin
+      // selects-all-and-deletes meaning to retype), and Number('') is 0, which would otherwise
+      // silently pass the 0-12 range check and save as "no glow" rather than erroring.
+      const px = body.cMoonPrestigeGlowBlurPx
+      if (typeof px !== 'number' || !Number.isInteger(px) || px < 0 || px > 12) {
+        throw createError({ statusCode: 400, statusMessage: 'Glow blur must be a whole number of pixels between 0 and 12' })
+      }
+      data.cMoonPrestigeGlowBlurPx = px
+    }
+  }
+  if (body?.cMoonPrestigeGlowOpacity !== undefined) {
+    if (body.cMoonPrestigeGlowOpacity === null) {
+      data.cMoonPrestigeGlowOpacity = null
+    } else {
+      // See the matching comment on cMoonPrestigeGlowBlurPx above — Number('') is 0, a valid
+      // opacity, so a cleared field must be rejected by type, not coerced.
+      const opacity = body.cMoonPrestigeGlowOpacity
+      if (typeof opacity !== 'number' || !Number.isFinite(opacity) || opacity < 0 || opacity > 1) {
+        throw createError({ statusCode: 400, statusMessage: 'Glow opacity must be a number between 0 and 1' })
+      }
+      data.cMoonPrestigeGlowOpacity = opacity
+    }
   }
 
   // Master on/off switch for the whole cMoon Enemy Battles feature — see
@@ -459,6 +503,10 @@ export default defineEventHandler(async (event) => {
       cMoonWeeklyRecapMinute: existing?.cMoonWeeklyRecapMinute,
       cMoonSeasonMvpRecapEnabled: existing?.cMoonSeasonMvpRecapEnabled,
       cMoonSharedBossDefeatAnnounceEnabled: existing?.cMoonSharedBossDefeatAnnounceEnabled,
+      cMoonPrestigeGradientColors: existing?.cMoonPrestigeGradientColors,
+      cMoonPrestigeAccentColor: existing?.cMoonPrestigeAccentColor,
+      cMoonPrestigeGlowBlurPx: existing?.cMoonPrestigeGlowBlurPx,
+      cMoonPrestigeGlowOpacity: existing?.cMoonPrestigeGlowOpacity,
     },
     newValue: {
       cMoonEnabled: enabled,
@@ -508,6 +556,10 @@ export default defineEventHandler(async (event) => {
       cMoonWeeklyRecapMinute: updated.cMoonWeeklyRecapMinute,
       cMoonSeasonMvpRecapEnabled: updated.cMoonSeasonMvpRecapEnabled,
       cMoonSharedBossDefeatAnnounceEnabled: updated.cMoonSharedBossDefeatAnnounceEnabled,
+      cMoonPrestigeGradientColors: updated.cMoonPrestigeGradientColors,
+      cMoonPrestigeAccentColor: updated.cMoonPrestigeAccentColor,
+      cMoonPrestigeGlowBlurPx: updated.cMoonPrestigeGlowBlurPx,
+      cMoonPrestigeGlowOpacity: updated.cMoonPrestigeGlowOpacity,
     },
   })
 
@@ -560,5 +612,6 @@ export default defineEventHandler(async (event) => {
     cMoonWeeklyRecapMinute: updated.cMoonWeeklyRecapMinute,
     cMoonSeasonMvpRecapEnabled: updated.cMoonSeasonMvpRecapEnabled,
     cMoonSharedBossDefeatAnnounceEnabled: updated.cMoonSharedBossDefeatAnnounceEnabled,
+    cMoonPrestigeAppearance: resolveCMoonPrestigeAppearance(updated),
   }
 })

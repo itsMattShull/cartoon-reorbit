@@ -922,6 +922,12 @@ export function isValidDiscordSnowflake(value) {
   return typeof value === 'string' && DISCORD_SNOWFLAKE_RE.test(value)
 }
 
+// Prestige-cMoon appearance resolution/validation (GlobalGameConfig.cMoonPrestigeGradientColors
+// etc.) lives in its own pure, DB-free module — server/utils/cmoonPrestigeAppearance.js — same
+// "pure logic gets its own testable file" precedent cmoonEnemyMap.js already sets, rather than
+// adding to this already-heavy module (prisma, BullMQ queues, Discord). Import from there
+// directly, not from here.
+
 // Allow-list checked before any value reaches Prisma, matching the isValidHexColor /
 // isValidDiscordSnowflake convention above — an invalid enum value should fail with a clean 400
 // here, not surface as an unhandled Prisma validation error from the write itself. Imported from

@@ -2569,6 +2569,20 @@ model GlobalGameConfig {
   // recorded. When off, the Settings-page prestige section and its endpoints simply report the
   // feature as unavailable; nothing about a player's existing prestigeLevel is touched.
   cMoonPrestigeEnabled                 Boolean   @default(false)
+  // Admin-editable "epic" visual treatment for any cMoon flagged isPrestigeCMoon — the rainbow
+  // gradient ring on cMoon Nav (CMoonNav.vue's .cmn-orbit-prestige-glow) and the shimmering
+  // "✦ Prestige cMoon" badge on the cMoon page (CMoonPage.vue's .cmp-prestige-badge) both read
+  // these same four fields via resolveCMoonPrestigeAppearance in server/utils/cmoon.js rather
+  // than hardcoding their own colors, so an admin can reskin the whole "prestige" look site-wide
+  // without a code change. Global, not per-cMoon, same as cMoonPrestigeEnabled above being one
+  // on/off switch rather than per-cMoon — every prestige cMoon shares one look. Null for any of
+  // these falls back to the exact colors/values this treatment originally shipped with (see the
+  // DEFAULT_CMOON_PRESTIGE_* constants in server/utils/cmoon.js), so an admin who never visits
+  // this screen sees unchanged behavior.
+  cMoonPrestigeGradientColors           String? // JSON array of 2-6 "#rrggbb" strings
+  cMoonPrestigeAccentColor              String? // "#rrggbb" — orbit tile border, ✦ mark, badge glow tint
+  cMoonPrestigeGlowBlurPx               Int? // orbit ring's blur radius in px, 0-12
+  cMoonPrestigeGlowOpacity              Float? // orbit ring's opacity, 0-1
   // Weekly cMoon team-leaderboard scoring rules (see server/utils/cmoon.js
   // runDailyCMoonScoring / recordDailyTaskCompletions). Admin-editable via
   // Admin > cMoons > Scoring Rules; changes apply forward-only to future cron

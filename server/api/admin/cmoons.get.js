@@ -2,6 +2,7 @@
 import { defineEventHandler } from 'h3'
 import { prisma as db } from '@/server/prisma'
 import { requireAdmin } from '@/server/utils/requireAdmin'
+import { resolveCMoonPrestigeAppearance } from '@/server/utils/cmoonPrestigeAppearance'
 
 export default defineEventHandler(async (event) => {
   await requireAdmin(event)
@@ -67,6 +68,8 @@ export default defineEventHandler(async (event) => {
         cMoonSeasonMvpRecapEnabled: true,
         cMoonSharedBossDefeatAnnounceEnabled: true,
         cMoonEnemyCaptureMusicPath: true,
+        cMoonPrestigeGradientColors: true, cMoonPrestigeAccentColor: true,
+        cMoonPrestigeGlowBlurPx: true, cMoonPrestigeGlowOpacity: true,
       },
     }),
   ])
@@ -116,6 +119,7 @@ export default defineEventHandler(async (event) => {
     cMoonSeasonMvpRecapEnabled: !!config?.cMoonSeasonMvpRecapEnabled,
     cMoonSharedBossDefeatAnnounceEnabled: !!config?.cMoonSharedBossDefeatAnnounceEnabled,
     cMoonEnemyCaptureMusicPath: config?.cMoonEnemyCaptureMusicPath || null,
+    cMoonPrestigeAppearance: resolveCMoonPrestigeAppearance(config),
     cmoons: cmoons.map(c => ({
       id: c.id,
       name: c.name,
