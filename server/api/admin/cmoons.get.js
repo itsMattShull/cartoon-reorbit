@@ -68,6 +68,7 @@ export default defineEventHandler(async (event) => {
         cMoonSeasonMvpRecapEnabled: true,
         cMoonSharedBossDefeatAnnounceEnabled: true,
         cMoonEnemyCaptureMusicPath: true,
+        cMoonRaidCountdownStartSoundPath: true,
         cMoonPrestigeGradientColors: true, cMoonPrestigeAccentColor: true,
         cMoonPrestigeGlowBlurPx: true, cMoonPrestigeGlowOpacity: true,
       },
@@ -120,6 +121,7 @@ export default defineEventHandler(async (event) => {
     cMoonSeasonMvpRecapEnabled: !!config?.cMoonSeasonMvpRecapEnabled,
     cMoonSharedBossDefeatAnnounceEnabled: !!config?.cMoonSharedBossDefeatAnnounceEnabled,
     cMoonEnemyCaptureMusicPath: config?.cMoonEnemyCaptureMusicPath || null,
+    cMoonRaidCountdownStartSoundPath: config?.cMoonRaidCountdownStartSoundPath || null,
     cMoonPrestigeAppearance: resolveCMoonPrestigeAppearance(config),
     cmoons: cmoons.map(c => ({
       id: c.id,

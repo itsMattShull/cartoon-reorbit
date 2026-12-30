@@ -353,6 +353,9 @@ function publicRaidView(raid) {
     // battle's own enemy serialization.
     enemySounds: raid.enemySounds,
     battleMusicPath: raid.battleMusicPath,
+    // Snapshotted once at creation (see raid.countdownStartSoundPath's own comment above) — the
+    // client plays this once when fullPartyGraceDeadlineAt below transitions from null to set.
+    countdownStartSoundPath: raid.countdownStartSoundPath || null,
     // Snapshotted once at creation, same as enemySounds/battleMusicPath above — the full active
     // taunt pool for each trigger moment (see CMoonEnemyTaunt's own schema comment), sent as a
     // list rather than one pre-picked line so the client does its own random pick at the actual
@@ -2303,6 +2306,11 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
         enemyName: enemyMember.name, enemyImagePath: enemyMember.imagePath || null,
         enemySounds: resolveMemberSoundPaths(enemyMember, enemyMember.faction),
         battleMusicPath: enemyMember.faction?.battleMusicPath || null,
+        // GlobalGameConfig.cMoonRaidCountdownStartSoundPath — ONE site-wide sound (not per-boss,
+        // unlike enemySounds/battleMusicPath above), snapshotted here same "never retroactive
+        // mid-raid" discipline as every other admin-configured raid value. The client plays this
+        // once when fullPartyGraceDeadlineAt (below) transitions from null to set.
+        countdownStartSoundPath: config?.cMoonRaidCountdownStartSoundPath || null,
         // Same shape useCMoonBattlePopup.js's solo flow already sends the client — see
         // publicRaidView's own comment on why this is a pool, not one pre-picked line. Merges
         // this member's own unique taunts with its faction's shared pool (see mergeTauntPools).

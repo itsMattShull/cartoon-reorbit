@@ -1107,6 +1107,22 @@ watch(soundsEnabled, (on) => {
   else battleMusic.stop()
 })
 
+// Countdown-to-start sound — fires once each time fullPartyGraceDeadlineAt (see the "Party's full
+// — fight starts in Xs" banner above) transitions from unset to set FOR THE SAME RAID, not on
+// every state push while it stays set, and never retroactively for a raid whose grace period was
+// already set the moment this page first saw it (e.g. following a "next raid" link straight into
+// an already-mid-grace raid without a full remount) — same "don't replay a moment that already
+// happened before you looked" spirit as the appear sound below. Watching [id, deadline] together
+// (rather than deadline alone, guarded by a plain boolean) is what makes the "same raid" half of
+// that safe regardless of watcher registration order — a raid-id change on its own never counts
+// as a transition, however the two raids' own deadlines compare. If the party loses a member and
+// later re-fills before combat actually starts, a fresh grace period plays the sound again — a
+// genuine new "about to start" moment, same as the first one.
+watch(() => [raid.value?.id, raid.value?.fullPartyGraceDeadlineAt], ([id, deadline], prev) => {
+  const [prevId, prevDeadline] = prev || []
+  if (deadline && !prevDeadline && id === prevId) playSound(raid.value?.countdownStartSoundPath)
+})
+
 // ── Captain entrance banner — a one-time, purely cosmetic "epic" moment naming every cMoon
 // captain in the party (see CMoonCaptain's own schema comment), meant to pump up everyone else in
 // the raid. Fires on the same "first time this page has raid data" trigger as the appear sound/

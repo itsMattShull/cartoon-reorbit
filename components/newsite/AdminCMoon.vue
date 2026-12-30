@@ -363,6 +363,28 @@
           </p>
           <p v-if="raidAfkKickRoundsError" class="text-[11px] text-red-600 mt-1">{{ raidAfkKickRoundsError }}</p>
 
+          <div class="pt-1 mt-3 border-t">
+            <span class="text-xs font-medium">Countdown-to-start sound</span>
+            <p class="text-[11px] text-gray-600 mt-0.5">
+              Plays once for every participant the instant a raid's join window fills and the final
+              "party's full — fight starts in Xs" grace countdown begins — one track for the whole
+              site, same "universal, not per-boss" scope as Manage cMoon Enemies' own capture music.
+              Only affects a raid created after this is saved.
+            </p>
+            <div class="flex items-center gap-4 flex-wrap mt-1">
+              <audio v-if="raidCountdownSoundPath" :src="raidCountdownSoundPath" controls class="h-8" style="max-width: 220px;" />
+              <span v-else class="text-[10px] text-gray-400">No sound</span>
+              <div class="space-y-2 flex-1 min-w-[200px]">
+                <input type="file" accept="audio/mpeg,audio/ogg,audio/wav,.mp3,.ogg,.wav" class="block w-full" @change="uploadRaidCountdownSound" />
+                <p v-if="raidCountdownSoundError" class="text-[11px] text-red-600">{{ raidCountdownSoundError }}</p>
+                <button
+                  v-if="raidCountdownSoundPath" type="button" class="text-[11px] text-red-600 hover:underline disabled:opacity-40"
+                  :disabled="raidCountdownSoundSaving" @click="removeRaidCountdownSound"
+                >Remove</button>
+              </div>
+            </div>
+          </div>
+
           <label class="block text-xs font-medium mb-1 mt-3">Solo raid reward multiplier, % (100-500)</label>
           <div class="flex items-center gap-2">
             <input
@@ -2174,6 +2196,12 @@ const raidRoundTimeoutError = ref('')
 const raidAfkKickRounds = ref(4)
 const raidAfkKickRoundsSaving = ref(false)
 const raidAfkKickRoundsError = ref('')
+// GlobalGameConfig.cMoonRaidCountdownStartSoundPath — ONE site-wide track, uploaded/cleared via
+// its own dedicated endpoints (not cmoon-settings.post.js, which only handles plain toggle/number
+// fields), same shape AdminCMoonEnemies.vue's own capture-music control already uses.
+const raidCountdownSoundPath = ref('')
+const raidCountdownSoundSaving = ref(false)
+const raidCountdownSoundError = ref('')
 const raidSoloRewardMultiplierPercent = ref(100)
 const raidSoloRewardSaving = ref(false)
 const raidSoloRewardError = ref('')
@@ -3708,6 +3736,7 @@ async function load() {
     raidAfkKickPenaltySeconds.value = Number.isInteger(data.cMoonRaidAfkKickPenaltySeconds) ? data.cMoonRaidAfkKickPenaltySeconds : 0
     raidRoundTimeoutSeconds.value = Number.isInteger(data.cMoonRaidRoundTimeoutSeconds) ? data.cMoonRaidRoundTimeoutSeconds : 15
     raidAfkKickRounds.value = Number.isInteger(data.cMoonRaidAfkKickRounds) ? data.cMoonRaidAfkKickRounds : 4
+    raidCountdownSoundPath.value = data.cMoonRaidCountdownStartSoundPath || ''
     raidSoloRewardMultiplierPercent.value = data.cMoonRaidSoloRewardMultiplierPercent ?? 100
     enemyBattleDefaultHp.value = Number.isInteger(data.cMoonEnemyBattleDefaultHp) ? data.cMoonEnemyBattleDefaultHp : 5
     enemyBattleStartingStamina.value = Number.isInteger(data.cMoonEnemyBattleStartingStamina) ? data.cMoonEnemyBattleStartingStamina : 3
@@ -4176,6 +4205,48 @@ async function saveRaidAfkKickRounds() {
     raidAfkKickRoundsError.value = e?.data?.statusMessage || 'Failed to save AFK-kick threshold'
   } finally {
     raidAfkKickRoundsSaving.value = false
+  }
+}
+
+async function uploadRaidCountdownSound(ev) {
+  raidCountdownSoundError.value = ''
+  const f = ev.target.files?.[0] || null
+  if (!f) return
+  if (!['audio/mpeg', 'audio/ogg', 'audio/wav'].includes(f.type)) {
+    raidCountdownSoundError.value = 'MP3, OGG, or WAV only.'
+    ev.target.value = ''
+    return
+  }
+  if (f.size > 3 * 1024 * 1024) {
+    raidCountdownSoundError.value = 'Audio must be 3MB or smaller.'
+    ev.target.value = ''
+    return
+  }
+  raidCountdownSoundSaving.value = true
+  try {
+    const fd = new FormData()
+    fd.append('audio', f)
+    const res = await $fetch('/api/admin/cmoon-settings/raid-countdown-sound', { method: 'POST', body: fd })
+    raidCountdownSoundPath.value = res.cMoonRaidCountdownStartSoundPath || ''
+  } catch (e) {
+    raidCountdownSoundError.value = e?.data?.statusMessage || 'Upload failed.'
+  } finally {
+    raidCountdownSoundSaving.value = false
+    ev.target.value = ''
+  }
+}
+
+async function removeRaidCountdownSound() {
+  if (!confirm('Remove the raid countdown-to-start sound?')) return
+  raidCountdownSoundError.value = ''
+  raidCountdownSoundSaving.value = true
+  try {
+    await $fetch('/api/admin/cmoon-settings/raid-countdown-sound', { method: 'DELETE' })
+    raidCountdownSoundPath.value = ''
+  } catch (e) {
+    raidCountdownSoundError.value = e?.data?.statusMessage || 'Failed to remove'
+  } finally {
+    raidCountdownSoundSaving.value = false
   }
 }
 
