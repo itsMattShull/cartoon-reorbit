@@ -863,6 +863,10 @@ model User {
   // opt-OUT. Checked in notifyCMoonRaidLobbyOpened/notifyCMoonRaidBossStarted/
   // notifyCMoonRaidPreviewStarted (server/utils/notifications.js) before a row is ever written —
   // muting suppresses creation entirely rather than just hiding already-created rows client-side.
+  // Also gates notifyRaidStartingByUserIds (server/utils/discord.js) — the Discord DM telling
+  // every still-present participant that THEIR raid's lobby just moved into live combat
+  // (cmoonRaidSocket.js's startCombat), same "don't bug me about raid stuff" intent as the two
+  // notification types above, just over a different channel (a DM, not a Notification row).
   muteRaidNotifications  Boolean         @default(false)
   // MyOrbit (live avatar chat rooms) moderation state — scoped to MyOrbit only, deliberately
   // separate from the site-wide `banned`/`suspendedUntil` above: an admin can silence someone in
@@ -2491,6 +2495,7 @@ model GlobalGameConfig {
   gameTileCloneadoodledooImagePath     String?
   gameTileGhostchaserImagePath         String?
   gameTileMinigolfImagePath            String?
+  gameTileBattleblitzImagePath         String?
   // Account-dissolve "featured auction" rules: cToons matching any of these
   // rarities/series/sets are marked isFeatured when an account is dissolved.
   // Each is a JSON array of strings, edited via the "Edit Featured" modal on
@@ -2835,6 +2840,16 @@ model GlobalGameConfig {
   // consecutiveAfkRounds count or threshold. See cMoonRaidAfkKickPenaltyEnabled/Seconds above for
   // the separate, optional extra cooldown charged once a player actually gets kicked this way.
   cMoonRaidAfkKickRounds                Int       @default(4)
+  // Optional MP3/OGG/WAV (uploaded via a dedicated admin endpoint, sniffed by magic bytes same as
+  // every other audio upload in this codebase), played once for every raid participant the instant
+  // the join-window countdown transitions into the final "party's full — fight starts in Xs" grace
+  // period (see CMoonEnemyRaid.fullPartyGraceDeadlineAt's own comment in cmoonRaidSocket.js) — the
+  // moment the lobby is about to close and combat is about to begin. ONE track for the whole site,
+  // same "universal regardless of faction/boss" scope as cMoonEnemyCaptureMusicPath above, not a
+  // per-enemy/per-faction sound. Snapshotted onto each raid at creation (raid.countdownStartSoundPath
+  // in cmoonRaidSocket.js), same "never retroactive mid-raid" rule as every other raid-wide value
+  // read at FORMING time. Null (the default) means no sound plays.
+  cMoonRaidCountdownStartSoundPath      String?
   // Every player's starting/max HP for a cMoon Enemy Battle (solo or raid), before any per-rank
   // bonus below — admin-editable here (Manage cMoons) instead of the server/utils/cmoonEnemyBattle.js
   // PLAYER_MAX_HP constant it replaces as the live source of truth; that constant now only serves

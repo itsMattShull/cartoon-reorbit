@@ -76,7 +76,7 @@ import { prisma as db } from '../prisma.js'
 import { getGlobalConfig, getPlayerCombatMaxHp, isCMoonCaptain, resolveCaptainDisplayCMoonId, displayRankName, setChosenSpecialAttack } from './cmoon.js'
 import { grantRewardInTx, enqueueCtoonJobs, processAchievementsForUser } from './achievements.js'
 import { recomputeCMoonPointsForUsers } from '../cron/cmoon-points-aggregate.js'
-import { announceCMoonRaidBoss, resolveCMoonRaidDiscordChannelId, sendCMoonTeamUpdate, startThreadFromMessage } from './discord.js'
+import { announceCMoonRaidBoss, resolveCMoonRaidDiscordChannelId, sendCMoonTeamUpdate, startThreadFromMessage, notifyRaidStartingByUserIds } from './discord.js'
 import { getActiveBossLoreRiddle } from './cmoonRiddle.js'
 import { notifyCMoonRaidLobbyOpened, notifyCMoonRaidKickedAfk } from './notifications.js'
 import { pushUserNotifications } from './realtimeNotify.js'
@@ -353,6 +353,9 @@ function publicRaidView(raid) {
     // battle's own enemy serialization.
     enemySounds: raid.enemySounds,
     battleMusicPath: raid.battleMusicPath,
+    // Snapshotted once at creation (see raid.countdownStartSoundPath's own comment above) — the
+    // client plays this once when fullPartyGraceDeadlineAt below transitions from null to set.
+    countdownStartSoundPath: raid.countdownStartSoundPath || null,
     // Snapshotted once at creation, same as enemySounds/battleMusicPath above — the full active
     // taunt pool for each trigger moment (see CMoonEnemyTaunt's own schema comment), sent as a
     // list rather than one pre-picked line so the client does its own random pick at the actual
@@ -851,6 +854,12 @@ function startCombat(io, raid) {
   }
   openRound(io, raid)
   broadcastLobby() // no longer joinable — the lobby moves it to "battle underway"
+  // Discord ping for every participant still here — combat (and its round timer / AFK-kick
+  // tracking) just started, and someone who joined a slow-filling lobby a while ago may have
+  // wandered off by now. Fire-and-forget, same stance every other notify* call in this file takes.
+  notifyRaidStartingByUserIds(db, {
+    raidId: raid.id, enemyName: raid.enemyName, userIds: [...raid.participants.keys()],
+  }).catch(err => console.error('[cmoonRaidSocket] notifyRaidStartingByUserIds failed:', err?.message || err))
 }
 
 // ── Wind-up/telegraph moves (see CMoonEnemyWindUpMove's own schema comment) ───────────────────
@@ -2297,6 +2306,11 @@ export function registerCMoonRaid(io, socket, resolveSocketUser) {
         enemyName: enemyMember.name, enemyImagePath: enemyMember.imagePath || null,
         enemySounds: resolveMemberSoundPaths(enemyMember, enemyMember.faction),
         battleMusicPath: enemyMember.faction?.battleMusicPath || null,
+        // GlobalGameConfig.cMoonRaidCountdownStartSoundPath — ONE site-wide sound (not per-boss,
+        // unlike enemySounds/battleMusicPath above), snapshotted here same "never retroactive
+        // mid-raid" discipline as every other admin-configured raid value. The client plays this
+        // once when fullPartyGraceDeadlineAt (below) transitions from null to set.
+        countdownStartSoundPath: config?.cMoonRaidCountdownStartSoundPath || null,
         // Same shape useCMoonBattlePopup.js's solo flow already sends the client — see
         // publicRaidView's own comment on why this is a pool, not one pre-picked line. Merges
         // this member's own unique taunts with its faction's shared pool (see mergeTauntPools).

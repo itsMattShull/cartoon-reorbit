@@ -5,6 +5,7 @@ import { defineEventHandler, createError } from 'h3'
 import { prisma } from '@/server/prisma'
 import { getGlobalConfig, isCMoonCaptain, resolveCaptainDisplayCMoonId, displayRankName } from '@/server/utils/cmoon'
 import { resolveBorderStyle, resolveGlowStyle } from '@/server/utils/czoneEffect'
+import { resolveZoneCosmeticStyles } from '@/server/utils/czoneZoneCosmetic'
 import { ogGtoonDisplay } from '~/server/utils/ogGtoonDisplay'
 import { getOfficialUsername } from '@/server/utils/systemAccounts'
 import { gridPlacement } from '@/server/utils/recyclonRecycle'
@@ -15,13 +16,26 @@ import { keepBurnedCzoneSlot } from '@/server/utils/czoneBurned'
 // route's own "Henry Orbit's Recyclon" comment further down for the full picture.
 const RECYCLON_DISPLAY_COUNT = 40
 
+// A zone's own borderCMoonId/glowCMoonId key is present (string or null) only once a player has
+// explicitly picked something for that specific zone via the per-zone picker — absent means
+// "inherit the account-wide default" (see server/utils/czoneZoneCosmetic.js's own header comment
+// and resolveZoneCosmetics below). Carries that presence/absence through zone normalization
+// rather than discarding it the way a fresh `{ background, toons }` reconstruction would.
+function withZoneCosmeticKeys(target, subZone) {
+  if (subZone && typeof subZone === 'object') {
+    if (Object.prototype.hasOwnProperty.call(subZone, 'borderCMoonId')) target.borderCMoonId = subZone.borderCMoonId
+    if (Object.prototype.hasOwnProperty.call(subZone, 'glowCMoonId')) target.glowCMoonId = subZone.glowCMoonId
+  }
+  return target
+}
+
 function normalizeZones(layoutData, background, targetCount) {
   let zones = []
   if (layoutData && typeof layoutData === 'object' && Array.isArray(layoutData.zones)) {
-    zones = layoutData.zones.map((subZone) => ({
+    zones = layoutData.zones.map((subZone) => withZoneCosmeticKeys({
       background: typeof subZone?.background === 'string' ? subZone.background : '',
       toons: Array.isArray(subZone?.toons) ? subZone.toons : []
-    }))
+    }, subZone))
   } else if (Array.isArray(layoutData)) {
     zones = [{
       background: typeof background === 'string' ? background : '',
@@ -276,10 +290,10 @@ export default defineEventHandler(async (event) => {
         if (kept.length !== (subZone.toons || []).length) {
           dirty = true
         }
-        return {
+        return withZoneCosmeticKeys({
           background: subZone.background || '',
           toons: kept
-        }
+        }, subZone)
       })
 
       if (dirty) {
@@ -335,6 +349,16 @@ export default defineEventHandler(async (event) => {
     normalizedZones[0] = { background: normalizedZones[0]?.background || '', toons: pendingToons }
   }
 
+  // Each zone's OWN effective border/glow (its explicit pick, else the account-wide default) —
+  // see resolveZoneCosmeticStyles' own header comment. Computed once here, up front, so the
+  // enrichment map below stays a plain synchronous .map().
+  const zoneCosmetics = await resolveZoneCosmeticStyles(prisma, {
+    userId: user.id,
+    zones: normalizedZones,
+    equippedBorderCMoonId: user.equippedBorderCMoonId,
+    equippedGlowCMoonId: user.equippedGlowCMoonId,
+  })
+
   // 6) Enrich each sub-zone’s toons with metadata
   const enrichedZones = normalizedZones.map((subZone, zoneIdx) => {
     const visibleToons = (subZone.toons || []).filter((item) => ownedSet.has(item.id))
@@ -378,9 +402,17 @@ export default defineEventHandler(async (event) => {
         secondEditionOverlaySize: meta.secondEditionOverlaySize ?? null
       }
     })
+    const cosmetic = zoneCosmetics[zoneIdx] || {}
     return {
       background: subZone.background || '',
-      toons: enrichedToons
+      toons: enrichedToons,
+      // This zone's OWN effective cosmetics (see resolveZoneCosmeticStyles) — independent of the
+      // ownerName-level border/glow fields below, which stay the account-wide default for any
+      // other consumer that isn't zone-aware yet.
+      borderCMoonId: cosmetic.borderCMoonId ?? null,
+      glowCMoonId: cosmetic.glowCMoonId ?? null,
+      border: cosmetic.border ?? null,
+      glow: cosmetic.glow ?? null
     }
   })
 

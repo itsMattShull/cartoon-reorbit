@@ -135,6 +135,7 @@ export const ADMIN_API_SEGMENT_PERMS = {
   'reorbit-recyclon-settings': ['reorbitRecyclon'],
   'reorbit-recyclon-sound': ['reorbitRecyclon'],
   'cmoon-pvp-tournaments': ['cMoonPvp'],
+  'cmoon-rank-player': ['cMoon'],
   'cmoon-rank-tiers': ['cMoon'],
   'cmoon-riddles': ['cMoonRiddles'],
   'cmoon-scoring': ['cMoon'],
