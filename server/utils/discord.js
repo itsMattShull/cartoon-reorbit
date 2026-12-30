@@ -9,6 +9,13 @@ export function auctionLink(auctionId) {
     : `http://localhost:3000/AuctionHouse/${auctionId}`
 }
 
+export function cmoonRaidLink(raidId) {
+  const isProd = process.env.NODE_ENV === 'production'
+  return isProd
+    ? `https://www.cartoonreorbit.com/cmoon-raid/${raidId}`
+    : `http://localhost:3000/cmoon-raid/${raidId}`
+}
+
 function getAnnouncementsBotToken() {
   return process.env.DISCORD_ANNOUNCEMENTS_BOT_TOKEN || process.env.BOT_TOKEN
 }
@@ -283,6 +290,41 @@ export async function notifyOutbidByUserId(prisma, userId, auctionId) {
     ]
 
     await sendDiscordDMByDiscordId(u.discordId, lines.join('\n'))
+  } catch {
+    // ignore failures
+  }
+}
+
+/**
+ * DMs every still-present participant of a raid the instant its lobby moves into live combat
+ * (server/utils/cmoonRaidSocket.js's startCombat). A FORMING lobby can sit open for a while
+ * waiting for the party to fill — long enough that someone who joined early wanders off — and the
+ * round timer / AFK-kick tracking only start counting down once combat actually begins, so this is
+ * the one moment a returning ping actually helps. Gated on User.muteRaidNotifications, the same
+ * toggle notifyCMoonRaidLobbyOpened/notifyCMoonRaidBossStarted/notifyCMoonRaidPreviewStarted
+ * already check (see that field's own schema comment) — one set-based lookup here rather than a
+ * query per participant. Non-throwing: a DM failure must never affect the raid itself.
+ */
+export async function notifyRaidStartingByUserIds(prisma, { raidId, enemyName, userIds }) {
+  const unique = [...new Set((Array.isArray(userIds) ? userIds : []).filter(id => typeof id === 'string' && id))]
+  if (!prisma || !unique.length) return
+  try {
+    const users = await prisma.user.findMany({
+      where: { id: { in: unique } },
+      select: { discordId: true, muteRaidNotifications: true, username: true }
+    })
+    const officialUsername = getOfficialUsername()
+    const link = cmoonRaidLink(raidId)
+    const lines = [
+      `⚔️ Your raid against **${enemyName || 'a cMoon enemy'}** has started!`,
+      `Get back in before you're auto-kicked for inactivity.`,
+      ``,
+      `Join the fight: ${link}`
+    ]
+    await Promise.all(users.map(u => {
+      if (!u.discordId || u.muteRaidNotifications || u.username === officialUsername) return null
+      return sendDiscordDMByDiscordId(u.discordId, lines.join('\n'))
+    }))
   } catch {
     // ignore failures
   }

@@ -90,19 +90,19 @@
             </button>
 
             <template v-if="isOwnZone && ownedBorders.length">
-              <div class="cz-options-label">🔲 Border: {{ displayedBorder ? displayedBorder.name : 'None' }}</div>
+              <div class="cz-options-label">🔲 Border (Zone {{ cz.activeZone + 1 }}): {{ displayedBorder ? displayedBorder.name : 'None' }}</div>
               <div class="cz-options-choices">
                 <button
                   type="button"
                   class="cz-cosmetic-option"
-                  :class="{ active: !equippedBorderCMoonId }"
+                  :class="{ active: !activeZoneBorderCMoonId }"
                   @click="setBorder(null)"
                 >None</button>
                 <button
                   v-for="b in ownedBorders" :key="b.cMoonId"
                   type="button"
                   class="cz-cosmetic-option"
-                  :class="{ active: equippedBorderCMoonId === b.cMoonId }"
+                  :class="{ active: activeZoneBorderCMoonId === b.cMoonId }"
                   :style="{ '--cz-border-color': b.color }"
                   @click="setBorder(b.cMoonId)"
                 >{{ b.name }}</button>
@@ -110,19 +110,19 @@
             </template>
 
             <template v-if="isOwnZone && ownedGlows.length">
-              <div class="cz-options-label">✨ Glow: {{ displayedGlow ? displayedGlow.name : 'None' }}</div>
+              <div class="cz-options-label">✨ Glow (Zone {{ cz.activeZone + 1 }}): {{ displayedGlow ? displayedGlow.name : 'None' }}</div>
               <div class="cz-options-choices">
                 <button
                   type="button"
                   class="cz-cosmetic-option"
-                  :class="{ active: !equippedGlowCMoonId }"
+                  :class="{ active: !activeZoneGlowCMoonId }"
                   @click="setGlow(null)"
                 >None</button>
                 <button
                   v-for="g in ownedGlows" :key="g.cMoonId"
                   type="button"
                   class="cz-cosmetic-option"
-                  :class="{ active: equippedGlowCMoonId === g.cMoonId }"
+                  :class="{ active: activeZoneGlowCMoonId === g.cMoonId }"
                   :style="{ '--cz-border-color': g.color }"
                   @click="setGlow(g.cMoonId)"
                 >{{ g.name }}</button>
@@ -644,37 +644,42 @@ function canvasH() { return CANVAS_H }
 const { user, fetchSelf } = useAuth()
 const cz = useNewSiteCzoneState()
 
-// cMoon affinity border — which cMoon's colorized cZone border (if any) the caller has
-// equipped, and the set they can choose from (see /api/auth/me's ownedBorders). Read from
-// `user`, not a dedicated fetch: the session payload already carries both, and every border
-// change already forces a fetchSelf refresh.
+// cMoon affinity border — the catalog of cMoons the caller has EARNED a border for (see
+// /api/auth/me's ownedBorders; unaffected by zone scoping, it's just "what can be picked from").
+// Which one is actually equipped is a PER-ZONE choice now (see displayedBorder/
+// activeZoneBorderCMoonId below) — a player can show a different border (or none) on each cZone
+// zone instead of one account-wide pick.
 const ownedBorders = computed(() => user.value?.ownedBorders || [])
-const equippedBorderCMoonId = computed(() => user.value?.equippedBorderCMoonId || null)
+// This zone's (cz.value.activeZone's) own effective border/glow cMoonId — its explicit pick if
+// it has one, else the account-wide default (see server/utils/czoneZoneCosmetic.js), as already
+// resolved server-side into each zone's own borderCMoonId/glowCMoonId by loadZone. Drives the
+// "cZone Options" picker's active-checkbox state below.
+const activeZoneBorderCMoonId = computed(() => cz.value.zones?.[cz.value.activeZone]?.borderCMoonId ?? null)
+const activeZoneGlowCMoonId = computed(() => cz.value.zones?.[cz.value.activeZone]?.glowCMoonId ?? null)
 
 // Both border/glow pickers now live inside the shared "cZone Options" panel (see optionsOpen
-// below) instead of their own dropdowns, so selecting either one closes that whole panel.
+// below) instead of their own dropdowns, so selecting either one closes that whole panel. Scoped
+// to whichever zone tab is currently active — equipping only ever changes THAT zone's own
+// cosmetic, never every zone at once.
 async function setBorder(cMoonId) {
   optionsOpen.value = false
   try {
-    await $fetch('/api/czone/border', { method: 'POST', body: { cMoonId } })
-    await fetchSelf({ force: true })
-    if (viewedUsername.value === user.value?.username) await loadZone(viewedUsername.value)
+    await $fetch('/api/czone/border', { method: 'POST', body: { cMoonId, zoneIndex: cz.value.activeZone } })
+    if (viewedUsername.value === user.value?.username) await loadZone(viewedUsername.value, { keepActiveZone: true })
   } catch {}
 }
 
 // cMoon affinity glow — same shape as the border above, against the separate /api/czone/glow
 // endpoint. Mutually exclusive with the border at equip time (enforced server-side by both
-// endpoints, each clearing the other's field), so displayedBorder and displayedGlow below are
-// never both non-null for the same viewed cZone.
+// endpoints, each clearing the other's field for the same zone), so displayedBorder and
+// displayedGlow below are never both non-null for the same zone.
 const ownedGlows = computed(() => user.value?.ownedGlows || [])
-const equippedGlowCMoonId = computed(() => user.value?.equippedGlowCMoonId || null)
 
 async function setGlow(cMoonId) {
   optionsOpen.value = false
   try {
-    await $fetch('/api/czone/glow', { method: 'POST', body: { cMoonId } })
-    await fetchSelf({ force: true })
-    if (viewedUsername.value === user.value?.username) await loadZone(viewedUsername.value)
+    await $fetch('/api/czone/glow', { method: 'POST', body: { cMoonId, zoneIndex: cz.value.activeZone } })
+    if (viewedUsername.value === user.value?.username) await loadZone(viewedUsername.value, { keepActiveZone: true })
   } catch {}
 }
 
@@ -697,30 +702,17 @@ const router = useRouter()
 const viewedOwner = ref(null)   // { username, avatar, border, ... } of the displayed zone owner
 const viewedUsername = ref(null)   // username whose zone is currently displayed
 
-// While viewing your OWN zone, prefer the live session state (kept fresh by both this
-// component's own equip picker below and CzoneEdit.vue's build-mode toggle checkbox) so
-// toggling the border reflects immediately without a full zone reload; viewing someone else's
-// zone still uses whatever their own zone payload said their equipped border is (see loadZone).
-const displayedBorder = computed(() => {
-  if (viewedUsername.value && viewedUsername.value === user.value?.username) {
-    const cMoonId = equippedBorderCMoonId.value
-    if (!cMoonId) return null
-    return ownedBorders.value.find(b => b.cMoonId === cMoonId) || null
-  }
-  return viewedOwner.value?.border || null
-})
+// Each zone carries its OWN effective border/glow now (resolved server-side — see
+// server/utils/czoneZoneCosmetic.js's resolveZoneCosmeticStyles), so the frame always just shows
+// whichever zone tab is currently active, for owner and visitor alike — no more owner/visitor
+// split needed here.
+const displayedBorder = computed(() => cz.value.zones?.[cz.value.activeZone]?.border || null)
 
 // Same idea as displayedBorder above, for the alternative glow cosmetic. Mutually exclusive
 // with it — never rely on the template to enforce that, since it's already guaranteed by the
-// data (equip endpoints keep the two equipped-cMoonId fields from ever both being set).
-const displayedGlow = computed(() => {
-  if (viewedUsername.value && viewedUsername.value === user.value?.username) {
-    const cMoonId = equippedGlowCMoonId.value
-    if (!cMoonId) return null
-    return ownedGlows.value.find(g => g.cMoonId === cMoonId) || null
-  }
-  return viewedOwner.value?.glow || null
-})
+// data (equip endpoints keep the two equipped-cMoonId fields from ever both being set for the
+// same zone).
+const displayedGlow = computed(() => cz.value.zones?.[cz.value.activeZone]?.glow || null)
 
 // Drives every customizable knob on the .cz-frame cosmetic (see its CSS below) via CSS custom
 // properties — separate --cz-border-*/--cz-glow-* namespaces (not one shared set) so an
@@ -1724,7 +1716,7 @@ const canvasStyle = computed(() => ({
 const czoneActions = useCzoneActions()
 
 onMounted(() => {
-  czoneActions.register(save, clearZone)
+  czoneActions.register(save, clearZone, () => loadZone(viewedUsername.value, { keepActiveZone: true }))
   recalcScale()
   window.addEventListener('resize',    handleWindowResize)
   window.addEventListener('mousemove', onGlobalMove)

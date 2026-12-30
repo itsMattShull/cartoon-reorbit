@@ -79,12 +79,14 @@
     <!-- ── Background panel ── -->
     <div v-show="activeTab === 'bg'" class="czew-panel">
       <!-- cMoon-affinity cZone border: only shown to a member who's actually earned one (see
-           User.ownedBorders/equippedBorderCMoonId, populated by /api/auth/me). Purely a display
-           toggle — checking a box here just re-POSTs whichever cMoonId (or null) to
+           User.ownedBorders, populated by /api/auth/me). Purely a display toggle — checking a
+           box here just re-POSTs whichever cMoonId (or null), plus cz.activeZone, to
            /api/czone/border, the same endpoint the viewer-mode equip picker in MyCzone.vue's
-           topbar already uses; only one can be equipped at a time. -->
+           topbar already uses; only one can be equipped at a time PER ZONE — switching the zone
+           tab (MyCzone.vue's cz-zone-tab buttons, still visible in build mode) changes which
+           zone this whole block is editing. -->
       <div v-if="ownedBorders.length" class="czew-border-block">
-        <div class="czew-border-label">cZone Border</div>
+        <div class="czew-border-label">cZone Border (Zone {{ cz.activeZone + 1 }})</div>
         <label v-for="b in ownedBorders" :key="b.cMoonId" class="czew-border-row">
           <input
             type="checkbox"
@@ -100,12 +102,13 @@
 
       <!-- cMoon-affinity cZone glow: same shape as the border block above, but its own
            independent equip choice — checking a glow box here always clears any equipped
-           border (and vice versa), enforced server-side by /api/czone/glow and border.post.js,
-           so at most one of the two is ever equipped. A member can own both at once; this list
-           and the border list above just each reflect whichever one (if either) is currently
-           equipped after the shared `user` state refreshes. -->
+           border for the SAME zone (and vice versa), enforced server-side by /api/czone/glow
+           and border.post.js, so at most one of the two is ever equipped per zone. A member can
+           own both at once; this list and the border list above just each reflect whichever one
+           (if either) the active zone currently has equipped, refreshed via
+           useCzoneActions().refreshZone() after every change. -->
       <div v-if="ownedGlows.length" class="czew-border-block">
-        <div class="czew-border-label">cZone Glow</div>
+        <div class="czew-border-label">cZone Glow (Zone {{ cz.activeZone + 1 }})</div>
         <label v-for="g in ownedGlows" :key="g.cMoonId" class="czew-border-row">
           <input
             type="checkbox"
@@ -154,24 +157,29 @@ defineEmits(['save', 'clear'])
 
 const cz = useNewSiteCzoneState()
 
-// cZone Border toggle — `user` is the same shared session singleton MyCzone.vue reads
-// (see useAuth.js), so posting a change here and refreshing it is immediately reflected in
-// the canvas frame there too, with no direct coupling between the two components needed.
-const { user, fetchSelf } = useAuth()
+// cZone Border toggle — the owned-border CATALOG (`user`, the shared session singleton
+// MyCzone.vue also reads) is account-wide, but which one is actually shown is a PER-ZONE choice
+// (see server/utils/czoneZoneCosmetic.js) scoped to whichever zone tab is currently active in
+// `cz` — the same shared state MyCzone.vue's own zone-tab switcher writes to, so switching tabs
+// there changes which zone this panel is editing with no extra wiring needed.
+const { user } = useAuth()
 const ownedBorders = computed(() => user.value?.ownedBorders || [])
-const equippedBorderCMoonId = computed(() => user.value?.equippedBorderCMoonId || null)
+const equippedBorderCMoonId = computed(() => cz.value.zones?.[cz.value.activeZone]?.borderCMoonId ?? null)
 const borderSaving = ref(false)
 const borderError = ref('')
 
 async function toggleBorder(cMoonId, checked) {
   // Checking one box equips it; unchecking the currently-equipped one turns it off. Checking a
   // different box while one is already equipped just switches which is shown (only one border
-  // can ever be equipped at a time) — the newly-checked box's own @change handles that case.
+  // can ever be equipped at a time, PER ZONE) — the newly-checked box's own @change handles that
+  // case.
   borderSaving.value = true
   borderError.value = ''
   try {
-    await $fetch('/api/czone/border', { method: 'POST', body: { cMoonId: checked ? cMoonId : null } })
-    await fetchSelf({ force: true })
+    await $fetch('/api/czone/border', { method: 'POST', body: { cMoonId: checked ? cMoonId : null, zoneIndex: cz.value.activeZone } })
+    // No direct access to MyCzone.vue's own loadZone() from here (see useCzoneActions.js) — this
+    // is the same registered-function bridge its own Save/Remove All buttons already use.
+    await useCzoneActions().refreshZone()
   } catch (e) {
     borderError.value = e?.data?.statusMessage || 'Could not update your border right now.'
   } finally {
@@ -180,10 +188,11 @@ async function toggleBorder(cMoonId, checked) {
 }
 
 // cZone Glow toggle — mirrors the border toggle above exactly, against the separate /glow
-// endpoint. Equipping a glow clears any equipped border server-side (and vice versa), so after
-// fetchSelf() refreshes `user`, whichever list was just cleared will show its own box unchecked.
+// endpoint. Equipping a glow clears any equipped border server-side (and vice versa) for the
+// SAME zone, so after refreshZone() re-fetches it, whichever list was just cleared will show its
+// own box unchecked for that zone.
 const ownedGlows = computed(() => user.value?.ownedGlows || [])
-const equippedGlowCMoonId = computed(() => user.value?.equippedGlowCMoonId || null)
+const equippedGlowCMoonId = computed(() => cz.value.zones?.[cz.value.activeZone]?.glowCMoonId ?? null)
 const glowSaving = ref(false)
 const glowError = ref('')
 
@@ -191,8 +200,8 @@ async function toggleGlow(cMoonId, checked) {
   glowSaving.value = true
   glowError.value = ''
   try {
-    await $fetch('/api/czone/glow', { method: 'POST', body: { cMoonId: checked ? cMoonId : null } })
-    await fetchSelf({ force: true })
+    await $fetch('/api/czone/glow', { method: 'POST', body: { cMoonId: checked ? cMoonId : null, zoneIndex: cz.value.activeZone } })
+    await useCzoneActions().refreshZone()
   } catch (e) {
     glowError.value = e?.data?.statusMessage || 'Could not update your glow right now.'
   } finally {

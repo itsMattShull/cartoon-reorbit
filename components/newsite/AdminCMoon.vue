@@ -363,6 +363,28 @@
           </p>
           <p v-if="raidAfkKickRoundsError" class="text-[11px] text-red-600 mt-1">{{ raidAfkKickRoundsError }}</p>
 
+          <div class="pt-1 mt-3 border-t">
+            <span class="text-xs font-medium">Countdown-to-start sound</span>
+            <p class="text-[11px] text-gray-600 mt-0.5">
+              Plays once for every participant the instant a raid's join window fills and the final
+              "party's full — fight starts in Xs" grace countdown begins — one track for the whole
+              site, same "universal, not per-boss" scope as Manage cMoon Enemies' own capture music.
+              Only affects a raid created after this is saved.
+            </p>
+            <div class="flex items-center gap-4 flex-wrap mt-1">
+              <audio v-if="raidCountdownSoundPath" :src="raidCountdownSoundPath" controls class="h-8" style="max-width: 220px;" />
+              <span v-else class="text-[10px] text-gray-400">No sound</span>
+              <div class="space-y-2 flex-1 min-w-[200px]">
+                <input type="file" accept="audio/mpeg,audio/ogg,audio/wav,.mp3,.ogg,.wav" class="block w-full" @change="uploadRaidCountdownSound" />
+                <p v-if="raidCountdownSoundError" class="text-[11px] text-red-600">{{ raidCountdownSoundError }}</p>
+                <button
+                  v-if="raidCountdownSoundPath" type="button" class="text-[11px] text-red-600 hover:underline disabled:opacity-40"
+                  :disabled="raidCountdownSoundSaving" @click="removeRaidCountdownSound"
+                >Remove</button>
+              </div>
+            </div>
+          </div>
+
           <label class="block text-xs font-medium mb-1 mt-3">Solo raid reward multiplier, % (100-500)</label>
           <div class="flex items-center gap-2">
             <input
@@ -1055,6 +1077,66 @@
         </div>
         <div v-else class="text-[11px] text-gray-500">No ranks yet.</div>
         <p v-if="rankTiersError" class="text-[11px] text-red-600 mt-1">{{ rankTiersError }}</p>
+      </div>
+
+      <!-- Player rank override: look up one member and set their current cMoon rank directly,
+           bypassing the normal points-threshold progression (see
+           server/api/admin/cmoon-rank-player.post.js's own header comment). -->
+      <div class="bg-white rounded border p-3 mb-4">
+        <h2 class="text-sm font-semibold mb-1">Player rank override</h2>
+        <p class="text-[11px] text-gray-600 mb-2">
+          Look up one member and set their current rank directly — e.g. to correct a rank a bug
+          left wrong, or to hand-place someone without waiting on their cMoon points. Only the
+          rank changes; cMoon points are left alone.
+        </p>
+
+        <div class="relative max-w-xs">
+          <input
+            v-model="rankPlayerQuery" type="text" autocomplete="off"
+            placeholder="Type 3+ characters of a username…"
+            class="w-full border rounded px-2 py-1 text-[11px]"
+            @focus="rankPlayerDropdownOpen = true"
+          />
+          <div
+            v-if="rankPlayerDropdownOpen && (rankPlayerResults.length || rankPlayerSearching)"
+            class="absolute z-10 mt-1 w-full max-h-48 overflow-y-auto bg-white border rounded shadow-lg"
+          >
+            <div v-if="rankPlayerSearching" class="px-2 py-1.5 text-[11px] text-gray-400">Searching…</div>
+            <button
+              v-for="u in rankPlayerResults" :key="u.id" type="button"
+              class="w-full text-left px-2 py-1.5 text-[11px] hover:bg-gray-50 border-b last:border-b-0"
+              @click="pickRankPlayer(u)"
+            >
+              <span class="font-medium">{{ u.username }}</span>
+              <span v-if="u.banned" class="ml-1 text-red-500">(banned)</span>
+            </button>
+          </div>
+        </div>
+
+        <div v-if="rankPlayerDetailLoading" class="text-[11px] text-gray-400 mt-2">Loading…</div>
+        <div v-else-if="rankPlayerDetail" class="mt-2 rounded border border-blue-200 bg-blue-50 px-3 py-2 space-y-1 text-[11px]">
+          <div class="font-medium text-gray-800">{{ rankPlayerDetail.username }}</div>
+          <div v-if="!rankPlayerDetail.cMoon" class="text-amber-700">This player hasn't joined a cMoon.</div>
+          <template v-else>
+            <div class="text-gray-600">cMoon: {{ rankPlayerDetail.cMoon.name }} · {{ rankPlayerDetail.cMoonPoints.toLocaleString() }} pts</div>
+            <div class="text-gray-600">Current rank: {{ rankPlayerDetail.currentCMoonRank?.name || 'None' }}</div>
+
+            <div class="flex items-center gap-2 pt-1 flex-wrap">
+              <label class="text-gray-600">Set rank to</label>
+              <select v-model="rankPlayerTargetRankId" class="border rounded px-2 py-1">
+                <option value="">None</option>
+                <option v-for="r in rankPlayerDetail.ranks" :key="r.id" :value="r.id">{{ r.name }}</option>
+              </select>
+              <button
+                type="button"
+                class="cm-tap px-3 py-1 rounded-md font-medium bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50"
+                :disabled="rankPlayerSetting" @click="submitSetRankPlayer"
+              >{{ rankPlayerSetting ? 'Setting…' : 'Set rank' }}</button>
+            </div>
+          </template>
+          <p v-if="rankPlayerSetError" class="text-red-600">{{ rankPlayerSetError }}</p>
+          <p v-if="rankPlayerSetSuccess" class="text-emerald-600">{{ rankPlayerSetSuccess }}</p>
+        </div>
       </div>
 
       <div v-if="loading" class="text-gray-600">Loading…</div>
@@ -2114,6 +2196,12 @@ const raidRoundTimeoutError = ref('')
 const raidAfkKickRounds = ref(4)
 const raidAfkKickRoundsSaving = ref(false)
 const raidAfkKickRoundsError = ref('')
+// GlobalGameConfig.cMoonRaidCountdownStartSoundPath — ONE site-wide track, uploaded/cleared via
+// its own dedicated endpoints (not cmoon-settings.post.js, which only handles plain toggle/number
+// fields), same shape AdminCMoonEnemies.vue's own capture-music control already uses.
+const raidCountdownSoundPath = ref('')
+const raidCountdownSoundSaving = ref(false)
+const raidCountdownSoundError = ref('')
 const raidSoloRewardMultiplierPercent = ref(100)
 const raidSoloRewardSaving = ref(false)
 const raidSoloRewardError = ref('')
@@ -2996,6 +3084,106 @@ async function loadRankTiers() {
   }
 }
 
+// Player rank override: search + lookup + set (mirrors AdminDailyStreak.vue's own "Player
+// streak" section — debounced/abortable search + per-request-token detail pattern).
+const rankPlayerQuery = ref('')
+const rankPlayerResults = ref([])
+const rankPlayerSearching = ref(false)
+const rankPlayerDropdownOpen = ref(false)
+
+let rankPlayerSearchTimer = null
+let rankPlayerSearchAbort = null
+let rankPlayerSearchToken = 0
+let suppressNextRankPlayerQuerySearch = false
+
+watch(rankPlayerQuery, (q) => {
+  if (suppressNextRankPlayerQuerySearch) {
+    suppressNextRankPlayerQuerySearch = false
+    return
+  }
+  const trimmed = q.trim()
+  if (rankPlayerSearchTimer) clearTimeout(rankPlayerSearchTimer)
+  if (trimmed.length < 3) {
+    rankPlayerResults.value = []
+    rankPlayerSearching.value = false
+    if (rankPlayerSearchAbort) rankPlayerSearchAbort.abort()
+    return
+  }
+  rankPlayerSearching.value = true
+  rankPlayerSearchTimer = setTimeout(() => runRankPlayerSearch(trimmed), 250)
+})
+
+async function runRankPlayerSearch(q) {
+  if (rankPlayerSearchAbort) rankPlayerSearchAbort.abort()
+  const abort = new AbortController()
+  rankPlayerSearchAbort = abort
+  const token = ++rankPlayerSearchToken
+  try {
+    const res = await $fetch('/api/admin/users/search', { params: { q }, signal: abort.signal })
+    if (token !== rankPlayerSearchToken) return
+    rankPlayerResults.value = res?.users || []
+  } catch (e) {
+    if (token !== rankPlayerSearchToken) return
+    rankPlayerResults.value = []
+  } finally {
+    if (token === rankPlayerSearchToken) rankPlayerSearching.value = false
+  }
+}
+
+const rankPlayerDetail = ref(null)
+const rankPlayerDetailLoading = ref(false)
+const rankPlayerTargetRankId = ref('')
+const rankPlayerSetting = ref(false)
+const rankPlayerSetError = ref('')
+const rankPlayerSetSuccess = ref('')
+let rankPlayerDetailToken = 0
+
+async function pickRankPlayer(u) {
+  rankPlayerDropdownOpen.value = false
+  rankPlayerResults.value = []
+  suppressNextRankPlayerQuerySearch = true
+  rankPlayerQuery.value = u.username
+  rankPlayerSetError.value = ''
+  rankPlayerSetSuccess.value = ''
+  rankPlayerDetail.value = null
+  rankPlayerDetailLoading.value = true
+  const token = ++rankPlayerDetailToken
+  try {
+    const res = await $fetch('/api/admin/cmoon-rank-player', { params: { userId: u.id } })
+    if (token === rankPlayerDetailToken) {
+      rankPlayerDetail.value = res
+      rankPlayerTargetRankId.value = res?.currentCMoonRank?.id || ''
+    }
+  } catch (e) {
+    if (token === rankPlayerDetailToken) rankPlayerSetError.value = e?.data?.statusMessage || 'Failed to load player rank'
+  } finally {
+    if (token === rankPlayerDetailToken) rankPlayerDetailLoading.value = false
+  }
+}
+
+async function submitSetRankPlayer() {
+  if (!rankPlayerDetail.value?.cMoon) return
+  rankPlayerSetting.value = true
+  rankPlayerSetError.value = ''
+  rankPlayerSetSuccess.value = ''
+  const token = rankPlayerDetailToken
+  const userId = rankPlayerDetail.value.id
+  try {
+    const res = await $fetch('/api/admin/cmoon-rank-player', {
+      method: 'POST',
+      body: { userId, rankId: rankPlayerTargetRankId.value || null },
+    })
+    if (token !== rankPlayerDetailToken) return
+    rankPlayerDetail.value = { ...rankPlayerDetail.value, currentCMoonRank: res.currentCMoonRank }
+    rankPlayerSetSuccess.value = `Rank set to ${res.currentCMoonRank?.name || 'None'}.`
+  } catch (e) {
+    if (token !== rankPlayerDetailToken) return
+    rankPlayerSetError.value = e?.data?.statusMessage || 'Failed to set rank'
+  } finally {
+    rankPlayerSetting.value = false
+  }
+}
+
 // ── cMoon Prestige ladder ("Prestige 1 needs N points", etc.) — see this component's own
 // template comment and server/utils/cmoonPrestige.js. Simple inline add/edit rows rather than a
 // separate modal (only 3 fields): prestigeLevelForm.id is '' when no row is being edited/added,
@@ -3548,6 +3736,7 @@ async function load() {
     raidAfkKickPenaltySeconds.value = Number.isInteger(data.cMoonRaidAfkKickPenaltySeconds) ? data.cMoonRaidAfkKickPenaltySeconds : 0
     raidRoundTimeoutSeconds.value = Number.isInteger(data.cMoonRaidRoundTimeoutSeconds) ? data.cMoonRaidRoundTimeoutSeconds : 15
     raidAfkKickRounds.value = Number.isInteger(data.cMoonRaidAfkKickRounds) ? data.cMoonRaidAfkKickRounds : 4
+    raidCountdownSoundPath.value = data.cMoonRaidCountdownStartSoundPath || ''
     raidSoloRewardMultiplierPercent.value = data.cMoonRaidSoloRewardMultiplierPercent ?? 100
     enemyBattleDefaultHp.value = Number.isInteger(data.cMoonEnemyBattleDefaultHp) ? data.cMoonEnemyBattleDefaultHp : 5
     enemyBattleStartingStamina.value = Number.isInteger(data.cMoonEnemyBattleStartingStamina) ? data.cMoonEnemyBattleStartingStamina : 3
@@ -4016,6 +4205,48 @@ async function saveRaidAfkKickRounds() {
     raidAfkKickRoundsError.value = e?.data?.statusMessage || 'Failed to save AFK-kick threshold'
   } finally {
     raidAfkKickRoundsSaving.value = false
+  }
+}
+
+async function uploadRaidCountdownSound(ev) {
+  raidCountdownSoundError.value = ''
+  const f = ev.target.files?.[0] || null
+  if (!f) return
+  if (!['audio/mpeg', 'audio/ogg', 'audio/wav'].includes(f.type)) {
+    raidCountdownSoundError.value = 'MP3, OGG, or WAV only.'
+    ev.target.value = ''
+    return
+  }
+  if (f.size > 3 * 1024 * 1024) {
+    raidCountdownSoundError.value = 'Audio must be 3MB or smaller.'
+    ev.target.value = ''
+    return
+  }
+  raidCountdownSoundSaving.value = true
+  try {
+    const fd = new FormData()
+    fd.append('audio', f)
+    const res = await $fetch('/api/admin/cmoon-settings/raid-countdown-sound', { method: 'POST', body: fd })
+    raidCountdownSoundPath.value = res.cMoonRaidCountdownStartSoundPath || ''
+  } catch (e) {
+    raidCountdownSoundError.value = e?.data?.statusMessage || 'Upload failed.'
+  } finally {
+    raidCountdownSoundSaving.value = false
+    ev.target.value = ''
+  }
+}
+
+async function removeRaidCountdownSound() {
+  if (!confirm('Remove the raid countdown-to-start sound?')) return
+  raidCountdownSoundError.value = ''
+  raidCountdownSoundSaving.value = true
+  try {
+    await $fetch('/api/admin/cmoon-settings/raid-countdown-sound', { method: 'DELETE' })
+    raidCountdownSoundPath.value = ''
+  } catch (e) {
+    raidCountdownSoundError.value = e?.data?.statusMessage || 'Failed to remove'
+  } finally {
+    raidCountdownSoundSaving.value = false
   }
 }
 
