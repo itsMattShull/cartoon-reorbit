@@ -15,7 +15,7 @@
         Game is on (shown on the Games page and pays points)
       </label>
 
-      <!-- Food Bash / Operation S.T.A.R.T.U.P. -->
+      <!-- Food Bash / Operation S.T.A.R.T.U.P. / Teen Titans Battle Blitz -->
       <div v-if="roundRows" class="space-y-2 mb-4">
         <div v-for="(row, i) in roundRows" :key="i" class="grid grid-cols-[1fr_1fr_1fr] gap-2 items-end">
           <span class="text-xs font-semibold text-gray-700 pb-2">{{ roundName }} {{ i + 1 }}</span>
@@ -137,7 +137,7 @@ const dailyPointLimit = ref(0)
 const loadError = ref('')
 const saving = ref(false)
 
-const roundName = props.slug === 'food-bash' ? 'Fight' : 'Mission'
+const roundName = props.slug === 'operation-startup' ? 'Mission' : 'Fight'
 const roundRows = computed(() => rewards.value?.fights || rewards.value?.missions || null)
 const check = computed(() => (rewards.value ? validateRewards(props.slug, rewards.value) : {}))
 const total = computed(() =>

@@ -67,7 +67,8 @@ const route = useRoute()
 const game = classicGameBySlug(route.params.game)
 
 const NOTES = {
-  'mini-golf': 'Points are paid for one-player rounds only.'
+  'mini-golf': 'Points are paid for one-player rounds only.',
+  'teen-titans-battle-blitz': 'Points are paid for fights against the computer, not for 2-player or online ones.'
 }
 const info = computed(() => ({ label: game.label, note: NOTES[game.slug] || '' }))
 

@@ -13,8 +13,8 @@ import { classicGameBySlug } from '../utils/classicGames.js'
 
 // What utils/classicGameHost.js stands in for.
 const PROVIDED = {
-  window: ['AudioContext', 'webkitAudioContext', 'devicePixelRatio', 'focus', 'HOLD'],
-  document: ['getElementById', 'addEventListener', 'documentElement', 'body', 'hidden',
+  window: ['AudioContext', 'webkitAudioContext', 'devicePixelRatio', 'focus', 'HOLD', 'RND'],
+  document: ['getElementById', 'createElement', 'addEventListener', 'documentElement', 'body', 'hidden',
     'activeElement', 'fullscreenElement', 'exitFullscreen', 'hasFocus']
 }
 
@@ -64,6 +64,7 @@ ${script}
 ${handle}
         stop () {
           running = false
+          if (typeof leaveOnline === 'function') leaveOnline()
           if (Snd.ctx) Snd.ctx.close()
         }
       }

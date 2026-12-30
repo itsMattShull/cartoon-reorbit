@@ -7,7 +7,8 @@
   <!-- On upright phones the outer element gives the game only the height it needs. -->
   <div class="cg-fit" :style="fit">
   <div ref="box" class="cg">
-    <div v-once id="app">
+    <BattleBlitzScreen v-if="hasOwnScreen" />
+    <div v-if="!hasOwnScreen" v-once id="app">
       <div id="stage">
         <canvas id="c" aria-label="Game"></canvas>
         <input v-if="hasNameBox" id="nm" aria-label="Your name" autocomplete="off" autocapitalize="words" spellcheck="false">
@@ -44,6 +45,7 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { fetchClassicGame, startClassicGame } from '@/utils/classicGameHost'
 import { createClassicGameWatcher } from '@/utils/classicGameWatchers'
+import BattleBlitzScreen from '@/components/newsite/BattleBlitzScreen.vue'
 
 const props = defineProps({
   slug: { type: String, required: true }
@@ -51,6 +53,7 @@ const props = defineProps({
 // 'progress' carries { type: 'run-start' | 'seconds' | 'milestone', … } as the game is played.
 const emit = defineEmits(['progress', 'failed'])
 
+const hasOwnScreen = props.slug === 'teen-titans-battle-blitz'
 const hasNameBox = ['operation-startup', 'ghost-chaser', 'mini-golf'].includes(props.slug)
 const hasHideButton = props.slug === 'food-bash'
 const hasPad = props.slug === 'operation-startup'
@@ -58,7 +61,9 @@ const hasPad = props.slug === 'operation-startup'
 // sizing code keeps back for the buttons.
 const fit = {
   '--stage-height': ['food-bash', 'clone-a-doodle-doo'].includes(props.slug) ? `${330 / 432 * 100}%` : `${400 / 600 * 100}%`,
-  '--button-room': hasHideButton ? '74px' : '54px'
+  '--button-room': hasHideButton ? '74px' : '54px',
+  // The same with its touch controls showing (.pads).
+  '--pad-room': hasOwnScreen ? '412px' : '268px'
 }
 
 const box = ref(null)
@@ -106,8 +111,8 @@ onBeforeUnmount(() => {
 */
 @media (max-width: 768px) and (orientation: portrait) {
   .cg-fit { position: relative; inset: auto; padding-bottom: calc(var(--stage-height) + var(--button-room)); }
-  /* The game adds .pads when it shows its on-screen arrows. */
-  .cg-fit:has(> .cg.pads) { padding-bottom: calc(var(--stage-height) + 268px); }
+  /* The game adds .pads when it shows its on-screen controls. */
+  .cg-fit:has(> .cg.pads) { padding-bottom: calc(var(--stage-height) + var(--pad-room)); }
 }
 
 /* The box stands in for the game's own page, so its layout rules measure this box, not the window. */
