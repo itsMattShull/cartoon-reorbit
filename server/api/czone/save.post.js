@@ -240,10 +240,7 @@ export default defineEventHandler(async (event) => {
       enrichedToons.push(entry)
     }
 
-    enrichedZones.push({
-      background: zone.background,
-      toons: enrichedToons,
-    })
+    enrichedZones.push({ background: zone.background, toons: enrichedToons })
   }
   while (enrichedZones.length < maxZones) {
     enrichedZones.push({ background: '', toons: [] })
@@ -252,17 +249,44 @@ export default defineEventHandler(async (event) => {
   // 5. Upsert the CZone
   // We’ll store the entire `zones` array under `layoutData`. We also update the old `background` column
   // to reflect zone 0’s background (so nothing breaks if other parts of the code still read it).
-  const upsertData = {
-    layoutData: { zones: enrichedZones },
-    background: enrichedZones[0]?.background || '',
-  }
-  await prisma.cZone.upsert({
-    where: { userId: user.id },
-    update: upsertData,
-    create: {
-      userId: user.id,
-      ...upsertData
-    },
+  //
+  // A zone can carry its own borderCMoonId/glowCMoonId cosmetic override (see
+  // server/utils/czoneZoneCosmetic.js) that this endpoint's body never mentions at all — it only
+  // ever submits { background, toons } per zone. Carry each zone's existing override over by
+  // index so an ordinary layout save (moving a toon, changing a background) never silently wipes
+  // a cosmetic the player picked through the separate border/glow-equip endpoints. The read of
+  // that existing override and the write below happen inside one advisory-locked transaction
+  // (the same lock key setZoneCosmetic uses) so this save can't race a concurrent border/glow
+  // equip and silently drop one or the other's change — the lock serializes them instead of
+  // letting both read the same stale layoutData and clobber each other on write.
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${user.id}))`
+
+    const freshExisting = await tx.cZone.findUnique({ where: { userId: user.id }, select: { layoutData: true } })
+    const freshZones = (freshExisting?.layoutData && typeof freshExisting.layoutData === 'object' && Array.isArray(freshExisting.layoutData.zones))
+      ? freshExisting.layoutData.zones
+      : []
+    const finalZones = enrichedZones.map((zone, i) => {
+      const prevZone = freshZones[i]
+      if (!prevZone || typeof prevZone !== 'object') return zone
+      const merged = { ...zone }
+      if (Object.prototype.hasOwnProperty.call(prevZone, 'borderCMoonId')) merged.borderCMoonId = prevZone.borderCMoonId
+      if (Object.prototype.hasOwnProperty.call(prevZone, 'glowCMoonId')) merged.glowCMoonId = prevZone.glowCMoonId
+      return merged
+    })
+
+    const upsertData = {
+      layoutData: { zones: finalZones },
+      background: finalZones[0]?.background || '',
+    }
+    await tx.cZone.upsert({
+      where: { userId: user.id },
+      update: upsertData,
+      create: {
+        userId: user.id,
+        ...upsertData
+      },
+    })
   })
 
   // Invalidate the cZone nav cache so next/previous picks up layout changes
