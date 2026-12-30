@@ -1,11 +1,11 @@
 <!--
   Teen Titans Battle Blitz's screen, shown inside components/newsite/ClassicGame.vue's box. It has
   more on it than the other classic games: a touch stick with one-tap special moves, a second set of
-  controls for two players on one device, and a dialog for online play by room code. The game finds these elements by id, fills in the
-  move and dialog buttons, and puts these classes on the box:
+  controls for two players on one device, and online play (BattleBlitzOnline.vue). The game finds these
+  elements by id, fills in the move buttons, and puts these classes on the box:
     pads   touch controls are in use        fight  a fight is on screen
     easy   special moves are one tap        vs     two players on this device
-    onl    playing a friend online
+    onl    playing someone online
 -->
 <template>
   <div v-once id="app">
@@ -27,23 +27,13 @@
         <svg viewBox="0 0 24 24"><path d="M13 3L5 14h6l-1 7 8-11h-6z" /></svg>
       </button>
       <button id="two" type="button" aria-pressed="false">2 PLAYERS</button>
-      <button id="onl" type="button">ONLINE</button>
+      <button id="onl" type="button" @click="emit('online')">ONLINE</button>
       <div id="who">
         <strong>Hero</strong> W A S D to move, F punch, G kick<br>
         <strong>Villain</strong> arrows to move, K punch, L kick
       </div>
     </div>
     <div id="note"><span></span><button id="swap" type="button">SWAP SIDES</button></div>
-  </div>
-
-  <div v-once id="net" role="dialog" aria-modal="true" aria-label="Play online" hidden>
-    <div class="card">
-      <h2 id="nt"></h2>
-      <p id="np1"></p>
-      <div id="ncode"></div>
-      <input id="nin" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Room code">
-      <div id="nb"></div>
-    </div>
   </div>
 
   <div v-once id="pad">
@@ -68,12 +58,14 @@
 </template>
 
 <script setup>
+// 'online': the ONLINE button was pressed. During an online fight the game relabels it LEAVE.
+const emit = defineEmits(['online'])
+
 const SIDES = [{ id: 'vl', name: 'HERO' }, { id: 'vr', name: 'VILLAIN' }]
 </script>
 
 <style scoped>
 #app,
-#net,
 #pad,
 #pad2 { font: 600 15px system-ui, sans-serif; color: #eef2e4; }
 
@@ -92,7 +84,6 @@ const SIDES = [{ id: 'vl', name: 'HERO' }, { id: 'vr', name: 'VILLAIN' }]
 canvas { display: block; touch-action: none; }
 
 button,
-#nb :deep(button),
 .mv :deep(button) {
   border: 0;
   color: inherit;
@@ -132,7 +123,7 @@ button:focus-visible { outline: 3px solid #c6e41b; outline-offset: 2px; }
 .pads.fight #psb,
 .pads.fight #ez { display: block; }
 
-/* Online play: which side you are, and the room code dialog */
+/* Online play: which side you are */
 #note { display: none; max-width: 600px; padding: 0 14px; font-size: 14px; line-height: 1.4; text-align: center; }
 .onl #note { display: block; }
 .pads.onl.fight #note { display: none; }
@@ -140,61 +131,6 @@ button:focus-visible { outline: 3px solid #c6e41b; outline-offset: 2px; }
 #swap { height: 32px; margin: 0 0 0 10px; padding: 0 14px; border-radius: 10px; background: #28301a; font-size: 13px; }
 .pads #swap { height: 40px; margin: 6px 8px 0; }
 .fight #swap { display: none; }
-
-#net {
-  position: absolute;
-  inset: 0;
-  z-index: 5;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  background: rgba(8, 10, 4, .82);
-}
-#net[hidden] { display: none; }
-.card {
-  width: min(360px, 100%);
-  max-height: 100%;
-  overflow: auto;
-  padding: 20px;
-  border: 1px solid #43512a;
-  border-radius: 16px;
-  background: #1d2413;
-  text-align: center;
-}
-#nt { margin: 0 0 8px; color: inherit; font-size: 20px; font-weight: 700; }
-#np1 { margin: 0 0 14px; color: #c3cbb0; font-weight: 500; line-height: 1.45; }
-#ncode {
-  margin: 0 0 14px;
-  color: #c6e41b;
-  font: 800 44px/1.1 ui-monospace, Menlo, Consolas, monospace;
-  letter-spacing: .12em;
-  -webkit-user-select: text;
-  user-select: text;
-}
-#ncode:empty { display: none; }
-#nin {
-  display: block;
-  width: 100%;
-  height: 58px;
-  margin: 0 0 12px;
-  border: 2px solid #43512a;
-  border-radius: 12px;
-  background: #101408;
-  color: #eef2e4;
-  font: 800 30px ui-monospace, Menlo, Consolas, monospace;
-  letter-spacing: .15em;
-  text-align: center;
-  text-transform: uppercase;
-  -webkit-user-select: text;
-  user-select: text;
-  touch-action: auto;
-}
-#nin[hidden] { display: none; }
-#nin:focus { outline: 3px solid #c6e41b; }
-#nb { display: grid; gap: 8px; }
-#nb :deep(button) { height: 50px; border-radius: 12px; background: #28301a; }
-#nb :deep(button.go) { background: #c6e41b; color: #111; }
 
 /* Touch controls */
 #pad,

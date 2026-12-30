@@ -7,7 +7,8 @@
   <!-- On upright phones the outer element gives the game only the height it needs. -->
   <div class="cg-fit" :style="fit">
   <div ref="box" class="cg">
-    <BattleBlitzScreen v-if="hasOwnScreen" />
+    <BattleBlitzScreen v-if="hasOwnScreen" @online="online.press()" />
+    <BattleBlitzOnline v-if="hasOwnScreen" ref="online" :game="handle" />
     <div v-if="!hasOwnScreen" v-once id="app">
       <div id="stage">
         <canvas id="c" aria-label="Game"></canvas>
@@ -42,10 +43,11 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { ref, shallowRef, onMounted, onBeforeUnmount } from 'vue'
 import { fetchClassicGame, startClassicGame } from '@/utils/classicGameHost'
 import { createClassicGameWatcher } from '@/utils/classicGameWatchers'
 import BattleBlitzScreen from '@/components/newsite/BattleBlitzScreen.vue'
+import BattleBlitzOnline from '@/components/newsite/BattleBlitzOnline.vue'
 
 const props = defineProps({
   slug: { type: String, required: true }
@@ -67,6 +69,9 @@ const fit = {
 }
 
 const box = ref(null)
+const online = ref(null)
+// Shallow: Vue must not wrap the game's own objects.
+const handle = shallowRef(null)
 let session = null
 let timer = null
 let left = false
@@ -76,6 +81,7 @@ onMounted(async () => {
     const loaded = await fetchClassicGame(props.slug)
     if (left) return
     session = startClassicGame(loaded, box.value)
+    handle.value = session.handle
     const check = createClassicGameWatcher(props.slug, session.handle, event => emit('progress', event))
     let reported = false
     timer = setInterval(() => {

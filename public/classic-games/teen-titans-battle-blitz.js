@@ -1016,9 +1016,9 @@ const S378=script("Play-Game","cartoon_network_enhancements",16,"behavior",[],{m
 // loop_win_animation
 const S379=script("loop_win_animation","win_screen",1,"behavior",[],{exitframe:function(v_me){const _=this;xc("go","Win.loop");return;}});
 
-// What the site watches: the solo match being fought, and whether it has been won. Two-player and online fights are left out.
+// What the site uses: online play, and the solo match being fought (two-player and online fights are left out).
 let running=true;
-const ROOT={get match(){const m=GM();if(!m||VS||ON.on)return null;const g=G.g,o=(m.player===m.titan?g.villain_fighter_order:g.titan_fighter_order).a;return{fight:m,opponent:o.indexOf(g.enemyid)+1,won:n_(m.playerwins)>=2}}};
+const ROOT={get online(){return online},get match(){const m=GM();if(!m||VS||ON.on)return null;const g=G.g,o=(m.player===m.titan?g.villain_fighter_order:g.titan_fighter_order).a;return{fight:m,opponent:o.indexOf(g.enemyid)+1,won:n_(m.playerwins)>=2}}};
 
 const $=i=>document.getElementById(i);cv=$('c');g2=cv.getContext('2d',{alpha:false});const B=document.body.classList;
 function size(){const a=$('app'),s=getComputedStyle(a);let w=a.clientWidth-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight),h=a.clientHeight-parseFloat(s.paddingTop)-parseFloat(s.paddingBottom);const land=env.innerWidth>env.innerHeight,p=B.contains('pads');
@@ -1109,62 +1109,31 @@ hs.load=function(me){const g=G.g;if(!VS)return ld.call(this,me);
   if(ON.on)for(const a of[this.playeradapter,this.enemyadapter])for(const q of[a,a.ancestor])for(const k in q)if(q[k]instanceof Obj&&q[k].combo)q[k].combo_keydown_interval_max=350};
 const sp_=SCR.class_selectfighterscreen.h.setplayer;SCR.class_selectfighterscreen.h.setplayer=function(me,id){const was=G.g.enemyid,r=sp_.call(this,me,id);if(VS)oc(me,'setopponent',was);return r};
 /* ---- online play. Both devices run the same game from the same clean start and swap only button presses, a few frames ahead.
-   A free public matchmaking service (PeerJS cloud) introduces the two devices; after that they talk directly. */
-const NV='tt1-reorbit',VBTN=['up','down','right','left','punch','kick'],SBTN=[126,125,124,123,6,7];
+   The page finds the opponent and carries the messages: see utils/battleBlitzOnline.js on the site for the link object. */
+const NV='site1',VBTN=['up','down','right','left','punch','kick'],SBTN=[126,125,124,123,6,7];
 const setNote=t=>{$('note').firstElementChild.textContent=t};
-const Dlg={show(t,p,o={}){$('nt').textContent=t;$('np1').textContent=p||'';$('ncode').textContent=o.code||'';$('nin').hidden=!o.input;$('nb').textContent='';for(const[l,f,c]of o.b||[]){const b=document.createElement('button');b.textContent=l;if(c)b.className=c;b.onclick=()=>{wake();f()};$('nb').append(b)}$('net').hidden=false;if(o.input){$('nin').value='';$('nin').focus()}},hide(){$('net').hidden=true}};
-const CC='BCDFGHJKLMNPQRSTVWXZ',rnds=n=>[...crypto.getRandomValues(new Uint32Array(n))],newCode=()=>rnds(5).map(v=>CC[v%20]).join('');
-const ICE=()=>[{urls:'stun:stun.l.google.com:19302'},{urls:['turn:eu-0.turn.peerjs.com:3478','turn:us-0.turn.peerjs.com:3478'],username:'peerjs',credential:'peerjsp'}];
-let L=null; // the current link: matchmaking socket, peer connection and channels
-const unlink=()=>{const l=L;L=null;if(!l)return;l.dead=true;clearInterval(l.hb);clearTimeout(l.tm);try{l.ws&&l.ws.close()}catch(_){}try{l.pc&&l.pc.close()}catch(_){}};
-function meet(l,id){l.id=id;l.tok=l.tok||rnds(2).map(v=>v.toString(36)).join('');const ws=l.ws=new WebSocket('wss://0.peerjs.com/peerjs'+`?key=peerjs&id=${id}&token=${l.tok}&version=1.5.4`);
-  ws.onopen=()=>{l.tries=0;clearInterval(l.hb);l.hb=setInterval(()=>{if(ws.readyState===1)ws.send('{"type":"HEARTBEAT"}')},5000)};
-  ws.onmessage=async e=>{if(l.dead||l.ws!==ws)return;let m;try{m=JSON.parse(e.data)}catch(_){return}
-    if(m.type==='OPEN'){if(!l.met){l.met=true;l.ready()}}else if(m.type==='ID-TAKEN'){if(l.host&&!l.met){l.ws=null;ws.close();l.code=newCode();l.tok=null;meet(l,'reorbit-ttblitz-'+l.code)}}
-    else if(m.type==='ERROR')fail('The matchmaking service is having trouble right now. Try again in a few minutes.');
-    else if(m.type==='EXPIRE'||m.type==='LEAVE'){if(!l.host&&!l.open)fail('No room found with that code. Check it with your friend, and make sure their game is still open.')}
-    else try{await l.sig(m)}catch(err){console.warn(err)}};
-  // phones cut the connection when you switch apps to share the code, so quietly rejoin
-  ws.onclose=()=>{if(l.dead||l.open||l.ws!==ws)return;if(!l.met&&(l.tries=(l.tries||0)+1)>3)return fail('Couldn’t reach the matchmaking service. Check your internet connection and try again.');setTimeout(()=>{if(!l.dead&&!l.open&&l.ws===ws)meet(l,l.id)},1500)}}
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&L&&!L.open&&L.ws&&L.ws.readyState>1)meet(L,L.id)});
-const tell_=(l,dst,type,payload)=>{const s=JSON.stringify({type,dst,payload});if(l.ws&&l.ws.readyState===1)l.ws.send(s)};
-function wire(l,who){const pc=l.pc=new RTCPeerConnection({iceServers:ICE()});l.who=who;l.q=[];pc.onicecandidate=e=>{if(e.candidate)tell_(l,who,'CANDIDATE',{candidate:e.candidate.toJSON()})};
-  pc.onconnectionstatechange=()=>{if(l.dead)return;const s=pc.connectionState;if(s==='failed'){if(l.open)bye('The connection to your friend dropped.');else fail('Found your friend, but the two networks won’t connect directly. Switching one of you from cell data to Wi-Fi (or the other way) usually fixes it.')}};return pc}
-const cand=async(l,c)=>{if(l.pc&&l.pc.remoteDescription)await l.pc.addIceCandidate(c);else(l.q=l.q||[]).push(c)},drain=async l=>{for(const c of l.q.splice(0))await l.pc.addIceCandidate(c)};
-function chan(l,c){if(c.label==='c')l.c=c;else l.i=c;c.onmessage=e=>{if(l.dead)return;let m;try{m=JSON.parse(e.data)}catch(_){return}c.label==='c'?ctl(l,m):ON.recv(m)};c.onclose=()=>{if(!l.dead&&l.open)bye('Your friend left the game.')};
-  const up=()=>{if(l.c&&l.i&&l.c.readyState==='open'&&l.i.readyState==='open'&&!l.open){l.open=true;clearTimeout(l.tm);clearInterval(l.hb);try{l.ws.close()}catch(_){}if(!l.host)say({k:'hi',v:NV});Dlg.show('Connected!','Getting the fight ready…')}};c.onopen=up;up()}
-const say=m=>{try{L.c.send(JSON.stringify(m))}catch(_){}};
-function hostRoom(){unlink();const l=L={host:true,code:newCode()};l.ready=()=>Dlg.show('Your room code','Send this to your friend. They tap ONLINE, then Join, and type it in. Keep this page open.',{code:l.code,b:[['Cancel',cancel]]});
-  l.sig=async m=>{const p=m.payload||{};if(m.type==='OFFER'){if(l.pc){if(l.open)return;l.pc.close();l.q=[]}l.c=l.i=null;const pc=wire(l,m.src);pc.ondatachannel=e=>chan(l,e.channel);Dlg.show('Friend found!','Connecting…',{b:[['Cancel',cancel]]});await pc.setRemoteDescription(p.sdp);await drain(l);await pc.setLocalDescription(await pc.createAnswer());tell_(l,m.src,'ANSWER',{sdp:{type:pc.localDescription.type,sdp:pc.localDescription.sdp}})}else if(m.type==='CANDIDATE'&&m.src===l.who)await cand(l,p.candidate)};
-  Dlg.show('Play online','Making a room…',{b:[['Cancel',cancel]]});meet(l,'reorbit-ttblitz-'+l.code)}
-function joinRoom(code){code=code.toUpperCase().replace(/[^A-Z]/g,'');if(code.length!==5)return Dlg.show('Join a friend','Room codes are 5 letters. Try typing it again.',JOIN());unlink();const l=L={host:false},to='reorbit-ttblitz-'+code;
-  l.ready=async()=>{const pc=wire(l,to);chan(l,pc.createDataChannel('c'));chan(l,pc.createDataChannel('i',{ordered:false,maxRetransmits:0}));await pc.setLocalDescription(await pc.createOffer());tell_(l,to,'OFFER',{sdp:{type:pc.localDescription.type,sdp:pc.localDescription.sdp}})};
-  l.sig=async m=>{const p=m.payload||{};if(m.src!==to)return;if(m.type==='ANSWER'){l.answered=true;await l.pc.setRemoteDescription(p.sdp);await drain(l)}else if(m.type==='CANDIDATE')await cand(l,p.candidate)};
-  l.tm=setTimeout(()=>{if(!l.open)fail(l.answered?'Found your friend, but the two networks won’t connect directly. Switching one of you from cell data to Wi-Fi (or the other way) usually fixes it.':'No answer from that room. Check the code, and make sure your friend’s game is still open.')},25000);
-  Dlg.show('Play online','Looking for room '+code+'…',{b:[['Cancel',cancel]]});meet(l,'reorbit-ttblitz-g-'+rnds(3).map(v=>v.toString(36)).join(''))}
-const cancel=()=>{unlink();Dlg.hide()},fail=t=>{if(!L)return;unlink();Dlg.show('Couldn’t connect',t,{b:[['Try again',menu,'go'],['Close',cancel]]})};
-const JOIN=()=>({input:true,b:[['Join',()=>joinRoom($('nin').value),'go'],['Back',menu]]});
-const menu=()=>{unlink();if(typeof RTCPeerConnection==='undefined'||typeof WebSocket==='undefined')return Dlg.show('Play online','This browser can’t do online play. Try a current version of Chrome, Edge, Firefox or Safari.',{b:[['Close',cancel]]});Dlg.show('Play online','One of you hosts, the other joins with a code. Best with someone you know, since your devices connect directly.',{b:[['Host a room',hostRoom,'go'],['Join with a code',()=>Dlg.show('Join a friend','Type the 5-letter code from your friend.',JOIN())],['Close',cancel]]})};
-$('nin').addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter')joinRoom($('nin').value)});
-$('onl').onclick=()=>{wake();if(ON.on)Dlg.show('Leave the online game?','Your friend will be told you left.',{b:[['Leave',()=>{say({k:'bye'});setTimeout(()=>{endOnline();unlink();Dlg.hide()},120)},'go'],['Keep playing',()=>Dlg.hide()]]});else if(on&&!GM())menu()};
-// control messages, on the reliable channel
-function ctl(l,m){if(m.k==='hi'&&l.host){if(m.v!==NV){say({k:'old'});return old()}l.rtts=[];ping(l)}else if(m.k==='old')old();
+let L=null; // the current link: { host, send, sendFrame, on }, plus rtts here
+const say=m=>{if(L)L.send(m)},rnds=n=>[...crypto.getRandomValues(new Uint32Array(n))];
+const finish=why=>{const l=L;L=null;endOnline();if(l)l.on('ended',why)};
+function ctl(l,m){if(m.k==='hi'&&l.host){if(m.v!==NV){say({k:'old'});return finish('old')}l.rtts=[];ping(l)}else if(m.k==='old')finish('old');
   else if(m.k==='ping')say({k:'pong',t:m.t});else if(m.k==='pong'&&l.rtts){l.rtts.push(performance.now()-m.t);if(l.rtts.length<6)setTimeout(()=>ping(l),60);else kick(l)}
-  else if(m.k==='go')begin(m);else if(m.k==='slip'&&l.host&&m.e===ON.e)kick(l,1);else if(m.k==='bye')bye('Your friend left the game.')}
-const old=()=>{unlink();Dlg.show('Different versions','You and your friend have different copies of the game. Refresh the page on both devices and try again.',{b:[['Close',cancel]]})};
+  else if(m.k==='go'&&!l.host)begin(m);else if(m.k==='slip'&&l.host&&m.e===ON.e)kick(l,1)}
 const ping=l=>{if(L===l)say({k:'ping',t:performance.now()})};
-const kick=(l,slip)=>{const r=l.rtts.slice().sort((a,b)=>a-b),rtt=r[r.length>>1],m={k:'go',e:(ON.e||0)+1,seed:rnds(1)[0]%2147483646+1,d:Math.max(2,Math.min(9,Math.ceil((rtt/2+25)/F)+1)),slip};say(m);begin(m)};
-const bye=t=>{if(!L)return;unlink();endOnline();Dlg.show('Game over',t,{b:[['Play online again',menu,'go'],['Close',cancel]]})};
+const kick=(l,slip)=>{const r=l.rtts.slice().sort((a,b)=>a-b),rtt=r[r.length>>1],m={k:'go',e:(ON.e||0)+1,seed:rnds(1)[0]%2147483646+1,d:Math.max(2,Math.min(9,Math.ceil((rtt/2+25)/F)+1)),slip:slip?1:0};say(m);begin(m)};
+const online={get ready(){return on&&!GM()},get playing(){return ON.on},
+  start(link){if(ON.on)endOnline();wake();ON.e=0;L=link;if(!link.host)say({k:'hi',v:NV})},
+  control(m){if(L)ctl(L,m)},frame(m){if(L)ON.recv(m)},
+  stop(){L=null;endOnline()}};
 let solo_=null;
 const copy2=X=>X.a.map(x=>x instanceof List?x.a.slice():x),LISTS=['unlockedenemies','defeatedenemies','playerscores','victories'];
 const back2=(X,q)=>q.forEach((v,i)=>{if(Array.isArray(v))X.a[i].a=v.slice();else X.a[i]=v});
 function begin(m){if(!ON.on){if(VS)setVS(false);solo_=LISTS.map(k=>copy2(G.g[k]))}VS=false;saved=null;
   let a=m.seed;ON.seed=()=>a;window.RND=()=>{a=a*48271%2147483647;return(a-1)/2147483646};
-  Object.assign(ON,{on:true,e:m.e,D:m.d,t:0,my:[],their:[],ack:0,flip:false,act:0,hs:{},ths:{},stall:0,rt:0,rat:performance.now(),n:0});for(let i=0;i<m.d;i++)ON.my[i]=ON.their[i]=0;
+  Object.assign(ON,{on:true,e:m.e,D:m.d,t:0,my:[],their:[],ack:0,flip:false,act:0,hs:{},ths:{},wait:false,rt:0,rat:performance.now(),n:0});for(let i=0;i<m.d;i++)ON.my[i]=ON.their[i]=0;
   freeAll();inp.clear();late.clear();LINK={both:true,delay:-99};Snd.hold=true;
   try{reboot();const g=G.g,sel=()=>g.main&&g.main.screen&&g.main.screen.$s.name==='Class_SelectFighterScreen'&&frame>=190&&frame<340;for(let i=0;i<6;i++)tick();g.difficulty=g.difficulty_beginner;g.goframe=label('screen_selectfighter');for(let i=0;i<120&&!sel();i++)tick();if(!sel())throw new Error('no select screen');setVS(true);for(let i=0;i<20;i++)tick();oc(g.main.screen,'setopponent',g.fighter_id_jinx);for(let i=0;i<4;i++)tick()}
   finally{Snd.hold=false}LINK={both:false,delay:m.d};for(const c of CH)if(c.pend&&c.busy())c.go();ON.t0=ticks;
-  B.remove('vs');B.add('onl');$('onl').textContent='LEAVE';notes();Dlg.hide();size();if(m.slip)flash('The two games got out of step, so you’re back at fighter select.');sync();render()}
+  B.remove('vs');B.add('onl');$('onl').textContent='LEAVE';notes();L.on('playing');size();if(m.slip)flash('The two games got out of step, so you’re back at fighter select.');sync();render()}
 function endOnline(){if(!ON.on)return;ON.on=false;LINK=null;window.RND=null;VS=false;saved=null;Snd.hold=true;try{reboot()}finally{Snd.hold=false}LISTS.forEach((k,i)=>back2(G.g[k],solo_[i]));solo_=null;freeAll();inp.clear();B.remove('onl');B.remove('vs');$('onl').textContent='ONLINE';$('two').textContent='2 PLAYERS';$('two').setAttribute('aria-pressed',false);size();sync();render()}
 let ft=0;const flash=t=>{setNote(t);ft=performance.now()+5000};
 const notes=()=>{if(performance.now()<ft)return;const h=ON.hero(),t=GM()?`You’re the ${h?'hero':'villain'}. Arrows or WASD to move, Z or F to punch, X or G to kick.`:`You’re the ${h?'HERO':'VILLAIN'}. Pick from the ${h?'top':'bottom'} row. Either of you can hit FIGHT.`;if($('note').firstElementChild.textContent!==t)setNote(t)};
@@ -1179,11 +1148,11 @@ const doAct=(a,hero)=>{const g=G.g,s=onSel();if(!s||!a||g.goframe)return;const s
 const packIn=()=>Object.keys(NET).every(b=>!PACK[b]||PACK[b].state===2);
 const grabInput=()=>{sticks();for(const P of PADS)P.step();let m=0;SBTN.forEach((k,i)=>{if(inp.has(k))m|=1<<i});if(inp.has(35))m|=64;if(packIn())m|=128;m|=ON.act<<8;ON.act=0;taken();return m};
 const digest=()=>{const s=GM(),v=[frame,ON.seed(),G.g.playerid,G.g.enemyid];if(s)for(const f of[s.player,s.enemy])v.push(n_(oc(f,'getposx')),n_(oc(f,'getposy')),n_(gop(f,'health')),n_(gop(f,'currmove')));let h=7;for(const x of v)h=Math.imul(h,31)+Math.round(x*64)|0;return h};
-const post=()=>{let b=ON.ack;const i=ON.my.slice(b,b+60);const h=Math.floor((ON.t-1)/30)*30;try{if(L.i.bufferedAmount<20000)L.i.send(JSON.stringify({e:ON.e,a:ON.their.length,b,i,t:ON.t,h:ON.hs[h]===undefined?0:[h,ON.hs[h]]}))}catch(_){}};
+const post=()=>{let b=ON.ack;const i=ON.my.slice(b,b+60);const h=Math.floor((ON.t-1)/30)*30;L.sendFrame({e:ON.e,a:ON.their.length,b,i,t:ON.t,h:ON.hs[h]===undefined?0:[h,ON.hs[h]]})};
 ON.recv=m=>{if(!ON.on||m.e!==ON.e)return;ON.rat=performance.now();ON.ack=Math.max(ON.ack,m.a);ON.rt=Math.max(ON.rt,m.t);for(let k=0;k<m.i.length;k++)if(m.b+k===ON.their.length)ON.their.push(m.i[k]|0);if(m.h){ON.ths[m.h[0]]=m.h[1];check(m.h[0])}};
 const check=t=>{if(ON.hs[t]!==undefined&&ON.ths[t]!==undefined&&ON.hs[t]!==ON.ths[t]&&!ON.slip){ON.slip=true;setTimeout(()=>ON.slip=false,1500);console.warn('out of step at',t);if(L.host)kick(L,1);else say({k:'slip',e:ON.e})}};
-ON.step=()=>{const quiet=performance.now()-ON.rat;if(quiet>45000)return bye('Lost touch with your friend.');
-  if(quiet>1500&&!ON.wait&&$('net').hidden){ON.wait=true;Dlg.show('Waiting for your friend…','Their connection paused, or they switched apps. The fight picks up where it left off.',{b:[['Leave',()=>{say({k:'bye'});endOnline();unlink();Dlg.hide();ON.wait=false}]]})}else if(quiet<500&&ON.wait){ON.wait=false;Dlg.hide()}
+ON.step=()=>{const quiet=performance.now()-ON.rat;if(quiet>45000)return finish('lost');
+  if(quiet>1500&&!ON.wait){ON.wait=true;L.on('waiting')}else if(quiet<500&&ON.wait){ON.wait=false;L.on('playing')}
   ON.n++;notes();const t=ON.t;if(ON.my.length<=t+ON.D)ON.my.push(grabInput());
   // the device that is ahead eases off now and then, so both feel the same delay
   const ahead=t-(ON.rt+Math.min(quiet,300)/F+(ON.D-2)*.5);if(ON.their.length<=t||(ahead>1.5&&ON.n%6===0)){post();return}
@@ -1191,7 +1160,6 @@ ON.step=()=>{const quiet=performance.now()-ON.rat;if(quiet>45000)return bye('Los
   LINK.both=!!(a&b&128);const hostFirst=L.host?[[a,hero],[b,!hero]]:[[b,!hero],[a,hero]];for(const[m,h]of hostFirst)doAct(m>>8&15,h);
   tick();ON.t++;if(ON.t%30===1){ON.hs[ON.t-1]=digest();delete ON.hs[ON.t-301];delete ON.ths[ON.t-301];check(ON.t-1)}post()};
 
-const leaveOnline=unlink;
 hs.unload=function(me){if(VS)oc(G.g.main.keymgr,'removelistener',this.enemyadapter);return ul.call(this,me)};
 hs.update=function(me){if(VS&&this.gamestage===this.gamestage_score)this.playerwins=0;return ud.call(this,me)};
 const easy=v=>{B.toggle('easy',v);$('ez').setAttribute('aria-pressed',v);try{localStorage.setItem('tt-onetap',v?1:0)}catch(_){}};let ez=true;try{ez=localStorage.getItem('tt-onetap')!=='0'}catch(_){}easy(ez);$('ez').onclick=()=>easy(!B.contains('easy'));
@@ -1212,7 +1180,6 @@ size();setTimeout(()=>{openPack('game');const w=()=>{if(PACK.game.state!==2)retu
         get LV () { return typeof LV === 'undefined' ? undefined : LV },
         stop () {
           running = false
-          if (typeof leaveOnline === 'function') leaveOnline()
           if (Snd.ctx) Snd.ctx.close()
         }
       }
