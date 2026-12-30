@@ -1057,6 +1057,66 @@
         <p v-if="rankTiersError" class="text-[11px] text-red-600 mt-1">{{ rankTiersError }}</p>
       </div>
 
+      <!-- Player rank override: look up one member and set their current cMoon rank directly,
+           bypassing the normal points-threshold progression (see
+           server/api/admin/cmoon-rank-player.post.js's own header comment). -->
+      <div class="bg-white rounded border p-3 mb-4">
+        <h2 class="text-sm font-semibold mb-1">Player rank override</h2>
+        <p class="text-[11px] text-gray-600 mb-2">
+          Look up one member and set their current rank directly — e.g. to correct a rank a bug
+          left wrong, or to hand-place someone without waiting on their cMoon points. Only the
+          rank changes; cMoon points are left alone.
+        </p>
+
+        <div class="relative max-w-xs">
+          <input
+            v-model="rankPlayerQuery" type="text" autocomplete="off"
+            placeholder="Type 3+ characters of a username…"
+            class="w-full border rounded px-2 py-1 text-[11px]"
+            @focus="rankPlayerDropdownOpen = true"
+          />
+          <div
+            v-if="rankPlayerDropdownOpen && (rankPlayerResults.length || rankPlayerSearching)"
+            class="absolute z-10 mt-1 w-full max-h-48 overflow-y-auto bg-white border rounded shadow-lg"
+          >
+            <div v-if="rankPlayerSearching" class="px-2 py-1.5 text-[11px] text-gray-400">Searching…</div>
+            <button
+              v-for="u in rankPlayerResults" :key="u.id" type="button"
+              class="w-full text-left px-2 py-1.5 text-[11px] hover:bg-gray-50 border-b last:border-b-0"
+              @click="pickRankPlayer(u)"
+            >
+              <span class="font-medium">{{ u.username }}</span>
+              <span v-if="u.banned" class="ml-1 text-red-500">(banned)</span>
+            </button>
+          </div>
+        </div>
+
+        <div v-if="rankPlayerDetailLoading" class="text-[11px] text-gray-400 mt-2">Loading…</div>
+        <div v-else-if="rankPlayerDetail" class="mt-2 rounded border border-blue-200 bg-blue-50 px-3 py-2 space-y-1 text-[11px]">
+          <div class="font-medium text-gray-800">{{ rankPlayerDetail.username }}</div>
+          <div v-if="!rankPlayerDetail.cMoon" class="text-amber-700">This player hasn't joined a cMoon.</div>
+          <template v-else>
+            <div class="text-gray-600">cMoon: {{ rankPlayerDetail.cMoon.name }} · {{ rankPlayerDetail.cMoonPoints.toLocaleString() }} pts</div>
+            <div class="text-gray-600">Current rank: {{ rankPlayerDetail.currentCMoonRank?.name || 'None' }}</div>
+
+            <div class="flex items-center gap-2 pt-1 flex-wrap">
+              <label class="text-gray-600">Set rank to</label>
+              <select v-model="rankPlayerTargetRankId" class="border rounded px-2 py-1">
+                <option value="">None</option>
+                <option v-for="r in rankPlayerDetail.ranks" :key="r.id" :value="r.id">{{ r.name }}</option>
+              </select>
+              <button
+                type="button"
+                class="cm-tap px-3 py-1 rounded-md font-medium bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50"
+                :disabled="rankPlayerSetting" @click="submitSetRankPlayer"
+              >{{ rankPlayerSetting ? 'Setting…' : 'Set rank' }}</button>
+            </div>
+          </template>
+          <p v-if="rankPlayerSetError" class="text-red-600">{{ rankPlayerSetError }}</p>
+          <p v-if="rankPlayerSetSuccess" class="text-emerald-600">{{ rankPlayerSetSuccess }}</p>
+        </div>
+      </div>
+
       <div v-if="loading" class="text-gray-600">Loading…</div>
       <template v-else>
         <!-- Existing cMoons -->
@@ -2993,6 +3053,106 @@ async function loadRankTiers() {
     rankTiersError.value = e?.data?.statusMessage || 'Failed to load rank ladder'
   } finally {
     rankTiersLoading.value = false
+  }
+}
+
+// Player rank override: search + lookup + set (mirrors AdminDailyStreak.vue's own "Player
+// streak" section — debounced/abortable search + per-request-token detail pattern).
+const rankPlayerQuery = ref('')
+const rankPlayerResults = ref([])
+const rankPlayerSearching = ref(false)
+const rankPlayerDropdownOpen = ref(false)
+
+let rankPlayerSearchTimer = null
+let rankPlayerSearchAbort = null
+let rankPlayerSearchToken = 0
+let suppressNextRankPlayerQuerySearch = false
+
+watch(rankPlayerQuery, (q) => {
+  if (suppressNextRankPlayerQuerySearch) {
+    suppressNextRankPlayerQuerySearch = false
+    return
+  }
+  const trimmed = q.trim()
+  if (rankPlayerSearchTimer) clearTimeout(rankPlayerSearchTimer)
+  if (trimmed.length < 3) {
+    rankPlayerResults.value = []
+    rankPlayerSearching.value = false
+    if (rankPlayerSearchAbort) rankPlayerSearchAbort.abort()
+    return
+  }
+  rankPlayerSearching.value = true
+  rankPlayerSearchTimer = setTimeout(() => runRankPlayerSearch(trimmed), 250)
+})
+
+async function runRankPlayerSearch(q) {
+  if (rankPlayerSearchAbort) rankPlayerSearchAbort.abort()
+  const abort = new AbortController()
+  rankPlayerSearchAbort = abort
+  const token = ++rankPlayerSearchToken
+  try {
+    const res = await $fetch('/api/admin/users/search', { params: { q }, signal: abort.signal })
+    if (token !== rankPlayerSearchToken) return
+    rankPlayerResults.value = res?.users || []
+  } catch (e) {
+    if (token !== rankPlayerSearchToken) return
+    rankPlayerResults.value = []
+  } finally {
+    if (token === rankPlayerSearchToken) rankPlayerSearching.value = false
+  }
+}
+
+const rankPlayerDetail = ref(null)
+const rankPlayerDetailLoading = ref(false)
+const rankPlayerTargetRankId = ref('')
+const rankPlayerSetting = ref(false)
+const rankPlayerSetError = ref('')
+const rankPlayerSetSuccess = ref('')
+let rankPlayerDetailToken = 0
+
+async function pickRankPlayer(u) {
+  rankPlayerDropdownOpen.value = false
+  rankPlayerResults.value = []
+  suppressNextRankPlayerQuerySearch = true
+  rankPlayerQuery.value = u.username
+  rankPlayerSetError.value = ''
+  rankPlayerSetSuccess.value = ''
+  rankPlayerDetail.value = null
+  rankPlayerDetailLoading.value = true
+  const token = ++rankPlayerDetailToken
+  try {
+    const res = await $fetch('/api/admin/cmoon-rank-player', { params: { userId: u.id } })
+    if (token === rankPlayerDetailToken) {
+      rankPlayerDetail.value = res
+      rankPlayerTargetRankId.value = res?.currentCMoonRank?.id || ''
+    }
+  } catch (e) {
+    if (token === rankPlayerDetailToken) rankPlayerSetError.value = e?.data?.statusMessage || 'Failed to load player rank'
+  } finally {
+    if (token === rankPlayerDetailToken) rankPlayerDetailLoading.value = false
+  }
+}
+
+async function submitSetRankPlayer() {
+  if (!rankPlayerDetail.value?.cMoon) return
+  rankPlayerSetting.value = true
+  rankPlayerSetError.value = ''
+  rankPlayerSetSuccess.value = ''
+  const token = rankPlayerDetailToken
+  const userId = rankPlayerDetail.value.id
+  try {
+    const res = await $fetch('/api/admin/cmoon-rank-player', {
+      method: 'POST',
+      body: { userId, rankId: rankPlayerTargetRankId.value || null },
+    })
+    if (token !== rankPlayerDetailToken) return
+    rankPlayerDetail.value = { ...rankPlayerDetail.value, currentCMoonRank: res.currentCMoonRank }
+    rankPlayerSetSuccess.value = `Rank set to ${res.currentCMoonRank?.name || 'None'}.`
+  } catch (e) {
+    if (token !== rankPlayerDetailToken) return
+    rankPlayerSetError.value = e?.data?.statusMessage || 'Failed to set rank'
+  } finally {
+    rankPlayerSetting.value = false
   }
 }
 
