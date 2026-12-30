@@ -863,6 +863,10 @@ model User {
   // opt-OUT. Checked in notifyCMoonRaidLobbyOpened/notifyCMoonRaidBossStarted/
   // notifyCMoonRaidPreviewStarted (server/utils/notifications.js) before a row is ever written —
   // muting suppresses creation entirely rather than just hiding already-created rows client-side.
+  // Also gates notifyRaidStartingByUserIds (server/utils/discord.js) — the Discord DM telling
+  // every still-present participant that THEIR raid's lobby just moved into live combat
+  // (cmoonRaidSocket.js's startCombat), same "don't bug me about raid stuff" intent as the two
+  // notification types above, just over a different channel (a DM, not a Notification row).
   muteRaidNotifications  Boolean         @default(false)
   // MyOrbit (live avatar chat rooms) moderation state — scoped to MyOrbit only, deliberately
   // separate from the site-wide `banned`/`suspendedUntil` above: an admin can silence someone in

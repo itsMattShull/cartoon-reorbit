@@ -78,7 +78,7 @@
             <div class="settings-row">
               <div>
                 <h2 class="settings-row-title">Raid Boss Notifications</h2>
-                <p class="settings-row-desc">Get notified when a cMoon raid boss lobby opens. Turning this off only mutes the alert — you can still see and join raids normally.</p>
+                <p class="settings-row-desc">Get notified when a cMoon raid boss lobby opens, and get a Discord ping when a raid you're already in starts, so you don't get auto-kicked for being away. Turning this off only mutes the alerts — you can still see and join raids normally.</p>
               </div>
 
               <div class="toggle-wrap">

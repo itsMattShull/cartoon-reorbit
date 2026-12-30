@@ -76,7 +76,7 @@ import { prisma as db } from '../prisma.js'
 import { getGlobalConfig, getPlayerCombatMaxHp, isCMoonCaptain, resolveCaptainDisplayCMoonId, displayRankName, setChosenSpecialAttack } from './cmoon.js'
 import { grantRewardInTx, enqueueCtoonJobs, processAchievementsForUser } from './achievements.js'
 import { recomputeCMoonPointsForUsers } from '../cron/cmoon-points-aggregate.js'
-import { announceCMoonRaidBoss, resolveCMoonRaidDiscordChannelId, sendCMoonTeamUpdate, startThreadFromMessage } from './discord.js'
+import { announceCMoonRaidBoss, resolveCMoonRaidDiscordChannelId, sendCMoonTeamUpdate, startThreadFromMessage, notifyRaidStartingByUserIds } from './discord.js'
 import { getActiveBossLoreRiddle } from './cmoonRiddle.js'
 import { notifyCMoonRaidLobbyOpened, notifyCMoonRaidKickedAfk } from './notifications.js'
 import { pushUserNotifications } from './realtimeNotify.js'
@@ -851,6 +851,12 @@ function startCombat(io, raid) {
   }
   openRound(io, raid)
   broadcastLobby() // no longer joinable — the lobby moves it to "battle underway"
+  // Discord ping for every participant still here — combat (and its round timer / AFK-kick
+  // tracking) just started, and someone who joined a slow-filling lobby a while ago may have
+  // wandered off by now. Fire-and-forget, same stance every other notify* call in this file takes.
+  notifyRaidStartingByUserIds(db, {
+    raidId: raid.id, enemyName: raid.enemyName, userIds: [...raid.participants.keys()],
+  }).catch(err => console.error('[cmoonRaidSocket] notifyRaidStartingByUserIds failed:', err?.message || err))
 }
 
 // ── Wind-up/telegraph moves (see CMoonEnemyWindUpMove's own schema comment) ───────────────────
