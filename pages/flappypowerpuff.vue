@@ -140,7 +140,8 @@ import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 
 definePageMeta({
   layout: 'newsite-template',
-  middleware: 'newsite',
+  middleware: ['newsite', 'game-on'],
+  gameSlot: 'flappy',
   showAdbar: true,
   showNav: true,
   // The canvas needs the vertical space, and a nested scroller under a scrolling page is the

@@ -4,6 +4,7 @@ import { createError } from 'h3'
 import { mintQueue } from '../../../utils/queues'
 import { QueueEvents } from 'bullmq'
 import { redis } from '@/server/utils/redis'
+import { assertGameOn } from '@/server/utils/gameSwitches'
 import { getChicagoMorningWindowStart } from '@/server/utils/dailyTaskWindows'
 import { OG_GTOON_DISPLAY_SELECT } from '~/server/utils/ogGtoonDisplay'
 
@@ -34,6 +35,7 @@ export default defineEventHandler(async (event) => {
   if (!userId) {
     throw createError({ statusCode: 401, statusMessage: 'Not authenticated' })
   }
+  await assertGameOn(prisma, 'winwheel')
 
   // — Acquire per-user distributed lock to prevent concurrent spins —
   // Store a unique token so the release can verify ownership (CAS) and

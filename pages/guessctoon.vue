@@ -166,7 +166,7 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 
-definePageMeta({ ssr: false })
+definePageMeta({ middleware: 'game-on', gameSlot: 'guessctoon', ssr: false })
 
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F']
 

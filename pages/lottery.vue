@@ -99,7 +99,8 @@ import { useAuth } from '~/composables/useAuth'
 
 definePageMeta({
   layout: 'newsite-template',
-  middleware: 'newsite',
+  middleware: ['newsite', 'game-on'],
+  gameSlot: 'lotto',
   showAdbar: true,
   showNav: true,
   title: 'Lottery',

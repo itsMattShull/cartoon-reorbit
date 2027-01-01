@@ -228,7 +228,8 @@ import { CHARACTERS, HANDS, HAND_ART, ROUND_BREAK_MS, characterById } from '~/li
 
 definePageMeta({
   layout: 'newsite-template',
-  middleware: 'newsite',
+  middleware: ['newsite', 'game-on'],
+  gameSlot: 'edrps',
   showAdbar: true,
   showNav: true,
   // The match has to fit a 360x640 phone without a nested scroller. The sidebar and footer are

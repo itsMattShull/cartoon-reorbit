@@ -12,6 +12,8 @@ import { createDuelRuntime } from './duelRuntime.js'
 // of lib/asteroidSim.js; see the comment there for the full explanation.
 import { compareHands, isHand, isCharacterId, clampConfig, HANDS, ROUND_BREAK_MS } from '#lib/edRps.js'
 import { DUEL_PAIR_SCOPE } from './duelPairScope.js'
+import { isGameOn } from './gameSwitches.js'
+import { prisma as db } from '../prisma.js'
 
 const runtime = createDuelRuntime({
   key: 'edrps',
@@ -45,6 +47,9 @@ const runtime = createDuelRuntime({
   // Static list, so this is synchronous — the factory awaits it either way, which is what lets
   // the Pokemon game validate against a DB-backed trainer roster instead.
   isAvatarId: (id) => isCharacterId(id),
+
+  // Admin on/off switch: no new rooms or joins while off; a live match plays out.
+  isEnabled: () => isGameOn(db, 'edrps'),
 
   // Flat pause: this game shows a one-line result banner, not narrated battle text.
   breakMs: () => ROUND_BREAK_MS,

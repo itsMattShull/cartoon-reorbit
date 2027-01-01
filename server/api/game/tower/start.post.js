@@ -2,6 +2,7 @@ import { defineEventHandler, createError } from 'h3'
 import { DateTime } from 'luxon'
 import { prisma } from '@/server/prisma'
 import { redis } from '@/server/utils/redis'
+import { assertGameOn } from '@/server/utils/gameSwitches'
 import { BASE_WIDTH, BOARD_HALF_RANGE } from '@/server/utils/towerStackEngine'
 
 const LOCK_TTL_MS = 10_000
@@ -20,6 +21,7 @@ function getDailyBoundary() {
 export default defineEventHandler(async (event) => {
   const userId = event.context.userId
   if (!userId) throw createError({ statusCode: 401, statusMessage: 'Not authenticated' })
+  await assertGameOn(prisma, 'tower')
 
   // Banned-user check
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { banned: true } })

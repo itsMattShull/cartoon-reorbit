@@ -10,11 +10,6 @@
     <p v-else-if="!rewards" class="text-xs text-gray-500">Loading…</p>
 
     <template v-else>
-      <label class="flex items-center gap-2 mb-4 text-xs font-medium text-gray-700">
-        <input type="checkbox" v-model="enabled" />
-        Game is on (shown on the Games page and pays points)
-      </label>
-
       <!-- Food Bash / Operation S.T.A.R.T.U.P. / Teen Titans Battle Blitz -->
       <div v-if="roundRows" class="space-y-2 mb-4">
         <div v-for="(row, i) in roundRows" :key="i" class="grid grid-cols-[1fr_1fr_1fr] gap-2 items-end">
@@ -131,7 +126,6 @@ const props = defineProps({ slug: { type: String, required: true } })
 const emit = defineEmits(['toast'])
 
 const label = classicGameBySlug(props.slug).label
-const enabled = ref(false)
 const rewards = ref(null)
 const dailyPointLimit = ref(0)
 const loadError = ref('')
@@ -146,7 +140,6 @@ const total = computed(() =>
 onMounted(async () => {
   try {
     const res = await $fetch('/api/admin/classic-game-config', { query: { slug: props.slug } })
-    enabled.value = res.enabled
     rewards.value = res.rewards
     dailyPointLimit.value = res.dailyPointLimit
   } catch (err) {
@@ -159,7 +152,7 @@ async function save() {
   try {
     const res = await $fetch('/api/admin/classic-game-config', {
       method: 'POST',
-      body: { slug: props.slug, enabled: enabled.value, rewards: rewards.value }
+      body: { slug: props.slug, rewards: rewards.value }
     })
     rewards.value = res.rewards
     emit('toast', `${label} settings saved!`, 'success')

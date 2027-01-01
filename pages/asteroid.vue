@@ -265,7 +265,7 @@
 // out from under the player is worse than one rendered a little smaller.
 // The layout comes from the page meta; a nested <NuxtLayout> inside the page would be
 // wrapped by the default layout and hydrate unreliably (a hydration mismatch on ~half of loads).
-definePageMeta({ layout: 'newsite-template', showAdbar: true, showNav: true, ssr: false, fitHeight: true })
+definePageMeta({ middleware: 'game-on', gameSlot: 'asteroid', layout: 'newsite-template', showAdbar: true, showNav: true, ssr: false, fitHeight: true })
 
 // Zoom is disabled for this page only. nuxt.config.js sets the app-wide viewport, and
 // overriding it there would kill pinch-zoom on every page of the site — an accessibility

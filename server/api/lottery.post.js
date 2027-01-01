@@ -3,6 +3,7 @@ import { defineEventHandler, getRequestHeader, createError } from 'h3'
 import { prisma as db } from '@/server/prisma'
 import { createHash } from 'crypto'
 import { getChicagoMorningWindowStart } from '@/server/utils/dailyTaskWindows'
+import { assertGameOn } from '@/server/utils/gameSwitches'
 
 export default defineEventHandler(async (event) => {
   // require auth
@@ -14,6 +15,7 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 401, statusMessage: 'Unauthorized' })
   }
   if (!me?.id) throw createError({ statusCode: 401, statusMessage: 'Unauthorized' })
+  await assertGameOn(db, 'lotto')
 
   // ensure LottoSettings exists
   const settings = await db.lottoSettings.findUnique({

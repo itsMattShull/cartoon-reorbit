@@ -1984,6 +1984,10 @@ model GameConfig {
   grandPrizeCtoon   Ctoon?  @relation("GrandPrize", fields: [grandPrizeCtoonId], references: [id])
   pointsPerWin      Int?    @default(0)
 
+  // On/off switch (utils/gameSwitches.js). Off removes the game from the Games page and refuses
+  // new plays. Clash, Pokemon and the classic games use their own columns below instead.
+  gameEnabled Boolean @default(true)
+
   // — Winball physics settings —
   winballGravity             Float? @default(15)
   winballBallMass            Float? @default(8)

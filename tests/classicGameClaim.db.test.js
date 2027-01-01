@@ -68,7 +68,7 @@ run('a game is off until an admin switches it on', async () => {
 
 run('the daily checklist names a classic game only while it is on', async () => {
   const user = await mkUser(prisma)
-  const named = async () => (await api.call('get', '/api/onboarding/daily', { userId: user.id })).body.config.classicGames
+  const named = async () => (await api.call('get', '/api/onboarding/daily', { userId: user.id })).body.config.games.poolGames
   await configure(true)
   assert.ok((await named()).includes('Food Bash'))
   await configure(false)

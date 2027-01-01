@@ -4,7 +4,7 @@
     <h1 class="text-base font-semibold mb-3">Admin: Manage Lotto</h1>
 
     <div class="bg-white rounded border p-3 max-w-2xl">
-      <p class="text-xs text-gray-600 mb-3">View and update Lotto configuration values.</p>
+      <p class="text-xs text-gray-600 mb-3">View and update Lotto configuration values. To turn Lotto on or off, use Manage Games &gt; Global Settings.</p>
 
       <div class="grid grid-cols-1 gap-3">
         <div class="grid sm:grid-cols-2 gap-3">

@@ -5,12 +5,14 @@ import {
   startPracticeSession, buyIn, assertBlackjackPlayable, buildTableView
 } from '@/server/utils/blackjackRuntime'
 import { BET_INCREMENT } from '@/server/utils/blackjackEngine'
+import { assertGameOn } from '@/server/utils/gameSwitches'
 
 const MODES = new Set(['practice', 'gamble'])
 
 export default defineEventHandler(async (event) => {
   const userId = event.context.userId
   if (!userId) throw createError({ statusCode: 401, statusMessage: 'Not authenticated' })
+  await assertGameOn(prisma, 'blackjack')
 
   const reason = await assertBlackjackPlayable(userId)
   if (reason) throw createError({ statusCode: 403, statusMessage: reason })

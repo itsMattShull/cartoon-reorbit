@@ -32,6 +32,9 @@
 
       <!-- Panels -->
       <div class="p-3 space-y-6">
+        <!-- On/off: every game on the Global tab, just this game on its own tab -->
+        <GameSwitches :key="activeTab" :slot-name="activeSwitchSlot" @toast="showToast" />
+
         <!-- Global -->
         <section v-if="activeTab === 'Global'" role="tabpanel" aria-label="Global Settings">
           <h2 class="text-sm font-semibold mb-3">Global Settings</h2>
@@ -572,21 +575,6 @@
         <section v-if="activeTab === 'Clash'" role="tabpanel" aria-label="gToon Clash Settings">
           <h2 class="text-sm font-semibold mb-3">gToon Clash Settings</h2>
 
-          <label class="flex items-start gap-2 mb-3 p-2 border rounded bg-white">
-            <input type="checkbox" v-model="clashHidden" class="mt-0.5" />
-            <span>
-              <span class="text-xs font-semibold text-gray-800">Hide gToons Clash from players</span>
-              <span class="block text-[11px] text-gray-500">
-                On removes the gToons Clash tile from the Games page and sends players away from
-                every Clash page (hub, play vs AI, rooms, tournaments). It also refuses the
-                underlying Clash requests — deck, leaderboard and meta fetches, tournament
-                opt-in, and creating or joining a new game — so nothing can be played for points
-                through a link or an already-open page. Matches already in progress are allowed
-                to finish. On by default.
-              </span>
-            </span>
-          </label>
-
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
             <div>
               <label class="block text-xs font-medium text-gray-700">Points Per Win (not used)</label>
@@ -675,19 +663,6 @@
             with Ed, Edd n Eddy RPS: two players cannot trade their quota in one game and then
             again in the other.
           </p>
-
-          <label class="flex items-start gap-2 mb-3 p-2 border rounded bg-white">
-            <input type="checkbox" v-model="pkmnEnabled" class="mt-0.5" />
-            <span>
-              <span class="text-xs font-semibold text-gray-800">Game is live</span>
-              <span class="block text-[11px] text-gray-500">
-                Unchecked hides the game from the Games page and closes it for everyone: the page
-                shows an "unavailable" notice, and no new battles can be created or joined, so
-                nothing can be played for points. Battles already in progress are allowed to
-                finish rather than being cut off mid-round.
-              </span>
-            </span>
-          </label>
 
           <div v-if="pkmnConfigError" class="mb-3 p-2 border border-red-300 bg-red-50 rounded">
             <p class="text-xs font-semibold text-red-800">These settings could not be loaded.</p>
@@ -2194,7 +2169,9 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { REVEAL_TIMING_DEFAULTS, REVEAL_TIMING_LIMITS, normalizeRevealTiming } from '~/utils/ogGtoonReveal'
 import { CLASSIC_GAMES } from '~/utils/classicGames'
+import { GAME_SWITCHES } from '~/utils/gameSwitches'
 import ClassicGameSettings from '~/components/newsite/admin/ClassicGameSettings.vue'
+import GameSwitches from '~/components/newsite/admin/GameSwitches.vue'
 
 const tabs = [
   { key: 'Global',       label: 'Global Settings' },
@@ -2219,6 +2196,7 @@ const tabs = [
   ...CLASSIC_GAMES.map(g => ({ key: g.gameName, label: g.label }))
 ]
 const activeTab = ref('Global')
+const activeSwitchSlot = computed(() => GAME_SWITCHES.find(g => g.gameName === activeTab.value)?.slot ?? null)
 async function switchTab(k) {
   activeTab.value = k
   if (k === 'TKO' && !tkoLoaded.value) await loadTkoEvents()
@@ -2242,7 +2220,6 @@ const leftCupPoints         = ref(0)
 const rightCupPoints        = ref(0)
 const goldCupPoints         = ref(0)
 const clashPointsPerWin     = ref(1)
-const clashHidden           = ref(true)
 const tkoPointsPerWin       = ref(300)
 const loadingWinball        = ref(false)
 const winballBackboardFile  = ref(null)
@@ -2280,7 +2257,6 @@ const PKMN_AUDIO_SLOTS = [
   { key: 'battlemusic', label: 'Battle music' },
   { key: 'menumusic',   label: 'Menu music' }
 ]
-const pkmnEnabled               = ref(true)
 const pkmnPointsPerWin          = ref(0)
 const pkmnRoundSeconds          = ref(12)
 const pkmnWinsNeeded            = ref(3)
@@ -2694,8 +2670,6 @@ async function loadSettings() {
 
   const cc = await $fetch('/api/admin/game-config?gameName=Clash')
   clashPointsPerWin.value = cc.pointsPerWin
-  // Only an explicit false shows the game, so a row predating the migration reads as hidden.
-  clashHidden.value = cc.clashHidden !== false
 
   // Guarded, unlike the fetches around it. loadSettings() is one unbroken await chain with no
   // try/catch at the call site, so any single rejection silently abandons every config after
@@ -2720,8 +2694,6 @@ async function loadSettings() {
   // after it, leaving those tabs showing defaults that a save would then write over.
   try {
     const pk = await $fetch('/api/admin/game-config?gameName=PokemonBattle')
-    // Only an explicit false is off, so a row predating the migration reads as live.
-    pkmnEnabled.value             = pk.pokemonBattleEnabled !== false
     pkmnPointsPerWin.value        = pk.pointsPerWin ?? 0
     pkmnRoundSeconds.value        = pk.pokemonBattleRoundSeconds ?? 12
     pkmnWinsNeeded.value          = pk.pokemonBattleWinsNeeded ?? 3
@@ -3212,7 +3184,6 @@ async function saveClashConfig() {
       body: {
         gameName:        'Clash',
         pointsPerWin:    clashPointsPerWin.value,
-        clashHidden:     clashHidden.value,
         dailyPointLimit: globalDailyPointLimit.value
       }
     })
@@ -3231,7 +3202,6 @@ async function savePkmnConfig() {
       method: 'POST',
       body: {
         gameName:                         'PokemonBattle',
-        pokemonBattleEnabled:             pkmnEnabled.value,
         pointsPerWin:                     pkmnPointsPerWin.value,
         pokemonBattleRoundSeconds:        pkmnRoundSeconds.value,
         pokemonBattleWinsNeeded:          pkmnWinsNeeded.value,

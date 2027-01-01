@@ -11,15 +11,15 @@
         <img v-if="tiles.gtoonsclassic" :src="tiles.gtoonsclassic" alt="gToons" class="tile-img" />
         <span v-else>gToons</span>
       </NuxtLink>
-      <NuxtLink to="/newwinball" class="quadrant quadrant--shop">
+      <NuxtLink v-if="!isHidden('winball')" to="/newwinball" class="quadrant quadrant--shop">
         <img v-if="tiles.winball" :src="tiles.winball" alt="Winball" class="tile-img" />
         <span v-else>Winball</span>
       </NuxtLink>
-      <NuxtLink to="/lottery" class="quadrant quadrant--collection">
+      <NuxtLink v-if="!isHidden('lotto')" to="/lottery" class="quadrant quadrant--collection">
         <img v-if="tiles.lotto" :src="tiles.lotto" alt="Lotto" class="tile-img" />
         <span v-else>Lotto</span>
       </NuxtLink>
-      <NuxtLink to="/winwheel" class="quadrant quadrant--games">
+      <NuxtLink v-if="!isHidden('winwheel')" to="/winwheel" class="quadrant quadrant--games">
         <img v-if="tiles.winwheel" :src="tiles.winwheel" alt="Win Wheel" class="tile-img" />
         <span v-else>Win Wheel</span>
       </NuxtLink>
@@ -28,6 +28,7 @@
         <span v-else>gToons Clash</span>
       </NuxtLink>
       <a
+        v-if="!isHidden('tko')"
         href="https://playtko.win"
         target="_blank"
         rel="noopener noreferrer"
@@ -36,39 +37,39 @@
         <img v-if="tiles.tko" :src="tiles.tko" alt="TKO" class="tile-img" />
         <span v-else>TKO</span>
       </a>
-      <NuxtLink to="/reorbitmatch" class="quadrant quadrant--reorbit">
+      <NuxtLink v-if="!isHidden('reorbitmatch')" to="/reorbitmatch" class="quadrant quadrant--reorbit">
         <img v-if="tiles.reorbitmatch" :src="tiles.reorbitmatch" alt="ReOrbit Match" class="tile-img" />
         <span v-else>ReOrbit Match</span>
       </NuxtLink>
-      <NuxtLink to="/tower" class="quadrant quadrant--tower">
+      <NuxtLink v-if="!isHidden('tower')" to="/tower" class="quadrant quadrant--tower">
         <img v-if="tiles.tower" :src="tiles.tower" alt="Tower Stack" class="tile-img" />
         <span v-else>Tower Stack</span>
       </NuxtLink>
-      <NuxtLink to="/reorbitmemory" class="quadrant quadrant--reorbitmemory">
+      <NuxtLink v-if="!isHidden('reorbitmemory')" to="/reorbitmemory" class="quadrant quadrant--reorbitmemory">
         <img v-if="tiles.reorbitmemory" :src="tiles.reorbitmemory" alt="ReOrbit Memory" class="tile-img" />
         <span v-else>ReOrbit Memory</span>
       </NuxtLink>
-      <NuxtLink to="/guessctoon" class="quadrant quadrant--guessctoon">
+      <NuxtLink v-if="!isHidden('guessctoon')" to="/guessctoon" class="quadrant quadrant--guessctoon">
         <img v-if="tiles.guessctoon" :src="tiles.guessctoon" alt="Guess that cToon!" class="tile-img" />
         <span v-else>Guess that cToon!</span>
       </NuxtLink>
-      <NuxtLink to="/asteroid" class="quadrant quadrant--asteroid">
+      <NuxtLink v-if="!isHidden('asteroid')" to="/asteroid" class="quadrant quadrant--asteroid">
         <img v-if="tiles.asteroid" :src="tiles.asteroid" alt="Operation A.S.T.E.R.O.I.D." class="tile-img" />
         <span v-else>Operation A.S.T.E.R.O.I.D.</span>
       </NuxtLink>
-      <NuxtLink to="/flappypowerpuff" class="quadrant quadrant--flappy">
+      <NuxtLink v-if="!isHidden('flappy')" to="/flappypowerpuff" class="quadrant quadrant--flappy">
         <img v-if="tiles.flappy" :src="tiles.flappy" alt="Flappy Powerpuff!" class="tile-img" />
         <span v-else>Flappy Powerpuff!</span>
       </NuxtLink>
-      <NuxtLink to="/blackjack" class="quadrant quadrant--blackjack">
+      <NuxtLink v-if="!isHidden('blackjack')" to="/blackjack" class="quadrant quadrant--blackjack">
         <img v-if="tiles.blackjack" :src="tiles.blackjack" alt="ReOrbit Blackjack" class="tile-img" />
         <span v-else>ReOrbit Blackjack</span>
       </NuxtLink>
-      <NuxtLink to="/edrps" class="quadrant quadrant--edrps">
+      <NuxtLink v-if="!isHidden('edrps')" to="/edrps" class="quadrant quadrant--edrps">
         <img v-if="tiles.edrps" :src="tiles.edrps" alt="Ed, Edd n Eddy RPS" class="tile-img" />
         <span v-else>Ed, Edd n Eddy RPS</span>
       </NuxtLink>
-      <NuxtLink to="/fruitsamurai" class="quadrant quadrant--fruitsamurai">
+      <NuxtLink v-if="!isHidden('fruitsamurai')" to="/fruitsamurai" class="quadrant quadrant--fruitsamurai">
         <img v-if="tiles.fruitsamurai" :src="tiles.fruitsamurai" alt="Fruit Samurai" class="tile-img" />
         <span v-else>Fruit Samurai</span>
       </NuxtLink>

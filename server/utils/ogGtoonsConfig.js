@@ -18,6 +18,7 @@ async function load() {
     const row = await db.gameConfig.findUnique({
       where: { gameName: 'OgGtoons' },
       select: {
+        gameEnabled: true,
         ogGtoonsMatchmakingEnabled: true,
         ogGtoonsGameEnabled: true,
         ogGtoonsDeckBuildingEnabled: true,
@@ -31,17 +32,20 @@ async function load() {
         ogGtoonsRevealQuietMs: true
       }
     })
+    // The game's own on/off switch (utils/gameSwitches.js) closes every section at once, whatever
+    // the section switches below say.
+    const on = row?.gameEnabled !== false
     return {
       // Only an explicit `true` enables a section. This feature is still being rolled out, so a
       // missing row or a database that predates the migration must leave every section hidden
       // rather than silently switching it on.
-      matchmakingEnabled: row?.ogGtoonsMatchmakingEnabled === true,
-      gameEnabled: row?.ogGtoonsGameEnabled === true,
-      deckBuildingEnabled: row?.ogGtoonsDeckBuildingEnabled === true,
-      leaderboardEnabled: row?.ogGtoonsLeaderboardEnabled === true,
-      practiceEnabled: row?.ogGtoonsPracticeEnabled === true,
+      matchmakingEnabled: on && row?.ogGtoonsMatchmakingEnabled === true,
+      gameEnabled: on && row?.ogGtoonsGameEnabled === true,
+      deckBuildingEnabled: on && row?.ogGtoonsDeckBuildingEnabled === true,
+      leaderboardEnabled: on && row?.ogGtoonsLeaderboardEnabled === true,
+      practiceEnabled: on && row?.ogGtoonsPracticeEnabled === true,
       // Needs live matches too (a tournament game is a live match); checked where it is used.
-      tournamentsEnabled: row?.ogGtoonsTournamentsEnabled === true,
+      tournamentsEnabled: on && row?.ogGtoonsTournamentsEnabled === true,
       // Independent of the four above, and opposite polarity on purpose — see this column's
       // schema comment. It isn't part of the rollout-safety gate those four exist for, so a
       // missing row (or a read failure) leaves it visible by default; only an explicit `false`

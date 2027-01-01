@@ -36,6 +36,7 @@ import { prisma as db } from '../prisma.js'
 import { encryptIp } from './ip-encrypt.js'
 import { awardMatchPoints, MATCH_AWARD_SHARE } from './gamePoints.js'
 import { hasLiveEdRpsMatch } from './edRpsRuntime.js'
+import { isGameOn } from './gameSwitches.js'
 // `#lib/...` (package.json "imports", not a relative path) — same Nitro
 // dev-bundler relative-depth bug as server/utils/asteroidEngine.js's import
 // of lib/asteroidSim.js; see the comment there for the full explanation.
@@ -465,6 +466,10 @@ export function registerEdRpsAi(io, socket, resolveSocketUser) {
   socket.on(EV('start'), async ({ character } = {}) => {
     const user = await auth()
     if (!user) return
+    // A failed read must not take the game offline.
+    if (!(await isGameOn(db, 'edrps').catch(() => true))) {
+      return socket.emit(EV('error'), { code: 'offline', message: 'This game is currently unavailable.' })
+    }
     if (!isCharacterId(character)) {
       return socket.emit(EV('error'), { code: 'badCharacter', message: 'Pick a character first.' })
     }

@@ -2,6 +2,7 @@ import { defineEventHandler, createError } from 'h3'
 import { randomUUID, randomBytes } from 'node:crypto'
 import { prisma } from '@/server/prisma'
 import { redis } from '@/server/utils/redis'
+import { assertGameOn } from '@/server/utils/gameSwitches'
 import { getCatalogPool } from '@/server/utils/guessCtoonPool'
 import {
   buildCatalogContext,
@@ -23,6 +24,7 @@ const LOCK_TTL_MS = 10_000
 export default defineEventHandler(async (event) => {
   const userId = event.context.userId
   if (!userId) throw createError({ statusCode: 401, statusMessage: 'Not authenticated' })
+  await assertGameOn(prisma, 'guessctoon')
 
   const denial = await assertPlayable(userId)
   if (denial) throw createError({ statusCode: 403, statusMessage: denial })

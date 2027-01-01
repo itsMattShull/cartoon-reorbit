@@ -1,6 +1,7 @@
 import { defineEventHandler, createError } from 'h3'
 import { prisma } from '@/server/prisma'
 import { redis } from '@/server/utils/redis'
+import { assertGameOn } from '@/server/utils/gameSwitches'
 import { getDailyWindowStart } from '@/server/utils/centralTime'
 import { sanitizeFruitSamuraiCfg, MAX_SESSION_SECONDS } from '@/server/utils/fruitSamuraiEngine'
 
@@ -20,6 +21,7 @@ function sessionKey (userId) { return `fruitsamurai:session:${userId}` }
 export default defineEventHandler(async (event) => {
   const userId = event.context.userId
   if (!userId) throw createError({ statusCode: 401, statusMessage: 'Not authenticated' })
+  await assertGameOn(prisma, 'fruitsamurai')
 
   // Like Flappy, this game has no daily block to fall back on — free play is unlimited — so
   // the per-user rate limit IS the ceiling on how much work one account can ask of the server.

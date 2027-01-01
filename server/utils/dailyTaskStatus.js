@@ -11,6 +11,7 @@
 import { Prisma } from '@prisma/client'
 import { getChicagoDailyBoundary, getChicagoMorningWindowStart } from './dailyTaskWindows.js'
 import { COMBAT_POOL_GAME_NAMES } from './gamePoints.js'
+import { dailyTaskGames } from './gameSwitches.js'
 
 // Which WheelSpinLog rows count as a real spin for the Winwheel task — shared between the two
 // batch functions' own wheel CTEs below (they differ only in their time bound, capped vs not),
@@ -22,7 +23,7 @@ const VALID_SPIN_SQL = Prisma.sql`"status" <> 'failed' AND "result" <> 'tripleNo
 // below exist specifically so a caller checking many users in one pass (server/utils/
 // dailyStreak.js's cron) fetches this exactly once for the whole batch, not once per user.
 export async function fetchTaskConfig(db) {
-  const [globalConfig, winwheelConfig, lottoSettings] = await Promise.all([
+  const [globalConfig, winwheelConfig, lottoSettings, games] = await Promise.all([
     db.globalGameConfig.findUnique({
       where: { id: 'singleton' },
       select: {
@@ -34,16 +35,20 @@ export async function fetchTaskConfig(db) {
       }
     }),
     db.gameConfig.findUnique({ where: { gameName: 'Winwheel' }, select: { maxDailySpins: true } }),
-    db.lottoSettings.findUnique({ where: { id: 'lotto' }, select: { countPerDay: true } })
+    db.lottoSettings.findUnique({ where: { id: 'lotto' }, select: { countPerDay: true } }),
+    dailyTaskGames(db)
   ])
   return {
     dailyLoginPoints: Number(globalConfig?.dailyLoginPoints ?? 500),
-    dailyPointLimit: Number(globalConfig?.dailyPointLimit ?? 250),
-    tkoDailyPointLimit: Number(globalConfig?.tkoDailyPointLimit ?? 250),
+    // A task whose games an admin has all switched off can't be done, so it can't be required: 0 is
+    // this file's "not a real task" value. Same for Winwheel and Lotto below.
+    dailyPointLimit: games.poolGames.length ? Number(globalConfig?.dailyPointLimit ?? 250) : 0,
+    tkoDailyPointLimit: games.combatGames.length ? Number(globalConfig?.tkoDailyPointLimit ?? 250) : 0,
     czoneVisitMaxPerDay: Number(globalConfig?.czoneVisitMaxPerDay ?? 10),
     czoneVisitPoints: Number(globalConfig?.czoneVisitPoints ?? 20),
-    winwheelMaxDailySpins: Number(winwheelConfig?.maxDailySpins ?? 0),
-    lottoCountPerDay: Number(lottoSettings?.countPerDay ?? 0)
+    winwheelMaxDailySpins: games.winwheelOn ? Number(winwheelConfig?.maxDailySpins ?? 0) : 0,
+    lottoCountPerDay: games.lottoOn ? Number(lottoSettings?.countPerDay ?? 0) : 0,
+    games
   }
 }
 
@@ -77,7 +82,7 @@ export async function fetchTaskConfig(db) {
 export async function computeDailyTaskStatus(db, userId, { asOf = new Date(), windowEnd = null, morningWindowEnd = null } = {}) {
   const {
     dailyLoginPoints, dailyPointLimit, tkoDailyPointLimit,
-    czoneVisitMaxPerDay, czoneVisitPoints, winwheelMaxDailySpins, lottoCountPerDay
+    czoneVisitMaxPerDay, czoneVisitPoints, winwheelMaxDailySpins, lottoCountPerDay, games
   } = await fetchTaskConfig(db)
 
   const dailyWindowStart = getChicagoDailyBoundary(asOf)
@@ -152,7 +157,8 @@ export async function computeDailyTaskStatus(db, userId, { asOf = new Date(), wi
       czoneVisitMaxPerDay,
       czoneVisitPoints,
       winwheelMaxDailySpins,
-      lottoCountPerDay
+      lottoCountPerDay,
+      games
     },
     status,
     counts: {
