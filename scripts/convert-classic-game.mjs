@@ -64,7 +64,6 @@ ${script}
 ${handle}
         stop () {
           running = false
-          if (typeof leaveOnline === 'function') leaveOnline()
           if (Snd.ctx) Snd.ctx.close()
         }
       }

@@ -39,6 +39,8 @@ import { registerOgGtoonsTutorial, startOgGtoonsTutorialSweep } from './utils/og
 import { registerCMoonRaid, startCMoonRaidSweep, restoreCMoonRaids } from './utils/cmoonRaidSocket.js'
 import { registerCMoonRaidPreview, startCMoonRaidPreviewSweep } from './utils/cmoonRaidPreviewSocket.js'
 import { registerCMoonPvp, startCMoonPvpSweep, restoreCMoonPvpMatches } from './utils/cmoonPvpSocket.js'
+import { registerBattleBlitz, startBattleBlitzSweep } from './utils/battleBlitzSocket.js'
+import { loadClassicGame } from './utils/classicGameClaims.js'
 import { registerMyOrbit, startMyOrbitSweep } from './utils/myOrbitSocket.js'
 
 startDiagnostics().catch((err) => {
@@ -1134,6 +1136,11 @@ io.on('connection', socket => {
   // MyOrbit — live avatar chat room presence/movement; see server/utils/myOrbitSocket.js.
   registerMyOrbit(io, socket, resolveSocketUser)
 
+  // Teen Titans Battle Blitz online play: matchmaking and message passing; see server/utils/battleBlitzSocket.js.
+  registerBattleBlitz(io, socket, resolveSocketUser, {
+    isEnabled: async () => (await loadClassicGame(db, 'teen-titans-battle-blitz')).enabled
+  })
+
   socket.on('leaveClashRoom', async ({ roomId }) => {
     try {
       // Authenticated, so this can only ever end the caller's own participation. With a
@@ -2021,6 +2028,7 @@ restoreCMoonPvpMatches()
 // myOrbitSocket.js's own header comment on why: it's cosmetic, not consequential, so "please
 // rejoin the room" after a restart is the correct outcome, not a gap).
 startMyOrbitSweep()
+startBattleBlitzSweep()
 
 // Called by the BullMQ worker for each auction job. The settlement itself is in utils/auctionSettle.js.
 async function performAuctionClose(auctionId) {
