@@ -25,15 +25,19 @@ export const MAX_ANIMATED_FRAMES = 200
  * `background` is passed straight through to sharp's resize for `fit: 'contain'` callers that
  * need transparent (rather than opaque black) letterbox padding — omitted, sharp's own default
  * applies, so existing callers are unaffected.
+ * `timeoutSeconds` defaults to 15 (every existing caller's prior hardcoded value, unaffected) but
+ * can be raised per call site — re-encoding scales with frame count x canvas area, and a caller
+ * whose own maxFrames/output size allows a genuinely large job (e.g. a wide masthead banner,
+ * uploaded rarely rather than on a hot path) can need longer than a small/frequent one does.
  */
-export async function resizeAnimatedGif(buffer, width, height, { fit = 'cover', limitInputPixels = 40_000_000, maxFrames = MAX_ANIMATED_FRAMES, background, withoutEnlargement = false } = {}) {
+export async function resizeAnimatedGif(buffer, width, height, { fit = 'cover', limitInputPixels = 40_000_000, maxFrames = MAX_ANIMATED_FRAMES, background, withoutEnlargement = false, timeoutSeconds = 15 } = {}) {
   const image = sharp(buffer, { animated: true, limitInputPixels })
   const { pages } = await image.metadata()
   if ((pages || 1) > maxFrames) {
     throw new Error(`Animated image has too many frames (max ${maxFrames})`)
   }
   return image
-    .timeout({ seconds: 15 })
+    .timeout({ seconds: timeoutSeconds })
     .resize(width, height, { fit, position: 'centre', withoutEnlargement, ...(background ? { background } : {}) })
     .gif()
     .toBuffer()

@@ -32,6 +32,12 @@ const MAX_HEIGHT = 400
 // wide-format rather than silently storing (and rendering) a degenerate shape.
 const MIN_ASPECT_RATIO = 2 // at least twice as wide as tall
 const MAX_ASPECT_RATIO = 20 // no more than a 20:1 sliver
+// Re-encoding a long, many-frame animated GIF banner can genuinely take several seconds longer
+// than resizeAnimatedGif's own 15s default allows (observed ~9s for a 150-frame, 1200x110 GIF) —
+// this upload is rare (an admin setting a page banner, not a hot player-facing path), so a
+// generous allowance here is low-risk, unlike tightening it would be for a high-frequency upload
+// path elsewhere.
+const GIF_TIMEOUT_SECONDS = 45
 const ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
 const MAX_UPLOAD_BYTES = MAX_IMAGE_BYTES + 64 * 1024
 
@@ -101,7 +107,7 @@ export default defineEventHandler(async (event) => {
   let output
   try {
     output = isGif
-      ? await resizeAnimatedGif(filePart.data, outWidth, outHeight, { fit: 'fill' })
+      ? await resizeAnimatedGif(filePart.data, outWidth, outHeight, { fit: 'fill', timeoutSeconds: GIF_TIMEOUT_SECONDS })
       : await sharp(filePart.data, { limitInputPixels: 40_000_000 })
           .timeout({ seconds: 15 })
           .rotate()
