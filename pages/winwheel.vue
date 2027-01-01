@@ -189,7 +189,8 @@ import { useScavengerHunt } from '@/composables/useScavengerHunt'
 
 definePageMeta({
   layout: 'newsite-template',
-  middleware: 'newsite',
+  middleware: ['newsite', 'game-on'],
+  gameSlot: 'winwheel',
   showAdbar: true,
   showNav: true,
   title: 'Win Wheel',

@@ -163,7 +163,7 @@
 
 <script setup>
 // fitHeight keeps the whole board on screen; see the flag's note in the layout.
-definePageMeta({ ssr: false, fitHeight: true })
+definePageMeta({ middleware: 'game-on', gameSlot: 'reorbitmatch', ssr: false, fitHeight: true })
 
 // ─── Game constants ────────────────────────────────────────────────────────────
 const TILE_GAP = 3

@@ -2,6 +2,7 @@ import { defineEventHandler, readBody, createError } from 'h3'
 import { DateTime } from 'luxon'
 import { prisma } from '@/server/prisma'
 import { redis } from '@/server/utils/redis'
+import { assertGameOn } from '@/server/utils/gameSwitches'
 import { MAX_TICKS } from '@/server/utils/asteroidEngine'
 import { normalizeConfig, SHIP_IDS, DEFAULT_SHIP_ID, getShip } from '@/lib/asteroidSim'
 
@@ -32,6 +33,7 @@ function getDailyBoundary() {
 export default defineEventHandler(async (event) => {
   const userId = event.context.userId
   if (!userId) throw createError({ statusCode: 401, statusMessage: 'Not authenticated' })
+  await assertGameOn(prisma, 'asteroid')
 
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { banned: true } })
   if (user?.banned) throw createError({ statusCode: 403, statusMessage: 'Account suspended' })

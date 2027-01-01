@@ -51,7 +51,8 @@ import { useScavengerHunt } from '@/composables/useScavengerHunt'
 
 definePageMeta({
   layout: 'newsite-template',
-  middleware: 'newsite',
+  middleware: ['newsite', 'game-on'],
+  gameSlot: 'winball',
   showAdbar: true,
   showNav: true,
   // fitHeight keeps the whole playfield on screen; see the flag's note in the layout.

@@ -2,7 +2,7 @@
 //
 // Server side of the classic games (utils/classicGames.js): config reads and the one path that
 // pays points for them. Relative imports so tests and plain-node scripts can load it.
-import { CLASSIC_GAMES, classicGameBySlug, normalizeRewards } from '../../utils/classicGames.js'
+import { classicGameBySlug, normalizeRewards } from '../../utils/classicGames.js'
 import { awardGeneralPoolGamePoints } from './gamePoints.js'
 import { getDailyWindowStart } from './centralTime.js'
 
@@ -21,16 +21,6 @@ export async function loadClassicGame(db, slug) {
     select: { classicEnabled: true, classicRewards: true }
   })
   return { game, enabled: row?.classicEnabled === true, rewards: normalizeRewards(slug, row?.classicRewards) }
-}
-
-/** The classic games an admin has switched on, in their usual order. */
-export async function enabledClassicGames(db) {
-  const rows = await db.gameConfig.findMany({
-    where: { gameName: { in: CLASSIC_GAMES.map(g => g.gameName) }, classicEnabled: true },
-    select: { gameName: true }
-  })
-  const on = new Set(rows.map(r => r.gameName))
-  return CLASSIC_GAMES.filter(g => on.has(g.gameName))
 }
 
 export async function classicDailyLimit(db) {

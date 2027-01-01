@@ -397,7 +397,8 @@ import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, h } from 'v
 
 definePageMeta({
   layout: 'newsite-template',
-  middleware: 'newsite',
+  middleware: ['newsite', 'game-on'],
+  gameSlot: 'blackjack',
   showAdbar: true,
   showNav: true,
   // The table has to fit its box without cropping on a 360x640 phone, and the layout's

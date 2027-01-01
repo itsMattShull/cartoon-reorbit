@@ -184,6 +184,7 @@ export const ADMIN_API_SEGMENT_PERMS = {
   'classic-game-config': ['games'],
   'game-config': ['games', 'globalSettings'],
   'game-ctoons': ['games'],
+  'game-switches': ['games'],
   'game-tile-image': ['games'],
   'global-config': ['packs', 'homepage', 'certificate', 'games', 'globalSettings'],
   'gtoons-logs': ['gtoonsClashLogs'],

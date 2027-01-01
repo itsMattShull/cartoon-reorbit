@@ -4,10 +4,12 @@ import { mintQueue } from '../../utils/queues'  // import BullMQ queue
 
 import { prisma } from '@/server/prisma'
 import { COMBAT_POOL_GAME_NAMES } from '@/server/utils/gamePoints'
+import { assertGameOn } from '@/server/utils/gameSwitches'
 
 export default defineEventHandler(async (event) => {
   const userId = event.context.userId
   if (!userId) throw createError({ statusCode: 401, statusMessage: 'Login required' })
+  await assertGameOn(prisma, 'winball')
 
   // 1) parse payload
   let states

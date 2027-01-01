@@ -3,6 +3,7 @@ import { timingSafeEqual } from 'crypto'
 import { prisma } from '@/server/prisma'
 import { processAchievementsForUser } from '@/server/utils/achievements'
 import { awardMatchPoints, MATCH_AWARD_SHARE } from '@/server/utils/gamePoints'
+import { isGameOn } from '@/server/utils/gameSwitches'
 
 function timingSafeStringEqual(a, b) {
   const bufA = Buffer.from(String(a ?? ''))
@@ -52,6 +53,9 @@ export default defineEventHandler(async (event) => {
   })
 
   const counted = !!outcome.counted
+  // TKO runs on its own site, so switching it off here can only stop it paying points. The round
+  // is still recorded.
+  const paying = counted && await isGameOn(prisma, 'tko')
   const awards = await prisma.$transaction(async (tx) => {
     await tx.tkoRound.create({
       data: {
@@ -83,7 +87,7 @@ export default defineEventHandler(async (event) => {
       },
     })
 
-    if (!counted) return { winner: 0, loser: 0 }
+    if (!paying) return { winner: 0, loser: 0 }
 
     const globalConfig = await tx.globalGameConfig.findUnique({
       where: { id: 'singleton' },

@@ -4,6 +4,7 @@ import {
   getDailyTotals, findActiveSession, placeBet, buildTableView
 } from '@/server/utils/blackjackRuntime'
 import { BET_INCREMENT, maxBetForHeadroom } from '@/server/utils/blackjackEngine'
+import { assertGameOn } from '@/server/utils/gameSwitches'
 
 // A bet is `{ mode, bet, version }` — a few dozen bytes. Gate on content-length before
 // readBody parses anything, so an oversized body is refused rather than buffered.
@@ -12,6 +13,9 @@ const MAX_BODY_BYTES = 1024
 export default defineEventHandler(async (event) => {
   const userId = event.context.userId
   if (!userId) throw createError({ statusCode: 401, statusMessage: 'Not authenticated' })
+  // No new hands while the game is off. A hand already dealt can be finished, and cashing out
+  // always works.
+  await assertGameOn(prisma, 'blackjack')
 
   if (Number(event.node.req.headers['content-length'] || 0) > MAX_BODY_BYTES) {
     throw createError({ statusCode: 413, statusMessage: 'Request too large' })

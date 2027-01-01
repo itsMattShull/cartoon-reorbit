@@ -1,6 +1,7 @@
 import { defineEventHandler, createError } from 'h3'
 import { prisma } from '@/server/prisma'
 import { redis } from '@/server/utils/redis'
+import { assertGameOn } from '@/server/utils/gameSwitches'
 import { getDailyWindowStart } from '@/server/utils/centralTime'
 import { sanitizeFlappyCfg } from '@/server/utils/flappyPowerpuffEngine'
 
@@ -20,6 +21,7 @@ function sessionKey(userId) { return `flappy:session:${userId}` }
 export default defineEventHandler(async (event) => {
   const userId = event.context.userId
   if (!userId) throw createError({ statusCode: 401, statusMessage: 'Not authenticated' })
+  await assertGameOn(prisma, 'flappy')
 
   // Unlike every other game here, Flappy has no daily block to fall back on — free play is
   // unlimited — so the per-user rate limit IS the ceiling on how much work one account can

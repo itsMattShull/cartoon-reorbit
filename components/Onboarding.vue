@@ -613,8 +613,11 @@ const items = computed(() => {
   const winwheelMax = Number(cfg.winwheelMaxDailySpins ?? 0)
   const lottoCountRaw = Number(cfg.lottoCountPerDay ?? 0)
 
-  const poolGames = ['Winball', 'ReOrbit Memory', ...(cfg.classicGames || [])]
-  const poolGamesText = `${poolGames.slice(0, -1).join(', ')} or ${poolGames.at(-1)}`
+  // Games that are switched on and pay from each pool (server/utils/gameSwitches.js).
+  const games = cfg.games || { poolGames: [], combatGames: [], winwheelOn: false, lottoOn: false }
+  const orList = (names) => names.length > 1
+    ? `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`
+    : names[0]
 
   const lottoText = lottoCountRaw === -1
     ? 'Try the lotto for points and exclusive cToons.'
@@ -634,12 +637,12 @@ const items = computed(() => {
     {
       id: 'games',
       done: Boolean(st.gamePointsComplete),
-      text: `Play ${poolGamesText} to win up to ${dailyPointLimit} points.`
+      text: `Play ${orList(games.poolGames)} to win up to ${dailyPointLimit} points.`
     },
     {
       id: 'tko',
       done: Boolean(st.tkoPointsComplete),
-      text: `Finish one match of TKO, OG gToons or Ed, Edd n Eddy RPS against another player to win up to ${tkoDailyPointLimit} combined points.`
+      text: `Finish one match of ${orList(games.combatGames)} against another player to win up to ${tkoDailyPointLimit} combined points.`
     },
     {
       id: 'winwheel',
@@ -651,7 +654,12 @@ const items = computed(() => {
       done: Boolean(st.lottoComplete),
       text: lottoText
     }
-  ]
+  ].filter(({ id }) => ({
+    games: games.poolGames.length > 0,
+    tko: games.combatGames.length > 0,
+    winwheel: games.winwheelOn,
+    lotto: games.lottoOn
+  })[id] ?? true)
 })
 
 const toggleOpen = () => {
@@ -810,6 +818,8 @@ const handleVisibility = () => {
   if (document.visibilityState === 'visible') {
     fetchUnreadCount()
     startPolling()
+    // An admin may have turned a game on or off since the checklist was loaded.
+    if (isOpen.value && activeTab.value === 'daily') fetchDaily()
   } else {
     stopPolling()
   }

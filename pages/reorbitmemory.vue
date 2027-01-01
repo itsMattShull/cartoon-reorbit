@@ -124,7 +124,7 @@
 </template>
 
 <script setup>
-definePageMeta({ ssr: false })
+definePageMeta({ middleware: 'game-on', gameSlot: 'reorbitmemory', ssr: false })
 
 const uiState    = ref('loading') // loading | start | playing | gameover | noplays
 const starting   = ref(false)
