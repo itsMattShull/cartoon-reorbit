@@ -8,14 +8,6 @@
         Join a cMoon
       </button>
       <p v-else-if="cooldownText" class="cmn-cooldown">{{ cooldownText }}</p>
-      <button type="button" class="cmn-raid-btn" @click="openRaidLobby">
-        <span aria-hidden="true">⚔️</span> Raid boss lobby
-        <span v-if="openRaidCount" class="cmn-raid-count">{{ openRaidCount }} open</span>
-      </button>
-      <button type="button" class="cmn-raid-btn" @click="openPvpLobby">
-        <span aria-hidden="true">🛡️</span> cMoon PvP
-        <span v-if="openPvpCount" class="cmn-raid-count">{{ openPvpCount }} open</span>
-      </button>
     </div>
 
     <!-- Client-only: the lobby lives on a Socket.IO connection, which must never be opened during SSR. -->
@@ -33,6 +25,20 @@
           <rect x="0" y="0" :width="SPIRAL_W" :height="SPIRAL_H" fill="#04211f" />
           <path :d="spiralPath" fill="none" stroke="#5b79c9" :stroke-width="spiralStrokeWidth" stroke-linecap="round" />
         </svg>
+
+        <!-- Overlaid on the screen itself rather than living in the header above it — keeps the
+             console as one cohesive "unit" instead of leaving an awkward gap of empty space
+             between the header and the bezel on every device. -->
+        <div class="cmn-screen-actions">
+          <button type="button" class="cmn-raid-btn" @click="openRaidLobby">
+            <span aria-hidden="true">⚔️</span> Raid Boss Lobby
+            <span v-if="openRaidCount" class="cmn-raid-count">{{ openRaidCount }} open</span>
+          </button>
+          <button type="button" class="cmn-raid-btn" @click="openPvpLobby">
+            <span aria-hidden="true">🛡️</span> cMoon PvP
+            <span v-if="openPvpCount" class="cmn-raid-count">{{ openPvpCount }} open</span>
+          </button>
+        </div>
 
         <div v-if="loading" class="cmn-status">Loading…</div>
         <div v-else-if="error" class="cmn-status">{{ error }}</div>
@@ -537,33 +543,56 @@ const spiralStrokeWidth = (spiral.pitch * 0.52).toFixed(2)
   outline-offset: 2px;
 }
 
+/* Overlaid on .cmn-screen's top edge, above the swirl background and the orbit (see their own
+   z-indexes) but below nothing — always clickable even while an orbiting tile passes underneath.
+   Centered and free to wrap so two pills + their "N open" badges never get clipped on a narrow
+   phone; absolute positioning (not a flex item of .cmn-screen) keeps it from affecting the
+   screen's own min-height or the orbit's centered layout. */
+.cmn-screen-actions {
+  position: absolute;
+  z-index: 2;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
 .cmn-raid-btn {
-  margin-top: 10px;
-  min-height: 44px;
+  min-height: 40px;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 18px;
+  gap: 6px;
+  padding: 0 14px;
   border-radius: 999px;
   border: 3px solid #bcdcf5;
   background: linear-gradient(180deg, #7f1d1d 0%, #b91c1c 55%, #7f1d1d 100%);
   color: #fff;
   font-family: inherit;
-  font-size: 0.95rem;
+  font-size: 0.85rem;
   font-weight: 900;
+  white-space: nowrap;
   cursor: pointer;
-  box-shadow: 0 4px 0 #04211f;
+  box-shadow: 0 4px 0 #04211f, 0 2px 6px rgba(0, 0, 0, 0.5);
 }
 .cmn-raid-btn:hover { filter: brightness(1.12); }
 .cmn-raid-btn:active { transform: translateY(2px); box-shadow: 0 2px 0 #04211f; }
 .cmn-raid-btn:focus-visible { outline: 3px solid #ffd75e; outline-offset: 2px; }
 .cmn-raid-count {
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   font-weight: 800;
   color: #04211f;
   background: #ffd75e;
   border-radius: 999px;
   padding: 1px 8px;
+}
+/* Narrow phones: the unscaled-down pills above (padding 0 14px, 0.85rem text) can still crowd two
+   abreast next to their badges — shrink further rather than let them wrap to an uneven stack. */
+@media (max-width: 420px) {
+  .cmn-raid-btn { padding: 0 10px; font-size: 0.72rem; gap: 4px; }
+  .cmn-raid-count { font-size: 0.65rem; padding: 1px 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .cmn-raid-btn:active { transform: none; }
