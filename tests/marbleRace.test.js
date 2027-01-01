@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   TRACK, TICK_HZ, MARBLE_RADIUS, PEG_RADIUS, COURSE_HALF_W,
   MarbleRaceSim, FrameBuffer, buildPegs, createFrameLimiter, createRng, decodeFrame, encodeFrame,
-  findOnTrack, hashSeed, locate, startSlot, trackPoint
+  findOnTrack, hashSeed, locate, rankMarbles, startSlot, trackPoint
 } from '../lib/marbleRaceSim.js'
 import { runMarbleRace } from '../server/utils/marbleRaceRuntime.js'
 
@@ -145,6 +145,7 @@ test('the runtime keeps real time, reports one winner, and stops cleanly', async
     count: 60, seed: 1,
     onFrame: () => { frames++ },
     onWinner: (i) => winners.push(i),
+    onCrossed: () => {},
     onFinished: () => {}
   })
   await new Promise(resolve => setTimeout(resolve, 1000))
@@ -159,13 +160,25 @@ test('the runtime keeps real time, reports one winner, and stops cleanly', async
 test('the runtime, on a fast clock, runs a whole 60-marble race', async () => {
   let clock = 0
   const log = []
+  let order = []
   await new Promise((resolve) => {
     runMarbleRace({
       count: 60, seed: 2, now: () => (clock += 101),
       onFrame: (_, { final }) => { if (final) { log.push('final'); resolve() } },
       onWinner: () => log.push('winner'),
+      onCrossed: (next) => {
+        assert.deepEqual(next.slice(0, order.length), order, 'places never change once taken')
+        order = next
+      },
       onFinished: () => log.push('finished')
     })
   })
   assert.deepEqual(log, ['winner', 'finished', 'final'])
+  assert.equal(new Set(order).size, 60)
+})
+
+test('ranking: finishers keep their order, the rest go by distance', () => {
+  assert.deepEqual(rankMarbles([50, 300, 120, 290, 120], []), [1, 3, 2, 4, 0])
+  assert.deepEqual(rankMarbles([50, 300, 120, 290, 120], [3, 1]), [3, 1, 2, 4, 0])
+  assert.deepEqual(rankMarbles([], []), [])
 })

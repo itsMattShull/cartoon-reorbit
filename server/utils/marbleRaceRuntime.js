@@ -13,10 +13,11 @@ const SETTLE_TICKS = 4 * TICK_HZ // let the last marbles roll to a stop
  * Callbacks:
  *   onFrame(bytes, { final })  a snapshot to broadcast
  *   onWinner(index)            first marble over the line
+ *   onCrossed(order)           someone finished; all finishers so far, in order
  *   onFinished()               everyone is in, or the time limit passed
  * Returns { stop }, which ends the race without further callbacks.
  */
-export function runMarbleRace({ count, seed, onFrame, onWinner, onFinished, now = () => performance.now() }) {
+export function runMarbleRace({ count, seed, onFrame, onWinner, onCrossed, onFinished, now = () => performance.now() }) {
   const sim = new MarbleRaceSim({ count, seed })
   let last = now()
   let owed = 0
@@ -30,8 +31,10 @@ export function runMarbleRace({ count, seed, onFrame, onWinner, onFinished, now 
   }
 
   const tick = () => {
-    for (const index of sim.step()) {
-      if (sim.finished[0] === index) onWinner(index)
+    const crossed = sim.step()
+    if (crossed.length) {
+      onCrossed([...sim.finished])
+      if (crossed.includes(sim.finished[0])) onWinner(sim.finished[0])
     }
     if (stopAt === Infinity && (sim.allFinished || sim.tick >= MAX_RACE_TICKS)) {
       stopAt = sim.tick + SETTLE_TICKS

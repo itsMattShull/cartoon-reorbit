@@ -26,20 +26,43 @@
         >1st</button>
       </div>
 
-      <!-- ── Non-admin Join button (top-right) ── -->
-      <div v-else class="player-controls">
-        <button
-          class="mbl-btn join-btn"
-          :disabled="!raceState.isOpen || raceState.phase !== 'waiting' || hasJoined"
-          @click="doJoin"
-        >{{ hasJoined ? 'Joined!' : 'Join' }}</button>
-        <span class="status-text">
-          <template v-if="raceState.phase === 'racing'">Race in progress!</template>
-          <template v-else-if="raceState.phase === 'finished'">Race finished!</template>
-          <template v-else-if="hasJoined">You're on the starting line!</template>
-          <template v-else-if="!raceState.isOpen">Waiting for host to open joining…</template>
-          <template v-else>Click Join to enter the race!</template>
-        </span>
+      <div class="right-panel">
+        <!-- ── Non-admin Join button (top-right) ── -->
+        <div v-if="!isAdmin" class="player-controls">
+          <button
+            class="mbl-btn join-btn"
+            :disabled="!raceState.isOpen || raceState.phase !== 'waiting' || hasJoined"
+            @click="doJoin"
+          >{{ hasJoined ? 'Joined!' : 'Join' }}</button>
+          <span class="status-text">
+            <template v-if="raceState.phase === 'racing'">Race in progress!</template>
+            <template v-else-if="raceState.phase === 'finished'">Race finished!</template>
+            <template v-else-if="hasJoined">You're on the starting line!</template>
+            <template v-else-if="!raceState.isOpen">Waiting for host to open joining…</template>
+            <template v-else>Click Join to enter the race!</template>
+          </span>
+        </div>
+
+        <!-- ── Top 10 ── -->
+        <div v-if="standings.length" class="top-ten">
+          <div class="top-ten-title">Top 10</div>
+          <!-- Every racer has a row, in a fixed order, and only its offset changes. Reordering the
+               elements themselves would cut the slide animation short. -->
+          <ol class="top-ten-rows" :style="{ '--rows': Math.min(TOP_COUNT, standings.length) }">
+            <li
+              v-for="row in standings"
+              :key="row.id"
+              class="top-ten-row"
+              :class="{ out: row.place >= TOP_COUNT, mine: row.username === user?.username }"
+              :aria-hidden="row.place >= TOP_COUNT"
+              :style="{ '--place': Math.min(row.place, TOP_COUNT) }"
+            >
+              <span class="top-ten-place">{{ Math.min(row.place, TOP_COUNT) + 1 }}</span>
+              <span class="top-ten-dot" :style="{ background: row.color }" />
+              <span class="top-ten-name">{{ row.username }}</span>
+            </li>
+          </ol>
+        </div>
       </div>
 
       <!-- ── Marble count ── -->
@@ -79,7 +102,7 @@ import * as THREE from 'three'
 import { useRuntimeConfig } from '#imports'
 import {
   TRACK, MARBLE_RADIUS, PEG_RADIUS,
-  FrameBuffer, buildPegs, createFrameLimiter, decodeFrame, hashSeed, locate, startSlot, trackPoint
+  FrameBuffer, buildPegs, createFrameLimiter, decodeFrame, hashSeed, locate, rankMarbles, startSlot, trackPoint
 } from '~/lib/marbleRaceSim.js'
 
 // fitHeight keeps the whole board on screen; see the flag's note in the layout.
@@ -109,6 +132,26 @@ const winnerModal = ref(null)
 const hasJoined = computed(() =>
   !!user.value?.username && raceState.value.marbles.some(m => m.username === user.value.username)
 )
+
+// ─── Top 10 ────────────────────────────────────────────────────────────────
+const TOP_COUNT = 10
+const STANDINGS_EVERY_MS = 300 // slow enough that two marbles side by side do not flicker
+const standings = shallowRef([]) // every racer in race order: { id, username, color, place }
+let finishOrder = []
+let lastStandings = 0
+
+function updateStandings(now) {
+  if (now - lastStandings < STANDINGS_EVERY_MS) return
+  lastStandings = now
+  const places = []
+  rankMarbles(marbles.map(m => m.s), finishOrder).forEach((index, place) => { places[index] = place })
+  const shownPlace = (place) => Math.min(place, TOP_COUNT)
+  const old = standings.value
+  if (old.length === marbles.length && old.every((row, i) => shownPlace(row.place) === shownPlace(places[i]))) return
+  standings.value = raceState.value.marbles.map((m, i) => ({
+    id: m.id, username: m.username, color: m.color, place: places[i]
+  }))
+}
 
 const threeCanvas = ref(null)
 
@@ -177,6 +220,8 @@ function connectSocket() {
     const frame = decodeFrame(data)
     if (frame.count === marbles.length) buffer.push(frame)
   })
+
+  socket.on('marbles:finishers', (order) => { finishOrder = order })
 
   socket.on('marbles:winner', ({ username }) => {
     // Shown when the marble is seen to cross the line, which is slightly after it happened.
@@ -451,6 +496,8 @@ function clearMarbles() {
   buffer.reset()
   shownClock = null
   glideIntoRace = false
+  finishOrder = []
+  standings.value = []
 }
 
 /** Moves the marbles to where the race was `buffer.delaySec` ago. */
@@ -484,6 +531,7 @@ function playFrames(now, dt) {
     m.hint = _place.i
     m.s = _place.s
   }
+  updateStandings(now)
 }
 
 function drawLabels() {
@@ -761,15 +809,80 @@ onUnmounted(() => {
   z-index: 10;
 }
 
-/* ── Player controls – top-right ── */
-.player-controls {
+/* ── Top-right column: player controls, then the top 10 ── */
+.right-panel {
   position: absolute;
   top: 10px;
   right: 10px;
   display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  z-index: 10;
+  pointer-events: none; /* admins drag the camera through the list */
+}
+
+.player-controls {
+  display: flex;
   align-items: center;
   gap: 10px;
-  z-index: 10;
+  pointer-events: auto;
+}
+
+/* ── Top 10 ── */
+.top-ten {
+  --row-h: 21px;
+  width: 158px;
+  padding: 6px;
+  background: rgba(0, 0, 0, 0.55);
+  border-radius: 8px;
+  color: #fff;
+  font-family: 'Nunito', sans-serif;
+  font-size: 12px;
+}
+
+.top-ten-title {
+  margin-bottom: 4px;
+  color: #ffd60a;
+  font-weight: 800;
+  text-align: center;
+}
+
+.top-ten-rows {
+  position: relative;
+  height: calc(var(--rows) * var(--row-h));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow: hidden;
+}
+
+/* Transform and opacity only, so the slides never cause a page layout. */
+.top-ten-row {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: var(--row-h);
+  padding: 0 4px;
+  border-radius: 4px;
+  transform: translateY(calc(var(--place) * var(--row-h)));
+  transition: transform 0.45s cubic-bezier(0.3, 0.9, 0.3, 1), opacity 0.3s, visibility 0.3s;
+}
+.top-ten-row.out { opacity: 0; visibility: hidden; }
+.top-ten-row.mine { background: rgba(255, 214, 10, 0.3); font-weight: 800; }
+
+.top-ten-place { width: 16px; color: #adf; text-align: right; font-weight: 700; }
+.top-ten-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; }
+.top-ten-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-width: 768px) {
+  .top-ten { --row-h: 17px; width: 118px; padding: 4px; font-size: 10px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .top-ten-row { transition: none; }
 }
 
 .status-text {

@@ -151,6 +151,7 @@ const marblesState = {
 
 let marblesRace = null       // the running race, see utils/marbleRaceRuntime.js
 let marblesLastFrame = null  // latest snapshot, for people who open the page mid-race
+let marblesFinishOrder = []  // indices into marblesState.marbles, first to last
 
 function marblesSnapshot() {
   return {
@@ -170,6 +171,7 @@ function stopMarblesRace() {
   marblesRace?.stop()
   marblesRace = null
   marblesLastFrame = null
+  marblesFinishOrder = []
 }
 
 function startMarblesRace() {
@@ -182,6 +184,10 @@ function startMarblesRace() {
       // Volatile: a slow connection skips snapshots instead of queueing stale ones.
       const room = io.to(MARBLES_ROOM)
       ;(final ? room : room.volatile).emit('marbles:frame', marblesLastFrame)
+    },
+    onCrossed(order) {
+      marblesFinishOrder = order
+      io.to(MARBLES_ROOM).emit('marbles:finishers', order)
     },
     onWinner(index) {
       marblesState.winner = marblesState.marbles[index].username
@@ -1869,6 +1875,7 @@ io.on('connection', socket => {
   socket.on('marbles:subscribe', () => {
     socket.join(MARBLES_ROOM)
     socket.emit('marbles:state', marblesSnapshot())
+    socket.emit('marbles:finishers', marblesFinishOrder)
     if (marblesLastFrame) socket.emit('marbles:frame', marblesLastFrame)
   })
 
