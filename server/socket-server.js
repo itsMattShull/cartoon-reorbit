@@ -1,6 +1,5 @@
 import dotenv from 'dotenv'
 dotenv.config()
-import * as CANNON from 'cannon-es'
 
 import { createServer }  from 'http'
 import { Server }        from 'socket.io'
@@ -24,6 +23,8 @@ import { fileURLToPath }  from 'node:url'
 import { randomUUID }     from 'crypto'
 import jwt                from 'jsonwebtoken'
 import { awardMatchPoints, MATCH_AWARD_SHARE } from './utils/gamePoints.js'
+import { runMarbleRace } from './utils/marbleRaceRuntime.js'
+import { hashSeed } from '../lib/marbleRaceSim.js'
 import { registerEdRps, startEdRpsSweep } from './utils/edRpsRuntime.js'
 import { registerEdRpsAi, startEdRpsAiSweep } from './utils/edRpsAiMatch.js'
 import { registerPokemonBattle, startPokemonBattleSweep } from './utils/pokemonBattleRuntime.js'
@@ -148,473 +149,50 @@ const marblesState = {
   winner: null,
 }
 
-const MARBLES_MAX_RACE_MS = 5 * 60 * 1000
-let marblesWorld = null
-let marbleBodies = []     // parallel array to marblesState.marbles
-let marblesFinished = new Set()
-let marbleOffTrack  = new Set()   // indices of marbles outside track walls
-let marblesPhysInterval = null
-let marblesBroadcastInterval = null
-
-const MBL_RADIUS   = 0.8
-
-// Curved course definition — Catmull-Rom spine control points [x, z]
-const COURSE_SPINE = [
-  [ 0,   90],
-  [15,   72],
-  [ 0,   54],
-  [-15,  36],
-  [ 0,   18],
-  [15,    0],
-  [ 0,  -18],
-  [-15, -36],
-  [ 0,  -54],
-  [15,  -72],
-  [ 0,  -90],
-  [ -7, -108],
-  [ 0,  -118],
-]
-const COURSE_HALF_W      = 5   // half-width of channel
-const COURSE_N_SEGS      = 120 // number of approximation segments
-const FUNNEL_OPEN_HALF_W = 14  // half-width at the funnel's open end
-const FUNNEL_LENGTH      = 19  // distance from course start to funnel open end
-
-// Finish-line detection plane — derived from the last COURSE_SPINE segment so detection
-// matches the angled end-cap wall at every lane.  The wall is rotated to follow the
-// course direction, so its world-Z spans from ≈-114 on one side to ≈-121 on the other.
-// A raw z <= -118 threshold misses every marble that stops against the "high" side of the
-// wall; the dot-product test fires correctly regardless of which lane the marble crosses.
-{
-  const _fs  = COURSE_SPINE[COURSE_SPINE.length - 1]   // [x, z] of finish centre
-  const _fsp = COURSE_SPINE[COURSE_SPINE.length - 2]   // [x, z] one step before
-  const _fdx = _fs[0] - _fsp[0], _fdz = _fs[1] - _fsp[1]
-  const _fl  = Math.sqrt(_fdx * _fdx + _fdz * _fdz)
-  var FINISH_NORM_X     = _fdx / _fl   // finish approach normal  X (unit)
-  var FINISH_NORM_Z     = _fdz / _fl   // finish approach normal  Z (unit)
-  // Threshold = projection of finish wall centre onto approach normal, minus (wall
-  // half-thickness 0.3 + marble radius).  Fires when marble surface reaches wall face.
-  var FINISH_DETECT_DOT = (_fs[0] * FINISH_NORM_X + _fs[1] * FINISH_NORM_Z) - (0.3 + MBL_RADIUS)
-}
-
-// Funnel approach direction — unit vector pointing from course start backward into the funnel,
-// derived from the first spine segment so the funnel aligns with the track.
-{
-  const _dx = COURSE_SPINE[1][0] - COURSE_SPINE[0][0]  // 15
-  const _dz = COURSE_SPINE[1][1] - COURSE_SPINE[0][1]  // -18
-  const _l  = Math.sqrt(_dx * _dx + _dz * _dz)
-  var FUNNEL_AP_DX = -_dx / _l   // approach X  (unit)
-  var FUNNEL_AP_DZ = -_dz / _l   // approach Z  (unit)
-  var FUNNEL_AP_LX = -FUNNEL_AP_DZ  // left-normal X of approach
-  var FUNNEL_AP_LZ =  FUNNEL_AP_DX  // left-normal Z of approach
-}
-
-function crSample(pts, t) {
-  const n   = pts.length - 1
-  const seg = Math.min(Math.floor(t * n), n - 1)
-  const lt  = t * n - seg
-  const i0 = Math.max(0, seg - 1), i1 = seg
-  const i2 = Math.min(n, seg + 1),  i3 = Math.min(n, seg + 2)
-  const [p0, p1, p2, p3] = [pts[i0], pts[i1], pts[i2], pts[i3]]
-  const t2 = lt * lt, t3 = t2 * lt
-  return [
-    0.5 * (2*p1[0] + (-p0[0]+p2[0])*lt + (2*p0[0]-5*p1[0]+4*p2[0]-p3[0])*t2 + (-p0[0]+3*p1[0]-3*p2[0]+p3[0])*t3),
-    0.5 * (2*p1[1] + (-p0[1]+p2[1])*lt + (2*p0[1]-5*p1[1]+4*p2[1]-p3[1])*t2 + (-p0[1]+3*p1[1]-3*p2[1]+p3[1])*t3),
-  ]
-}
-
-function buildCourseSamples() {
-  return Array.from({ length: COURSE_N_SEGS }, (_, i) => crSample(COURSE_SPINE, i / (COURSE_N_SEGS - 1)))
-}
-
-// Precomputed once for off-track detection: [x, z] samples along the track spine
-const COURSE_SAMPLES = buildCourseSamples()
-// Threshold: marble center this far (XZ plane) from nearest spine point → off-track
-// COURSE_HALF_W(5) + wall thickness(0.3) + 1-unit buffer = 6.3
-const OFFTRACK_DIST2 = 6.3 * 6.3
-
-function isMarbleOffTrack(x, y, z) {
-  if (y < -5) return true        // fallen through the floor
-  if (z > 85) return false       // still in funnel / at race start, skip check
-  let minDist2 = Infinity
-  for (const [sx, sz] of COURSE_SAMPLES) {
-    const dx = x - sx, dz = z - sz
-    const d2 = dx * dx + dz * dz
-    if (d2 < minDist2) minDist2 = d2
-  }
-  return minDist2 > OFFTRACK_DIST2
-}
+let marblesRace = null       // the running race, see utils/marbleRaceRuntime.js
+let marblesLastFrame = null  // latest snapshot, for people who open the page mid-race
 
 function marblesSnapshot() {
   return {
     marbles:   marblesState.marbles.map(m => ({ ...m })),
     isOpen:    marblesState.isOpen,
     phase:     marblesState.phase,
-    sessionId: marblesState.sessionId,
+    sessionId: marblesState.sessionId, // also seeds the peg layout, here and in the browser
     winner:    marblesState.winner,
   }
 }
 
-// ─── Track segments ────────────────────────────────────────────────────────
-// Each entry: [cx, cz, halfW, halfLen, rotY]  (floor boxes, Y=floor surface=0)
-function buildMarblesWorld() {
-  const world = new CANNON.World()
-  world.gravity.set(0, -4, -10)
-  world.broadphase = new CANNON.SAPBroadphase(world)
-  world.allowSleep = false
-
-  const trackMat  = new CANNON.Material('mbl_track')
-  const marbleMat = new CANNON.Material('mbl_marble')
-  const pegMat    = new CANNON.Material('mbl_peg')
-  world.addContactMaterial(new CANNON.ContactMaterial(trackMat, marbleMat, { friction: 0.4, restitution: 0.55 }))
-  world.addContactMaterial(new CANNON.ContactMaterial(marbleMat, marbleMat, { friction: 0.2, restitution: 0.6 }))
-  world.addContactMaterial(new CANNON.ContactMaterial(pegMat, marbleMat,   { friction: 0.4, restitution: 0.95 }))
-
-  const WALL_H  = 3    // wall half-height (total wall = 6 units tall)
-  const WALL_T  = 0.3  // wall half-thickness
-  const FLOOR_H = 0.5  // floor half-height
-
-  const samples = buildCourseSamples()
-  const nSegs = samples.length - 1
-
-  // Pre-compute per-segment direction data for miter joint calculation
-  const segData = []
-  for (let i = 0; i < nSegs; i++) {
-    const [x1, z1] = samples[i], [x2, z2] = samples[i + 1]
-    const dx = x2 - x1, dz = z2 - z1
-    const len = Math.sqrt(dx * dx + dz * dz)
-    segData.push({ dx, dz, len, angle: Math.atan2(dx, dz) })
-  }
-
-  // Unsigned miter — always extends segments to fill corner gaps; overlapping static bodies are harmless
-  function miterExt(a, b) {
-    if (a < 0 || b >= nSegs) return 0.1
-    let delta = segData[b].angle - segData[a].angle
-    if (delta >  Math.PI) delta -= 2 * Math.PI
-    if (delta < -Math.PI) delta += 2 * Math.PI
-    return Math.min(COURSE_HALF_W * Math.abs(Math.tan(delta / 2)), COURSE_HALF_W)
-  }
-
-  for (let i = 0; i < nSegs; i++) {
-    const { dx, dz, len, angle } = segData[i]
-    if (len < 0.001) continue
-    const [x1, z1] = samples[i], [x2, z2] = samples[i + 1]
-    const rawMidX = (x1 + x2) / 2, rawMidZ = (z1 + z2) / 2
-
-    const bk = miterExt(i - 1, i), ft = miterExt(i, i + 1)
-    const tot = len + bk + ft
-    const sh  = (ft - bk) / 2
-
-    const floor = new CANNON.Body({ mass: 0, material: trackMat })
-    floor.addShape(new CANNON.Box(new CANNON.Vec3(COURSE_HALF_W, FLOOR_H, tot / 2)))
-    floor.position.set(rawMidX + (dx / len) * sh, -FLOOR_H, rawMidZ + (dz / len) * sh)
-    floor.quaternion.setFromAxisAngle(new CANNON.Vec3(0, 1, 0), angle)
-    world.addBody(floor)
-
-    const lw = new CANNON.Body({ mass: 0, material: trackMat })
-    lw.addShape(new CANNON.Box(new CANNON.Vec3(WALL_T, WALL_H, tot / 2)))
-    lw.position.set(
-      rawMidX + (dx / len) * sh + (-dz / len) * (COURSE_HALF_W + WALL_T),
-      WALL_H,
-      rawMidZ + (dz / len) * sh + ( dx / len) * (COURSE_HALF_W + WALL_T)
-    )
-    lw.quaternion.setFromAxisAngle(new CANNON.Vec3(0, 1, 0), angle)
-    world.addBody(lw)
-
-    const rw = new CANNON.Body({ mass: 0, material: trackMat })
-    rw.addShape(new CANNON.Box(new CANNON.Vec3(WALL_T, WALL_H, tot / 2)))
-    rw.position.set(
-      rawMidX + (dx / len) * sh + ( dz / len) * (COURSE_HALF_W + WALL_T),
-      WALL_H,
-      rawMidZ + (dz / len) * sh + (-dx / len) * (COURSE_HALF_W + WALL_T)
-    )
-    rw.quaternion.setFromAxisAngle(new CANNON.Vec3(0, 1, 0), angle)
-    world.addBody(rw)
-  }
-
-  // Junction cylinder posts — one at each sample point along both wall edges.
-  // A convex cylinder at the joint fills the wedge pocket that forms when two rotated
-  // box segments meet at an angle, so marbles deflect smoothly instead of getting stuck.
-  {
-    const POST_R = WALL_T + 0.05
-    for (let i = 0; i <= nSegs; i++) {
-      const [px, pz] = samples[i]
-      const si = Math.min(i, nSegs - 1)
-      const { dx, dz, len } = segData[si]
-      const nx = -dz / len, nz = dx / len  // left-side unit normal
-
-      const lp = new CANNON.Body({ mass: 0, material: trackMat })
-      lp.addShape(new CANNON.Cylinder(POST_R, POST_R, WALL_H * 2, 8))
-      lp.position.set(px + nx * COURSE_HALF_W, WALL_H, pz + nz * COURSE_HALF_W)
-      world.addBody(lp)
-
-      const rp = new CANNON.Body({ mass: 0, material: trackMat })
-      rp.addShape(new CANNON.Cylinder(POST_R, POST_R, WALL_H * 2, 8))
-      rp.position.set(px - nx * COURSE_HALF_W, WALL_H, pz - nz * COURSE_HALF_W)
-      world.addBody(rp)
-    }
-  }
-
-  // Corner filler walls — at each concave inner junction a box oriented along the
-  // angle bisector closes the triangular overlap pocket so marbles can't get trapped.
-  for (let i = 1; i < nSegs; i++) {
-    let delta = segData[i].angle - segData[i - 1].angle
-    if (delta >  Math.PI) delta -= 2 * Math.PI
-    if (delta < -Math.PI) delta += 2 * Math.PI
-    if (Math.abs(delta) < 0.05) continue
-
-    const pocketLen = Math.min(COURSE_HALF_W * Math.abs(Math.tan(delta / 2)), COURSE_HALF_W)
-    if (pocketLen < 0.05) continue
-
-    const [px, pz] = samples[i]
-    const dx1 = segData[i - 1].dx / segData[i - 1].len, dz1 = segData[i - 1].dz / segData[i - 1].len
-    const dx2 = segData[i].dx     / segData[i].len,     dz2 = segData[i].dz     / segData[i].len
-    const bDx = dx1 + dx2, bDz = dz1 + dz2
-    const bLen = Math.sqrt(bDx * bDx + bDz * bDz) || 1
-    const bisAngle = Math.atan2(bDx / bLen, bDz / bLen)
-    const bnx = -(bDz / bLen), bnz = bDx / bLen  // left normal of bisector
-
-    // delta > 0 → left wall is concave inner; delta < 0 → right wall is concave inner
-    const side = delta > 0 ? 1 : -1
-    const cx = px + side * bnx * (COURSE_HALF_W + WALL_T)
-    const cz = pz + side * bnz * (COURSE_HALF_W + WALL_T)
-
-    const fw = new CANNON.Body({ mass: 0, material: trackMat })
-    fw.addShape(new CANNON.Box(new CANNON.Vec3(WALL_T, WALL_H, pocketLen + WALL_T / 2)))
-    fw.position.set(cx, WALL_H, cz)
-    fw.quaternion.setFromAxisAngle(new CANNON.Vec3(0, 1, 0), bisAngle)
-    world.addBody(fw)
-  }
-
-  // Funnel — V-shaped staging area oriented along the reverse of the course start direction.
-  {
-    const [s0x, s0z] = COURSE_SPINE[0]  // [0, 90]
-    // Open-end centre point
-    const fCx = s0x + FUNNEL_AP_DX * FUNNEL_LENGTH
-    const fCz = s0z + FUNNEL_AP_DZ * FUNNEL_LENGTH
-    // Four corners of the trapezoid
-    const nLx = s0x + FUNNEL_AP_LX * COURSE_HALF_W,      nLz = s0z + FUNNEL_AP_LZ * COURSE_HALF_W
-    const nRx = s0x - FUNNEL_AP_LX * COURSE_HALF_W,      nRz = s0z - FUNNEL_AP_LZ * COURSE_HALF_W
-    const fLx = fCx + FUNNEL_AP_LX * FUNNEL_OPEN_HALF_W, fLz = fCz + FUNNEL_AP_LZ * FUNNEL_OPEN_HALF_W
-    const fRx = fCx - FUNNEL_AP_LX * FUNNEL_OPEN_HALF_W, fRz = fCz - FUNNEL_AP_LZ * FUNNEL_OPEN_HALF_W
-
-    // Helper — add a static wall body between two endpoint positions
-    function addFunnelWall(x1, z1, x2, z2, hw) {
-      const dx = x2 - x1, dz = z2 - z1
-      const len = Math.sqrt(dx * dx + dz * dz)
-      const body = new CANNON.Body({ mass: 0, material: trackMat })
-      body.addShape(new CANNON.Box(new CANNON.Vec3(hw, WALL_H, len / 2)))
-      body.position.set((x1 + x2) / 2, WALL_H, (z1 + z2) / 2)
-      body.quaternion.setFromAxisAngle(new CANNON.Vec3(0, 1, 0), Math.atan2(dx, dz))
-      world.addBody(body)
-    }
-
-    addFunnelWall(nLx, nLz, fLx, fLz, WALL_T)  // left angled wall
-    addFunnelWall(nRx, nRz, fRx, fRz, WALL_T)  // right angled wall
-    addFunnelWall(fLx, fLz, fRx, fRz, WALL_T)  // back wall across open end
-
-    // Floor: wide box along the approach axis
-    const fFloor = new CANNON.Body({ mass: 0, material: trackMat })
-    fFloor.addShape(new CANNON.Box(new CANNON.Vec3(FUNNEL_OPEN_HALF_W, FLOOR_H, FUNNEL_LENGTH / 2)))
-    fFloor.position.set(
-      s0x + FUNNEL_AP_DX * FUNNEL_LENGTH / 2,
-      -FLOOR_H,
-      s0z + FUNNEL_AP_DZ * FUNNEL_LENGTH / 2
-    )
-    fFloor.quaternion.setFromAxisAngle(new CANNON.Vec3(0, 1, 0), Math.atan2(FUNNEL_AP_DX, FUNNEL_AP_DZ))
-    world.addBody(fFloor)
-  }
-
-  // End-cap wall at the finish line — solid physics body matching the visual cap
-  {
-    const lastIdx = samples.length - 1
-    const [finX, finZ] = samples[lastIdx]
-    const [prevX, prevZ] = samples[lastIdx - 1]
-    const adx = finX - prevX, adz = finZ - prevZ
-    const approachAngle = Math.atan2(adx, adz)
-    const cap = new CANNON.Body({ mass: 0, material: trackMat })
-    cap.addShape(new CANNON.Box(new CANNON.Vec3(COURSE_HALF_W + 1, WALL_H, WALL_T)))
-    cap.position.set(finX, WALL_H, finZ)
-    cap.quaternion.setFromAxisAngle(new CANNON.Vec3(0, 1, 0), approachAngle)
-    world.addBody(cap)
-  }
-
-  // Pegs – dense spacing (every 3 samples) with randomized lateral offsets each race
-  // Stagger base positions so every lane hits at least one peg, then add jitter for variety
-  const PEG_BASE = [-0.8, -0.3, 0.3, 0.8, 0, -0.6, 0.6]
-  for (let i = 3; i < samples.length - 5; i += 3) {
-    const [px, pz] = samples[i]
-    const [nx, nz] = samples[Math.min(i + 1, samples.length - 1)]
-    const ddx = nx - px, ddz = nz - pz
-    const dlen = Math.sqrt(ddx * ddx + ddz * ddz)
-    if (dlen < 0.001) continue
-    const baseOff = PEG_BASE[Math.floor(i / 3) % PEG_BASE.length]
-    const jitter  = (Math.random() - 0.5) * 0.5
-    const rawSide = baseOff + jitter
-    // Clamp so the peg always leaves a generous gap (1.5 buffer) between
-    // its surface and the wall — a marble physically cannot fit in the remaining space.
-    const MAX_OFF = COURSE_HALF_W - 0.45 - MBL_RADIUS * 2 - 1.5  // 1.45
-    const off     = Math.max(-MAX_OFF, Math.min(MAX_OFF, rawSide * (COURSE_HALF_W * 0.8)))
-    const b = new CANNON.Body({ mass: 0, material: pegMat })
-    b.addShape(new CANNON.Cylinder(0.45, 0.45, 3, 8))
-    b.position.set(px + (-ddz / dlen) * off, 1.5, pz + (ddx / dlen) * off)
-    world.addBody(b)
-  }
-
-  return { world, marbleMat, pegMat }
+function broadcastMarblesState() {
+  io.to(MARBLES_ROOM).emit('marbles:state', marblesSnapshot())
 }
 
-function getMarbleStartPositions(count) {
-  const [s0x, s0z] = COURSE_SPINE[0]
-  const cols = Math.min(count, 4)
-  const rows = Math.ceil(count / cols)
-  const slots = Array.from({ length: count }, (_, i) => {
-    const row  = Math.floor(i / cols)
-    const col  = i % cols
-    const dist = rows > 1 ? (FUNNEL_LENGTH - 3) - row * (FUNNEL_LENGTH - 5) / (rows - 1) : FUNNEL_LENGTH / 2
-    const t    = dist / FUNNEL_LENGTH
-    const hw   = COURSE_HALF_W + (FUNNEL_OPEN_HALF_W - COURSE_HALF_W) * t
-    const usHW = (hw - MBL_RADIUS - 0.2) * 0.9
-    const side = cols > 1 ? -usHW + col * (usHW * 2) / (cols - 1) : 0
-    return {
-      x: s0x + FUNNEL_AP_DX * dist + FUNNEL_AP_LX * side + (Math.random() - 0.5) * 0.4,
-      y: 2,
-      z: s0z + FUNNEL_AP_DZ * dist + FUNNEL_AP_LZ * side + (Math.random() - 0.5) * 0.5,
-    }
+function stopMarblesRace() {
+  marblesRace?.stop()
+  marblesRace = null
+  marblesLastFrame = null
+}
+
+function startMarblesRace() {
+  stopMarblesRace()
+  marblesRace = runMarbleRace({
+    count: marblesState.marbles.length,
+    seed: hashSeed(marblesState.sessionId),
+    onFrame(bytes, { final }) {
+      marblesLastFrame = Buffer.from(bytes.buffer)
+      // Volatile: a slow connection skips snapshots instead of queueing stale ones.
+      const room = io.to(MARBLES_ROOM)
+      ;(final ? room : room.volatile).emit('marbles:frame', marblesLastFrame)
+    },
+    onWinner(index) {
+      marblesState.winner = marblesState.marbles[index].username
+      broadcastMarblesState()
+      io.to(MARBLES_ROOM).emit('marbles:winner', { username: marblesState.winner })
+    },
+    onFinished() {
+      marblesState.phase = 'finished'
+      broadcastMarblesState()
+    },
   })
-  // Shuffle so join order gives no positional advantage
-  for (let i = slots.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [slots[i], slots[j]] = [slots[j], slots[i]]
-  }
-  return slots
-}
-
-function stopMarblesPhysics() {
-  if (marblesPhysInterval)      { clearInterval(marblesPhysInterval);      marblesPhysInterval = null }
-  if (marblesBroadcastInterval) { clearInterval(marblesBroadcastInterval); marblesBroadcastInterval = null }
-  marblesWorld = null
-  marbleBodies = []
-  marblesFinished = new Set()
-  marbleOffTrack  = new Set()
-}
-
-function startMarblesPhysics() {
-  const { world, marbleMat } = buildMarblesWorld()
-  marblesWorld = world
-  marblesFinished = new Set()
-  marbleOffTrack  = new Set()
-
-  const positions = getMarbleStartPositions(marblesState.marbles.length)
-  marbleBodies = marblesState.marbles.map((_, i) => {
-    const body = new CANNON.Body({ mass: 1, material: marbleMat, linearDamping: 0.03, angularDamping: 0.1 })
-    body.addShape(new CANNON.Sphere(MBL_RADIUS))
-    body.position.set(positions[i].x, positions[i].y, positions[i].z)
-    // Random lateral kick so marbles don't all follow the same initial path
-    const lateralImpulse = (Math.random() - 0.5) * 5
-    body.velocity.set(
-      FUNNEL_AP_LX * lateralImpulse,
-      0,
-      FUNNEL_AP_LZ * lateralImpulse,
-    )
-    world.addBody(body)
-    return body
-  })
-
-  const FIXED_STEP = 1 / 60
-  const startedAt = Date.now()
-  marblesPhysInterval = setInterval(() => {
-    // Hard stop. The end conditions below need every marble to finish or leave the track; one
-    // wedged on the track (or all of them leaving before any finishes) would otherwise keep this
-    // 60Hz simulation and the 20Hz broadcast running until the process restarts.
-    if (Date.now() - startedAt > MARBLES_MAX_RACE_MS) {
-      if (marblesState.phase === 'racing') {
-        marblesState.phase = 'finished'
-        io.to(MARBLES_ROOM).emit('marbles:state', marblesSnapshot())
-      }
-      stopMarblesPhysics()
-      return
-    }
-
-    world.step(FIXED_STEP, FIXED_STEP, 6)
-
-    if (marblesState.phase !== 'racing') return
-
-    // Update off-track status: marbles outside the track walls or below the floor
-    for (let i = 0; i < marbleBodies.length; i++) {
-      if (marblesFinished.has(i)) continue
-      const { x, y, z } = marbleBodies[i].position
-      if (isMarbleOffTrack(x, y, z)) {
-        marbleOffTrack.add(i)
-      } else {
-        marbleOffTrack.delete(i)
-      }
-    }
-
-    // Collect all marbles that reached the finish this step using the approach-plane
-    // dot-product test (see FINISH_NORM_X/Z constants).  Sort by dot descending so
-    // the marble furthest past the finish wall is processed first and wins ties.
-    // Off-track marbles (flew over walls) are excluded from finish / winner logic.
-    const crossedThisStep = []
-    for (let i = 0; i < marbleBodies.length; i++) {
-      if (marblesFinished.has(i)) continue
-      if (marbleOffTrack.has(i)) continue
-      const dot = marbleBodies[i].position.x * FINISH_NORM_X + marbleBodies[i].position.z * FINISH_NORM_Z
-      if (dot >= FINISH_DETECT_DOT) {
-        crossedThisStep.push({ i, dot })
-      }
-    }
-    crossedThisStep.sort((a, b) => b.dot - a.dot)
-
-    for (const { i } of crossedThisStep) {
-      marblesFinished.add(i)
-
-      // Freeze the finished marble in place
-      const body = marbleBodies[i]
-      body.velocity.set(0, 0, 0)
-      body.angularVelocity.set(0, 0, 0)
-      body.type = CANNON.Body.STATIC
-      body.updateMassProperties()
-
-      if (marblesFinished.size === 1) {
-        // First marble across the finish while on-track = winner
-        marblesState.winner = marblesState.marbles[i].username
-        io.to(MARBLES_ROOM).emit('marbles:state', marblesSnapshot())
-        io.to(MARBLES_ROOM).emit('marbles:winner', { username: marblesState.winner })
-      }
-
-      if (marblesFinished.size >= marbleBodies.length) {
-        marblesState.phase = 'finished'
-        io.to(MARBLES_ROOM).emit('marbles:state', marblesSnapshot())
-        stopMarblesPhysics()
-        return
-      }
-    }
-
-    // If every marble has either finished or gone off-track (and at least one finished),
-    // the race is over — don't wait for off-track marbles to eventually hit Y < -5.
-    if (marblesFinished.size > 0) {
-      let allAccountedFor = true
-      for (let i = 0; i < marbleBodies.length; i++) {
-        if (!marblesFinished.has(i) && !marbleOffTrack.has(i)) { allAccountedFor = false; break }
-      }
-      if (allAccountedFor) {
-        marblesState.phase = 'finished'
-        io.to(MARBLES_ROOM).emit('marbles:state', marblesSnapshot())
-        stopMarblesPhysics()
-      }
-    }
-  }, 1000 / 60)
-
-  marblesBroadcastInterval = setInterval(() => {
-    const positions = marbleBodies.map((body, i) => ({
-      id: marblesState.marbles[i].id,
-      x:  +body.position.x.toFixed(3),
-      y:  +body.position.y.toFixed(3),
-      z:  +body.position.z.toFixed(3),
-      offTrack: marbleOffTrack.has(i),
-    }))
-    io.to(MARBLES_ROOM).emit('marbles:tick', { positions })
-  }, 1000 / 20)
 }
 
 /* ── Shared sweep/idle + asset helpers ───────────────────── */
@@ -2291,6 +1869,7 @@ io.on('connection', socket => {
   socket.on('marbles:subscribe', () => {
     socket.join(MARBLES_ROOM)
     socket.emit('marbles:state', marblesSnapshot())
+    if (marblesLastFrame) socket.emit('marbles:frame', marblesLastFrame)
   })
 
   socket.on('marbles:join', async () => {
@@ -2302,7 +1881,7 @@ io.on('connection', socket => {
       return socket.emit('marbles:error', { message: 'Already joined.' })
     const color = MARBLE_COLORS[marblesState.marbles.length % MARBLE_COLORS.length]
     marblesState.marbles.push({ id: randomUUID(), username: auth.username, color })
-    io.to(MARBLES_ROOM).emit('marbles:state', marblesSnapshot())
+    broadcastMarblesState()
   })
 
   socket.on('marbles:allow', async () => {
@@ -2312,7 +1891,7 @@ io.on('connection', socket => {
     if (!(dbUser?.isAdmin && !dbUser.adminRestricted))                 return socket.emit('marbles:error', { message: 'Admin only.' })
     if (marblesState.phase !== 'waiting') return socket.emit('marbles:error', { message: 'Race not in waiting phase.' })
     marblesState.isOpen = true
-    io.to(MARBLES_ROOM).emit('marbles:state', marblesSnapshot())
+    broadcastMarblesState()
   })
 
   socket.on('marbles:clear', async () => {
@@ -2320,13 +1899,13 @@ io.on('connection', socket => {
     if (!auth) return socket.emit('marbles:error', { message: 'Not authenticated.' })
     const dbUser = await db.user.findUnique({ where: { id: auth.id }, select: { isAdmin: true, adminRestricted: true } })
     if (!(dbUser?.isAdmin && !dbUser.adminRestricted)) return socket.emit('marbles:error', { message: 'Admin only.' })
-    stopMarblesPhysics()
+    stopMarblesRace()
     marblesState.marbles   = []
     marblesState.isOpen    = false
     marblesState.phase     = 'waiting'
     marblesState.winner    = null
     marblesState.sessionId = randomUUID()
-    io.to(MARBLES_ROOM).emit('marbles:state', marblesSnapshot())
+    broadcastMarblesState()
   })
 
   socket.on('marbles:start', async () => {
@@ -2338,8 +1917,8 @@ io.on('connection', socket => {
     if (marblesState.marbles.length === 0) return socket.emit('marbles:error', { message: 'No marbles to race.' })
     marblesState.isOpen = false
     marblesState.phase  = 'racing'
-    io.to(MARBLES_ROOM).emit('marbles:state', marblesSnapshot())
-    startMarblesPhysics()
+    broadcastMarblesState()
+    startMarblesRace()
   })
 })
 

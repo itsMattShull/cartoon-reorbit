@@ -53,7 +53,8 @@
       <!-- ── Camera hint ── -->
       <div v-if="raceState.phase === 'racing'" class="cam-hint">
         <template v-if="isAdmin">Drag to look &nbsp;·&nbsp; "1st" focuses leader</template>
-        <template v-else>Following your marble…</template>
+        <template v-else-if="hasJoined">Following your marble…</template>
+        <template v-else>Following the leader…</template>
       </div>
 
       <!-- ── Winner modal ── -->
@@ -72,10 +73,14 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { ref, shallowRef, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { io as ioClient } from 'socket.io-client'
 import * as THREE from 'three'
 import { useRuntimeConfig } from '#imports'
+import {
+  TRACK, MARBLE_RADIUS, PEG_RADIUS,
+  FrameBuffer, buildPegs, createFrameLimiter, decodeFrame, hashSeed, locate, startSlot, trackPoint
+} from '~/lib/marbleRaceSim.js'
 
 // fitHeight keeps the whole board on screen; see the flag's note in the layout.
 definePageMeta({ layout: false, middleware: 'newsite', showAdbar: true, showNav: true, fitHeight: true })
@@ -96,7 +101,7 @@ const { user, fetchSelf, isFullAdmin: isAdmin } = useAuth()
 const runtime = useRuntimeConfig()
 
 // ─── Socket state ──────────────────────────────────────────────────────────
-const raceState = ref({
+const raceState = shallowRef({
   marbles: [], isOpen: false, phase: 'waiting', sessionId: '', winner: null,
 })
 const winnerModal = ref(null)
@@ -105,77 +110,34 @@ const hasJoined = computed(() =>
   !!user.value?.username && raceState.value.marbles.some(m => m.username === user.value.username)
 )
 
-// ─── Three.js refs ─────────────────────────────────────────────────────────
 const threeCanvas = ref(null)
 
-// ─── Marble race constants (must match server) ──────────────────────────────
-const MBL_RADIUS         = 0.8
-const FINISH_Z           = -118
-const FUNNEL_OPEN_HALF_W = 14
-const FUNNEL_LENGTH      = 19
+// The server runs the physics and sends ~30 snapshots a second. Everything below is display:
+// it plays those snapshots back smoothly and never decides where a marble goes.
+const MAX_FPS = 60
+const WALL_HEIGHT = 2.4
+const WALL_THICKNESS = 0.6
 
-// Curved course — Catmull-Rom spine [x, z]
-const COURSE_SPINE = [
-  [ 0,   90],
-  [15,   72],
-  [ 0,   54],
-  [-15,  36],
-  [ 0,   18],
-  [15,    0],
-  [ 0,  -18],
-  [-15, -36],
-  [ 0,  -54],
-  [15,  -72],
-  [ 0,  -90],
-  [ -7, -108],
-  [ 0,  -118],
-]
-const COURSE_HALF_W = 5
-const COURSE_N_SEGS = 120
-
-// Funnel approach direction — reverse of the first course segment, so the funnel aligns with the track
-const _fDx = COURSE_SPINE[1][0] - COURSE_SPINE[0][0]
-const _fDz = COURSE_SPINE[1][1] - COURSE_SPINE[0][1]
-const _fL  = Math.sqrt(_fDx * _fDx + _fDz * _fDz)
-const FUNNEL_AP_DX = -_fDx / _fL
-const FUNNEL_AP_DZ = -_fDz / _fL
-const FUNNEL_AP_LX = -FUNNEL_AP_DZ
-const FUNNEL_AP_LZ =  FUNNEL_AP_DX
-
-function crSample(pts, t) {
-  const n   = pts.length - 1
-  const seg = Math.min(Math.floor(t * n), n - 1)
-  const lt  = t * n - seg
-  const i0 = Math.max(0, seg - 1), i1 = seg
-  const i2 = Math.min(n, seg + 1),  i3 = Math.min(n, seg + 2)
-  const [p0, p1, p2, p3] = [pts[i0], pts[i1], pts[i2], pts[i3]]
-  const t2 = lt * lt, t3 = t2 * lt
-  return [
-    0.5 * (2*p1[0] + (-p0[0]+p2[0])*lt + (2*p0[0]-5*p1[0]+4*p2[0]-p3[0])*t2 + (-p0[0]+3*p1[0]-3*p2[0]+p3[0])*t3),
-    0.5 * (2*p1[1] + (-p0[1]+p2[1])*lt + (2*p0[1]-5*p1[1]+4*p2[1]-p3[1])*t2 + (-p0[1]+3*p1[1]-3*p2[1]+p3[1])*t3),
-  ]
-}
-
-function buildCourseSamples() {
-  return Array.from({ length: COURSE_N_SEGS }, (_, i) => crSample(COURSE_SPINE, i / (COURSE_N_SEGS - 1)))
-}
-
-// ─── Three.js internals ────────────────────────────────────────────────────
-let renderer, scene, camera, animId
-let marbleMeshMap = new Map()   // marble id → { mesh, targetPos, username }
-let labelDivMap   = new Map()   // marble id → DOM label div
+// ─── Three.js internals (kept out of Vue's reactivity on purpose) ──────────
+let renderer, scene, camera, sun, animId, resizeObserver
+let marbleMesh = null           // one InstancedMesh for every marble
+let pegMesh = null
+let marbleGeo, marbleMat
+let marbles = []                // display state, in race order
 let labelContainer = null
+let viewW = 1, viewH = 1
+let needsRender = true
+let unmounted = false
 
-// Marbles whose Y dropped below the course floor are considered dead and
-// excluded from rankings/camera. Floor top surface is at Y = 0.
-const DEATH_Y = -5
-let deadMarbles    = new Set()   // marble ids that have fallen off the course
-let offTrackMarbles = new Set()  // marble ids that flew outside the track walls
+const buffer = new FrameBuffer()
+let shownClock = null           // race time drawn last frame
+let glideIntoRace = false
 
 // Camera control state
 let isDragging = false, lastMouseX = 0, lastMouseY = 0
 let camTheta = Math.PI, camPhi = Math.PI / 4
-let camDist = 60, camTarget = new THREE.Vector3(0, 0, 75)
+let camDist = 60
+const camTarget = new THREE.Vector3(0, 0, 75)
 let userOverride = false, userOverrideTimer = null
 let cameraMode = 'static'  // 'static' | 'follow'
 
@@ -191,50 +153,34 @@ function connectSocket() {
   })
 
   socket.on('marbles:state', (state) => {
-    const prevPhase = raceState.value.phase
+    const prev = raceState.value
     raceState.value = state
 
-    if (prevPhase !== 'waiting' && state.phase === 'waiting') {
-      resetScene()
+    if (state.sessionId !== prev.sessionId) {
+      clearMarbles()
+      buildPegMesh(hashSeed(state.sessionId))
       cameraMode = 'static'
       userOverride = false
       snapCameraToStart()
     }
-    if (state.phase === 'racing') {
-      // Covers both the waiting→racing transition and late joiners/refreshers
-      // arriving while the race is already in progress.
-      syncMarbleMeshes(state.marbles)
+    syncMarbles(state.marbles)
+    if (state.phase !== 'waiting') {
+      // Covers both the start of a race and people arriving while one is under way.
+      if (cameraMode !== 'follow') {
+        glideIntoRace = prev.phase === 'waiting' && prev.sessionId === state.sessionId
+      }
       cameraMode = 'follow'
-    }
-    if (state.phase === 'waiting') {
-      syncMarbleMeshes(state.marbles)
     }
   })
 
-  socket.on('marbles:tick', ({ positions }) => {
-    for (const pos of positions) {
-      const entry = marbleMeshMap.get(pos.id)
-      if (entry) {
-        entry.targetPos.set(pos.x, pos.y, pos.z)
-        if (!deadMarbles.has(pos.id) && pos.y < DEATH_Y) {
-          deadMarbles.add(pos.id)
-          offTrackMarbles.delete(pos.id)
-          entry.mesh.material.color.set(0x444444)
-          entry.mesh.material.opacity = 0.35
-          entry.mesh.material.transparent = true
-        } else if (!deadMarbles.has(pos.id)) {
-          if (pos.offTrack && !offTrackMarbles.has(pos.id)) {
-            offTrackMarbles.add(pos.id)
-          } else if (!pos.offTrack && offTrackMarbles.has(pos.id)) {
-            offTrackMarbles.delete(pos.id)
-          }
-        }
-      }
-    }
+  socket.on('marbles:frame', (data) => {
+    const frame = decodeFrame(data)
+    if (frame.count === marbles.length) buffer.push(frame)
   })
 
   socket.on('marbles:winner', ({ username }) => {
-    winnerModal.value = username
+    // Shown when the marble is seen to cross the line, which is slightly after it happened.
+    setTimeout(() => { if (!unmounted) winnerModal.value = username }, buffer.delaySec * 1000)
   })
 
   socket.on('marbles:error', ({ message }) => {
@@ -251,12 +197,8 @@ function doJoin()   { socket?.emit('marbles:join') }
 // ─── Three.js setup ────────────────────────────────────────────────────────
 function initThree() {
   const canvas = threeCanvas.value
-  const W = canvas.clientWidth
-  const H = canvas.clientHeight
 
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
-  renderer.setPixelRatio(window.devicePixelRatio)
-  renderer.setSize(W, H, false)
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
 
@@ -264,31 +206,30 @@ function initThree() {
   scene.background = new THREE.Color(0x1a1a2e)
   scene.fog = new THREE.Fog(0x1a1a2e, 80, 280)
 
-  camera = new THREE.PerspectiveCamera(55, W / H, 0.1, 500)
+  camera = new THREE.PerspectiveCamera(55, 1, 0.5, 400)
   snapCameraToStart()
 
-  // Lights
-  const ambient = new THREE.AmbientLight(0xffffff, 0.5)
-  scene.add(ambient)
+  scene.add(new THREE.AmbientLight(0xffffff, 0.9))
 
-  const sun = new THREE.DirectionalLight(0xffffff, 1.2)
-  sun.position.set(20, 60, 60)
+  // The shadow area travels with the camera (see aimSun), so a small map stays sharp.
+  sun = new THREE.DirectionalLight(0xffffff, 2)
   sun.castShadow = true
-  sun.shadow.mapSize.set(2048, 2048)
-  sun.shadow.camera.left = -60
-  sun.shadow.camera.right = 60
-  sun.shadow.camera.top = 120
-  sun.shadow.camera.bottom = -120
-  sun.shadow.camera.far = 300
-  scene.add(sun)
+  sun.shadow.mapSize.set(1024, 1024)
+  sun.shadow.camera.left = sun.shadow.camera.bottom = -SHADOW_HALF
+  sun.shadow.camera.right = sun.shadow.camera.top = SHADOW_HALF
+  sun.shadow.camera.near = 10
+  sun.shadow.camera.far = 160
+  sun.shadow.normalBias = 0.05
+  scene.add(sun, sun.target)
 
-  const fill = new THREE.DirectionalLight(0x6699ff, 0.4)
+  const fill = new THREE.DirectionalLight(0x6699ff, 0.6)
   fill.position.set(-20, 30, -60)
   scene.add(fill)
 
   buildTrackMeshes()
-  buildFunnelMeshes()
   buildFinishLine()
+  marbleGeo = new THREE.SphereGeometry(MARBLE_RADIUS, 24, 16)
+  marbleMat = new THREE.MeshStandardMaterial({ map: makeMarbleTexture(), roughness: 0.18, metalness: 0.1 })
   buildLabelContainer()
 
   // Camera controls – admin only
@@ -303,341 +244,270 @@ function initThree() {
     canvas.addEventListener('touchend',   onMouseUp)
   }
 
-  animate()
+  onResize()
+  resizeObserver = new ResizeObserver(onResize)
+  resizeObserver.observe(canvas)
+  animId = requestAnimationFrame(animate)
 }
 
-function buildTrackMeshes() {
-  const floorMat = new THREE.MeshStandardMaterial({ color: 0x2d6a4f, roughness: 0.8, metalness: 0.1 })
-  const wallMat  = new THREE.MeshStandardMaterial({ color: 0x3a86ff, roughness: 0.6, metalness: 0.2, transparent: true, opacity: 0.85 })
-  const pegMat   = new THREE.MeshStandardMaterial({ color: 0xffd60a, roughness: 0.3, metalness: 0.5, emissive: 0x554400 })
-
-  const samples = buildCourseSamples()
-  const WALL_H  = 3
-  const WALL_T  = 0.3
-  const pegGeo  = new THREE.CylinderGeometry(0.45, 0.45, 3, 10)
-
-  const nSegs = samples.length - 1
-
-  // Pre-compute per-segment direction data
-  const sDx    = new Array(nSegs)
-  const sDz    = new Array(nSegs)
-  const sLen   = new Array(nSegs)
-  const sAngle = new Array(nSegs)
-  for (let i = 0; i < nSegs; i++) {
-    const [x1, z1] = samples[i], [x2, z2] = samples[i + 1]
-    const dx = x2 - x1, dz = z2 - z1
-    const len = Math.sqrt(dx * dx + dz * dz)
-    sDx[i] = dx; sDz[i] = dz; sLen[i] = len
-    sAngle[i] = Math.atan2(dx, dz)
-  }
-
-  // Unsigned miter — extends each segment to fill corner gaps; overlapping transparent meshes have no visible artifact
-  function miterExt(a, b) {
-    if (a < 0 || b >= nSegs) return 0.1
-    let delta = sAngle[b] - sAngle[a]
-    if (delta >  Math.PI) delta -= 2 * Math.PI
-    if (delta < -Math.PI) delta += 2 * Math.PI
-    return Math.min(COURSE_HALF_W * Math.abs(Math.tan(delta / 2)), COURSE_HALF_W)
-  }
-
-  for (let i = 0; i < nSegs; i++) {
-    const dx = sDx[i], dz = sDz[i], len = sLen[i]
-    if (len < 0.001) continue
-    const angle = sAngle[i]
-    const [x1, z1] = samples[i], [x2, z2] = samples[i + 1]
-    const rawMidX = (x1 + x2) / 2, rawMidZ = (z1 + z2) / 2
-
-    // Floor + walls all use unsigned miter so corners are always filled
-    const bk  = miterExt(i - 1, i), ft = miterExt(i, i + 1)
-    const tot  = len + bk + ft
-    const sh   = (ft - bk) / 2
-
-    const floorMesh = new THREE.Mesh(new THREE.BoxGeometry(COURSE_HALF_W * 2, 1, tot), floorMat)
-    floorMesh.position.set(rawMidX + (dx / len) * sh, -0.5, rawMidZ + (dz / len) * sh)
-    floorMesh.rotation.y = angle
-    floorMesh.receiveShadow = true
-    scene.add(floorMesh)
-
-    const lw = new THREE.Mesh(new THREE.BoxGeometry(WALL_T * 2, WALL_H * 2, tot), wallMat)
-    lw.position.set(
-      rawMidX + (dx / len) * sh + (-dz / len) * (COURSE_HALF_W + WALL_T),
-      WALL_H,
-      rawMidZ + (dz / len) * sh + ( dx / len) * (COURSE_HALF_W + WALL_T)
-    )
-    lw.rotation.y = angle
-    lw.castShadow = true
-    scene.add(lw)
-
-    const rw = new THREE.Mesh(new THREE.BoxGeometry(WALL_T * 2, WALL_H * 2, tot), wallMat)
-    rw.position.set(
-      rawMidX + (dx / len) * sh + ( dz / len) * (COURSE_HALF_W + WALL_T),
-      WALL_H,
-      rawMidZ + (dz / len) * sh + (-dx / len) * (COURSE_HALF_W + WALL_T)
-    )
-    rw.rotation.y = angle
-    rw.castShadow = true
-    scene.add(rw)
-  }
-
-  // Junction cylinder posts — placed at every wall-edge junction to fill the wedge
-  // pocket formed where two rotated box segments meet, so marbles deflect smoothly.
-  {
-    const POST_R = WALL_T + 0.05
-    const postGeoJ = new THREE.CylinderGeometry(POST_R, POST_R, WALL_H * 2, 8)
-    for (let i = 0; i <= nSegs; i++) {
-      const [px, pz] = samples[i]
-      const si = Math.min(i, nSegs - 1)
-      const { dx, dz, len } = { dx: sDx[si], dz: sDz[si], len: sLen[si] }
-      const nx = -dz / len, nz = dx / len
-
-      const lp = new THREE.Mesh(postGeoJ, wallMat)
-      lp.position.set(px + nx * COURSE_HALF_W, WALL_H, pz + nz * COURSE_HALF_W)
-      scene.add(lp)
-
-      const rp = new THREE.Mesh(postGeoJ, wallMat)
-      rp.position.set(px - nx * COURSE_HALF_W, WALL_H, pz - nz * COURSE_HALF_W)
-      scene.add(rp)
+/**
+ * Sweeps a cross-section along the track into a single mesh. `profile(s)` returns the points of
+ * the cross-section; each pair of neighbours becomes one strip.
+ */
+function sweep(from, to, profile, material) {
+  const steps = Math.ceil(to - from) // about one unit per step
+  const rows = Array.from({ length: steps + 1 }, (_, i) => profile(from + (to - from) * i / steps))
+  const strips = rows[0].length - 1
+  const position = [], index = []
+  for (let k = 0; k < strips; k++) {
+    for (let i = 0; i <= steps; i++) {
+      const a = rows[i][k], b = rows[i][k + 1]
+      const v = position.length / 3
+      position.push(a.x, a.y, a.z, b.x, b.y, b.z)
+      if (i < steps) index.push(v, v + 1, v + 2, v + 1, v + 3, v + 2)
     }
   }
-
-  // Corner filler walls — bisector-aligned boxes that close the triangular overlap
-  // pocket at each concave inner junction so marbles deflect cleanly off the wall.
-  for (let i = 1; i < nSegs; i++) {
-    let delta = sAngle[i] - sAngle[i - 1]
-    if (delta >  Math.PI) delta -= 2 * Math.PI
-    if (delta < -Math.PI) delta += 2 * Math.PI
-    if (Math.abs(delta) < 0.05) continue
-
-    const pocketLen = Math.min(COURSE_HALF_W * Math.abs(Math.tan(delta / 2)), COURSE_HALF_W)
-    if (pocketLen < 0.05) continue
-
-    const [px, pz] = samples[i]
-    const dx1 = sDx[i - 1] / sLen[i - 1], dz1 = sDz[i - 1] / sLen[i - 1]
-    const dx2 = sDx[i]     / sLen[i],     dz2 = sDz[i]     / sLen[i]
-    const bDx = dx1 + dx2, bDz = dz1 + dz2
-    const bLen = Math.sqrt(bDx * bDx + bDz * bDz) || 1
-    const bisAngle = Math.atan2(bDx / bLen, bDz / bLen)
-    const bnx = -(bDz / bLen), bnz = bDx / bLen
-
-    const side = delta > 0 ? 1 : -1
-    const cx = px + side * bnx * (COURSE_HALF_W + WALL_T)
-    const cz = pz + side * bnz * (COURSE_HALF_W + WALL_T)
-
-    const fw = new THREE.Mesh(
-      new THREE.BoxGeometry(WALL_T * 2, WALL_H * 2, pocketLen * 2 + WALL_T),
-      wallMat
-    )
-    fw.position.set(cx, WALL_H, cz)
-    fw.rotation.y = bisAngle
-    scene.add(fw)
-  }
-
-  // Pegs — denser spacing matching server (every 3 samples), base positions only (jitter is server-side)
-  const PEG_BASE = [-0.8, -0.3, 0.3, 0.8, 0, -0.6, 0.6]
-  for (let i = 3; i < samples.length - 5; i += 3) {
-    const [px, pz] = samples[i]
-    const [nx, nz] = samples[Math.min(i + 1, samples.length - 1)]
-    const ddx = nx - px, ddz = nz - pz
-    const dlen = Math.sqrt(ddx * ddx + ddz * ddz)
-    if (dlen < 0.001) continue
-    const side = PEG_BASE[Math.floor(i / 3) % PEG_BASE.length]
-    // Clamp so the peg always leaves a generous gap (1.5 buffer) between
-    // its surface and the wall — a marble physically cannot fit in the remaining space.
-    const MAX_OFF = COURSE_HALF_W - 0.45 - MBL_RADIUS * 2 - 1.5  // 1.45
-    const off  = Math.max(-MAX_OFF, Math.min(MAX_OFF, side * (COURSE_HALF_W * 0.8)))
-    const mesh = new THREE.Mesh(pegGeo, pegMat)
-    mesh.position.set(px + (-ddz / dlen) * off, 1.5, pz + (ddx / dlen) * off)
-    mesh.castShadow = true
-    scene.add(mesh)
-  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(position, 3))
+  geo.setIndex(index)
+  geo.computeVertexNormals()
+  const mesh = new THREE.Mesh(geo, material)
+  mesh.receiveShadow = true
+  scene.add(mesh)
+  return mesh
 }
 
-function buildFunnelMeshes() {
-  const WALL_H = 3, WALL_T = 0.3
-  const floorMat = new THREE.MeshStandardMaterial({ color: 0x2d6a4f, roughness: 0.8, metalness: 0.1 })
-  const wallMat  = new THREE.MeshStandardMaterial({ color: 0x3a86ff, roughness: 0.6, metalness: 0.2, transparent: true, opacity: 0.85 })
+const halfWidthAt = (s) => TRACK.halfW[Math.min(TRACK.count - 1, Math.round(s / TRACK.ds))]
+const raised = (p, dy) => ({ x: p.x, y: p.y + dy, z: p.z })
 
-  const [s0x, s0z] = COURSE_SPINE[0]  // [0, 90]
-  const fCx = s0x + FUNNEL_AP_DX * FUNNEL_LENGTH
-  const fCz = s0z + FUNNEL_AP_DZ * FUNNEL_LENGTH
+function buildTrackMeshes() {
+  const floorMat = new THREE.MeshStandardMaterial({ color: 0x2d6a4f, roughness: 0.8, metalness: 0.1, side: THREE.DoubleSide })
+  const wallMat  = new THREE.MeshStandardMaterial({ color: 0x3a86ff, roughness: 0.6, metalness: 0.2, side: THREE.DoubleSide })
 
-  // Four corners of the trapezoid
-  const nLx = s0x + FUNNEL_AP_LX * COURSE_HALF_W,      nLz = s0z + FUNNEL_AP_LZ * COURSE_HALF_W
-  const nRx = s0x - FUNNEL_AP_LX * COURSE_HALF_W,      nRz = s0z - FUNNEL_AP_LZ * COURSE_HALF_W
-  const fLx = fCx + FUNNEL_AP_LX * FUNNEL_OPEN_HALF_W, fLz = fCz + FUNNEL_AP_LZ * FUNNEL_OPEN_HALF_W
-  const fRx = fCx - FUNNEL_AP_LX * FUNNEL_OPEN_HALF_W, fRz = fCz - FUNNEL_AP_LZ * FUNNEL_OPEN_HALF_W
+  sweep(0, TRACK.length, (s) => {
+    const w = halfWidthAt(s)
+    return [trackPoint(s, w), trackPoint(s, -w)]
+  }, floorMat)
 
-  // Helper — add a wall mesh between two endpoint positions
-  function addWallMesh(x1, z1, x2, z2) {
-    const dx = x2 - x1, dz = z2 - z1
-    const len = Math.sqrt(dx * dx + dz * dz)
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(WALL_T * 2, WALL_H * 2, len), wallMat)
-    mesh.position.set((x1 + x2) / 2, WALL_H, (z1 + z2) / 2)
-    mesh.rotation.y = Math.atan2(dx, dz)
-    mesh.castShadow = true
-    scene.add(mesh)
+  for (const side of [1, -1]) {
+    sweep(0, TRACK.length, (s) => {
+      const w = halfWidthAt(s)
+      const inner = trackPoint(s, side * w)
+      const outer = { ...trackPoint(s, side * (w + WALL_THICKNESS)), y: inner.y }
+      const pts = [raised(inner, -1), raised(inner, WALL_HEIGHT), raised(outer, WALL_HEIGHT), raised(outer, -1)]
+      return side > 0 ? pts : pts.reverse()
+    }, wallMat)
   }
 
-  addWallMesh(nLx, nLz, fLx, fLz)  // left angled wall
-  addWallMesh(nRx, nRz, fRx, fRz)  // right angled wall
-  addWallMesh(fLx, fLz, fRx, fRz)  // back wall across open end
-
-  // Floor: wide box oriented along the approach axis
-  const floor = new THREE.Mesh(
-    new THREE.BoxGeometry(FUNNEL_OPEN_HALF_W * 2, 1, FUNNEL_LENGTH),
-    floorMat
-  )
-  floor.position.set(
-    s0x + FUNNEL_AP_DX * FUNNEL_LENGTH / 2,
-    -0.5,
-    s0z + FUNNEL_AP_DZ * FUNNEL_LENGTH / 2
-  )
-  floor.rotation.y = Math.atan2(FUNNEL_AP_DX, FUNNEL_AP_DZ)
-  floor.receiveShadow = true
-  scene.add(floor)
+  // Walls across both ends
+  for (const s of [0, TRACK.length]) {
+    const p = trackPoint(s, 0)
+    const cap = new THREE.Mesh(
+      new THREE.BoxGeometry((halfWidthAt(s) + WALL_THICKNESS) * 2, WALL_HEIGHT + 1, WALL_THICKNESS), wallMat
+    )
+    const i = s === 0 ? 0 : TRACK.count - 1
+    const out = (s === 0 ? -1 : 1) * WALL_THICKNESS / 2
+    cap.position.set(p.x + TRACK.tx[i] * out, p.y + (WALL_HEIGHT - 1) / 2, p.z + TRACK.tz[i] * out)
+    cap.rotation.y = Math.atan2(TRACK.tx[i], TRACK.tz[i])
+    cap.receiveShadow = true
+    scene.add(cap)
+  }
 }
 
 function buildFinishLine() {
-  // Determine approach direction from the last two course samples
-  const samples = buildCourseSamples()
-  const lastIdx = samples.length - 1
-  const [finX, finZ] = samples[lastIdx]
-  const [prevX, prevZ] = samples[lastIdx - 1]
-  const adx = finX - prevX, adz = finZ - prevZ
-  const approachAngle = Math.atan2(adx, adz)
+  const stripeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x888888, roughness: 0.4, side: THREE.DoubleSide })
+  sweep(TRACK.finishS, TRACK.finishS + 1.5, (s) => {
+    const w = halfWidthAt(s)
+    return [raised(trackPoint(s, w), 0.04), raised(trackPoint(s, -w), 0.04)]
+  }, stripeMat)
 
-  // Everything lives in a group so a single rotation aligns all pieces
+  const i = Math.round(TRACK.finishS / TRACK.ds)
+  const at = trackPoint(TRACK.finishS, 0)
   const group = new THREE.Group()
-  group.position.set(finX, 0, finZ)
-  group.rotation.y = approachAngle
+  group.position.set(at.x, at.y, at.z)
+  group.rotation.y = Math.atan2(TRACK.tx[i], TRACK.tz[i])
   scene.add(group)
 
-  const finishW = COURSE_HALF_W * 2
-
-  // Floor stripe (perpendicular to approach direction)
-  const stripeGeo = new THREE.PlaneGeometry(finishW, 2)
-  const stripeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x888888, roughness: 0.4 })
-  const stripe = new THREE.Mesh(stripeGeo, stripeMat)
-  stripe.rotation.x = -Math.PI / 2
-  stripe.position.y = 0.02
-  group.add(stripe)
-
-  // Posts on each side
-  const postGeo = new THREE.CylinderGeometry(0.3, 0.3, 6, 8)
+  const halfW = halfWidthAt(TRACK.finishS) + WALL_THICKNESS / 2
+  const postGeo = new THREE.CylinderGeometry(0.3, 0.3, 7, 8)
   const postMat = new THREE.MeshStandardMaterial({ color: 0xff0044, emissive: 0x880022, roughness: 0.3 })
-  for (const postX of [-(COURSE_HALF_W + 0.3), COURSE_HALF_W + 0.3]) {
+  for (const x of [-halfW, halfW]) {
     const post = new THREE.Mesh(postGeo, postMat)
-    post.position.set(postX, 3, 0)
+    post.position.set(x, 3, 0)
     group.add(post)
   }
-
-  // Banner above the posts
-  const bannerGeo = new THREE.PlaneGeometry(finishW + 0.6, 1.2)
-  const bannerMat = new THREE.MeshStandardMaterial({ color: 0xff0044, emissive: 0x550011, side: THREE.DoubleSide })
-  const banner = new THREE.Mesh(bannerGeo, bannerMat)
+  const banner = new THREE.Mesh(
+    new THREE.PlaneGeometry(halfW * 2, 1.2),
+    new THREE.MeshStandardMaterial({ color: 0xff0044, emissive: 0x550011, side: THREE.DoubleSide })
+  )
   banner.position.set(0, 6.4, 0)
   group.add(banner)
+}
 
-  // End-cap wall across the full track width just past the finish line,
-  // preventing marbles from escaping or getting pinched in the closing walls
-  const capMat = new THREE.MeshStandardMaterial({ color: 0x3a86ff, roughness: 0.6, metalness: 0.2, transparent: true, opacity: 0.85 })
-  const capGeo = new THREE.BoxGeometry(finishW + 0.6, 6, 0.6)
-  const cap = new THREE.Mesh(capGeo, capMat)
-  cap.position.set(0, 3, 1)
-  group.add(cap)
+function buildPegMesh(seed) {
+  const pegs = buildPegs(seed)
+  if (!pegMesh) {
+    const height = 3.5
+    const geo = new THREE.CylinderGeometry(PEG_RADIUS, PEG_RADIUS, height, 16)
+    geo.translate(0, height / 2 - 0.5, 0) // foot sunk below the floor, for banked sections
+    const mat = new THREE.MeshStandardMaterial({ color: 0xffd60a, roughness: 0.3, metalness: 0.3, emissive: 0x554400 })
+    pegMesh = new THREE.InstancedMesh(geo, mat, pegs.length)
+    pegMesh.castShadow = true
+    pegMesh.frustumCulled = false
+    scene.add(pegMesh)
+  }
+  pegs.forEach((p, i) => pegMesh.setMatrixAt(i, _matrix.makeTranslation(p.x, p.y, p.z)))
+  pegMesh.instanceMatrix.needsUpdate = true
+  needsRender = true
+}
+
+/** Pale swirls, tinted by each marble's colour. Without a pattern you cannot see a marble roll. */
+function makeMarbleTexture() {
+  const c = document.createElement('canvas')
+  c.width = 256
+  c.height = 128
+  const g = c.getContext('2d')
+  g.fillStyle = '#fff'
+  g.fillRect(0, 0, c.width, c.height)
+  for (const [color, offset, width] of [['#6d6d78', 0, 20], ['#a9a9b4', 90, 12], ['#6d6d78', 160, 9]]) {
+    g.strokeStyle = color
+    g.lineWidth = width
+    for (const wrap of [-256, 0, 256]) {
+      g.beginPath()
+      for (let y = -8; y <= 136; y += 8) g.lineTo(wrap + offset + 30 * Math.sin(y / 20) + y * 0.5, y)
+      g.stroke()
+    }
+  }
+  const texture = new THREE.CanvasTexture(c)
+  texture.colorSpace = THREE.SRGBColorSpace
+  return texture
 }
 
 function buildLabelContainer() {
   labelContainer = document.createElement('div')
-  labelContainer.style.cssText = 'position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;overflow:hidden;'
+  labelContainer.style.cssText = 'position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;overflow:hidden;contain:strict;'
   threeCanvas.value.parentElement.appendChild(labelContainer)
 }
 
-// ─── Marble mesh management ────────────────────────────────────────────────
-function syncMarbleMeshes(marbles) {
-  const newIds = new Set(marbles.map(m => m.id))
+// ─── Marbles ───────────────────────────────────────────────────────────────
+function syncMarbles(list) {
+  if (list.length === marbles.length && list.every((m, i) => m.id === marbles[i].id)) return
 
-  for (const [id, entry] of marbleMeshMap) {
-    if (!newIds.has(id)) {
-      scene.remove(entry.mesh)
-      entry.mesh.geometry.dispose()
-      marbleMeshMap.delete(id)
-    }
-  }
-  for (const [id, div] of labelDivMap) {
-    if (!newIds.has(id)) {
-      labelContainer?.removeChild(div)
-      labelDivMap.delete(id)
-    }
-  }
-
-  const [s0x, s0z] = COURSE_SPINE[0]
-  const count = marbles.length
-  const cols  = Math.min(count, 4)
-  const rows  = Math.ceil(count / cols)
-
-  marbles.forEach((m, i) => {
-    if (marbleMeshMap.has(m.id)) return
-    const geo = new THREE.SphereGeometry(MBL_RADIUS, 20, 16)
-    const mat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(m.color),
-      roughness: 0.2,
-      metalness: 0.6,
-      envMapIntensity: 1,
-    })
-    const mesh = new THREE.Mesh(geo, mat)
-    const row  = Math.floor(i / cols)
-    const col  = i % cols
-    const dist = rows > 1 ? (FUNNEL_LENGTH - 3) - row * (FUNNEL_LENGTH - 5) / (rows - 1) : FUNNEL_LENGTH / 2
-    const t    = dist / FUNNEL_LENGTH
-    const hw   = COURSE_HALF_W + (FUNNEL_OPEN_HALF_W - COURSE_HALF_W) * t
-    const usHW = (hw - MBL_RADIUS - 0.2) * 0.9
-    const side = cols > 1 ? -usHW + col * (usHW * 2) / (cols - 1) : 0
-    const startX = s0x + FUNNEL_AP_DX * dist + FUNNEL_AP_LX * side
-    const startZ = s0z + FUNNEL_AP_DZ * dist + FUNNEL_AP_LZ * side
-    mesh.position.set(startX, MBL_RADIUS, startZ)
-    mesh.castShadow = true
-    scene.add(mesh)
-
-    const div = document.createElement('div')
-    div.textContent = m.username
-    div.style.cssText = `
-      position:absolute;
-      background:rgba(0,0,0,0.65);
-      color:#fff;
-      padding:1px 5px;
-      border-radius:4px;
-      font-size:10px;
-      font-family:Nunito,sans-serif;
-      white-space:nowrap;
-      transform:translate(-50%,-100%);
-      pointer-events:none;
-    `
-    labelContainer?.appendChild(div)
-    labelDivMap.set(m.id, div)
-
-    marbleMeshMap.set(m.id, { mesh, targetPos: mesh.position.clone(), username: m.username })
+  const existing = new Map(marbles.map(m => [m.id, m]))
+  marbles = list.map((m, i) => {
+    const kept = existing.get(m.id)
+    existing.delete(m.id)
+    return kept || createMarble(m, i)
   })
+  for (const gone of existing.values()) gone.label.remove()
+
+  if (!marbleMesh || marbleMesh.instanceMatrix.count < marbles.length) {
+    if (marbleMesh) { scene.remove(marbleMesh); marbleMesh.dispose() }
+    marbleMesh = new THREE.InstancedMesh(marbleGeo, marbleMat, Math.max(32, marbles.length * 2))
+    marbleMesh.castShadow = true
+    marbleMesh.receiveShadow = true
+    marbleMesh.frustumCulled = false
+    marbleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+    scene.add(marbleMesh)
+  }
+  marbleMesh.count = marbles.length
+  marbles.forEach((m, i) => marbleMesh.setColorAt(i, m.color))
+  if (marbleMesh.instanceColor) marbleMesh.instanceColor.needsUpdate = true
+  needsRender = true
 }
 
-function resetScene() {
-  for (const [, entry] of marbleMeshMap) {
-    scene.remove(entry.mesh)
-    entry.mesh.geometry.dispose()
-    entry.mesh.material.dispose()
+function createMarble({ id, username, color }, index) {
+  const label = document.createElement('div')
+  label.textContent = username
+  label.style.cssText = `
+    position:absolute;
+    left:0;
+    top:0;
+    background:rgba(0,0,0,0.65);
+    color:#fff;
+    padding:1px 5px;
+    border-radius:4px;
+    font-size:10px;
+    font-family:Nunito,sans-serif;
+    white-space:nowrap;
+    visibility:hidden;
+    will-change:transform;
+  `
+  labelContainer.appendChild(label)
+  const slot = startSlot(index)
+  return {
+    id, username, label,
+    color: new THREE.Color(color),
+    position: new THREE.Vector3(slot.x, slot.y, slot.z),
+    rotation: new THREE.Quaternion(),
+    glide: new THREE.Vector3(),
+    hint: 0, s: 0,
+    labelX: NaN, labelY: NaN, labelShown: false
   }
-  marbleMeshMap.clear()
-  for (const [, div] of labelDivMap) {
-    labelContainer?.removeChild(div)
+}
+
+function clearMarbles() {
+  syncMarbles([])
+  buffer.reset()
+  shownClock = null
+  glideIntoRace = false
+}
+
+/** Moves the marbles to where the race was `buffer.delaySec` ago. */
+function playFrames(now, dt) {
+  const shot = buffer.sample(now)
+  if (!shot || shot.a.count !== marbles.length) return
+  const a = shot.a.values, b = shot.b.values, t = shot.t
+  const firstFrame = shownClock === null
+  const raceDt = firstFrame ? 0 : Math.min(0.1, Math.max(0, buffer.clock - shownClock))
+  shownClock = buffer.clock
+  const glideKeep = Math.exp(-5 * dt)
+
+  for (let i = 0; i < marbles.length; i++) {
+    const m = marbles[i], k = i * 6
+    _vec.set(a[k] + (b[k] - a[k]) * t, a[k + 1] + (b[k + 1] - a[k + 1]) * t, a[k + 2] + (b[k + 2] - a[k + 2]) * t)
+    if (firstFrame) {
+      // The server shuffles the grid at the start; slide to the new place instead of jumping.
+      if (glideIntoRace) m.glide.subVectors(m.position, _vec)
+    } else {
+      m.glide.multiplyScalar(glideKeep)
+    }
+    m.position.addVectors(_vec, m.glide)
+
+    _axis.set(a[k + 3] + (b[k + 3] - a[k + 3]) * t, a[k + 4] + (b[k + 4] - a[k + 4]) * t, a[k + 5] + (b[k + 5] - a[k + 5]) * t)
+    const spin = _axis.length()
+    if (spin > 1e-4) {
+      _quat.setFromAxisAngle(_axis.divideScalar(spin), spin * raceDt)
+      m.rotation.premultiply(_quat).normalize()
+    }
+    locate(_vec.x, _vec.z, m.hint, _place)
+    m.hint = _place.i
+    m.s = _place.s
   }
-  labelDivMap.clear()
-  deadMarbles.clear()
-  offTrackMarbles.clear()
+}
+
+function drawLabels() {
+  for (const m of marbles) {
+    _vec.copy(m.position)
+    _vec.y += MARBLE_RADIUS + 0.5
+    _vec.project(camera)
+    const shown = _vec.z < 1 && Math.abs(_vec.x) < 1.1 && Math.abs(_vec.y) < 1.1
+    if (shown !== m.labelShown) {
+      m.labelShown = shown
+      m.label.style.visibility = shown ? 'visible' : 'hidden'
+    }
+    if (!shown) continue
+    const x = (_vec.x * 0.5 + 0.5) * viewW, y = (-_vec.y * 0.5 + 0.5) * viewH
+    if (Math.abs(x - m.labelX) < 0.1 && Math.abs(y - m.labelY) < 0.1) continue
+    m.labelX = x
+    m.labelY = y
+    m.label.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) translate(-50%,-100%)`
+  }
 }
 
 // ─── Camera helpers ────────────────────────────────────────────────────────
 function snapCameraToStart() {
-  camTarget.set(0, 0, 90)
+  camTarget.copy(trackPoint(TRACK.startS, 0))
   camTheta = Math.PI
   camPhi   = Math.PI / 4.5
   camDist  = 75
@@ -650,82 +520,117 @@ function applyCameraOrbit() {
   const z = camTarget.z + camDist * Math.sin(camPhi) * Math.cos(camTheta)
   camera.position.set(x, y, z)
   camera.lookAt(camTarget)
+  needsRender = true
 }
 
 function getLeaderPosition() {
-  let minZ = Infinity, leader = null
-  for (const [id, entry] of marbleMeshMap) {
-    if (deadMarbles.has(id) || offTrackMarbles.has(id)) continue
-    if (entry.targetPos.z < minZ) {
-      minZ = entry.targetPos.z
-      leader = entry.targetPos
-    }
-  }
-  return leader
+  let leader = null
+  for (const m of marbles) if (!leader || m.s > leader.s) leader = m
+  if (!leader) return null
+  // Once the race is won, hold on the line and watch the others come in.
+  return leader.s >= TRACK.finishS ? FINISH_POINT : leader.position
 }
 
-function getMyMarblePosition() {
-  const myUsername = user.value?.username
-  if (!myUsername) return null
-  for (const [id, entry] of marbleMeshMap) {
-    if (entry.username === myUsername) {
-      // If own marble is dead or off-track, fall back to following the leader
-      return (deadMarbles.has(id) || offTrackMarbles.has(id)) ? getLeaderPosition() : entry.targetPos
-    }
-  }
-  return null
+function getFollowPosition() {
+  if (isAdmin.value) return getLeaderPosition()
+  const mine = marbles.find(m => m.username === user.value?.username)
+  return mine ? mine.position : getLeaderPosition()
 }
 
 function focusLeader() {
   const leader = getLeaderPosition()
   if (!leader) return
-  camTarget.set(leader.x, 0, leader.z)
+  camTarget.copy(leader)
   camDist = 55
   applyCameraOrbit()
 }
 
+const SHADOW_HALF = 34
+const SUN_OFFSET = new THREE.Vector3(20, 60, 30)
+/** Centres the shadow area on the camera target, in whole steps so shadow edges do not shimmer. */
+function aimSun() {
+  const step = 4
+  sun.target.position.copy(camTarget).divideScalar(step).round().multiplyScalar(step)
+  sun.position.copy(sun.target.position).add(SUN_OFFSET)
+}
+
 // ─── Animation loop ────────────────────────────────────────────────────────
-const _tmpVec = new THREE.Vector3()
+const FINISH_POINT = trackPoint(TRACK.finishS, 0)
+const ONE = new THREE.Vector3(1, 1, 1)
+const _vec = new THREE.Vector3()
+const _axis = new THREE.Vector3()
+const _quat = new THREE.Quaternion()
+const _matrix = new THREE.Matrix4()
+const _place = {}
 
-function animate() {
+const shouldDraw = createFrameLimiter(MAX_FPS)
+let lastDraw = 0
+
+function animate(now) {
   animId = requestAnimationFrame(animate)
+  if (!shouldDraw(now)) return
+  const dt = Math.min(0.1, (now - lastDraw) / 1000)
+  lastDraw = now
 
-  const lerpSpeed = 0.25
+  const moving = raceState.value.phase !== 'waiting'
+  if (!moving && !needsRender) return
+  needsRender = false
 
-  for (const [, entry] of marbleMeshMap) {
-    entry.mesh.position.lerp(entry.targetPos, lerpSpeed)
+  if (moving) playFrames(now, dt)
+  for (let i = 0; i < marbles.length; i++) {
+    marbleMesh.setMatrixAt(i, _matrix.compose(marbles[i].position, marbles[i].rotation, ONE))
   }
-
-  if (labelContainer) {
-    const W = renderer.domElement.clientWidth
-    const H = renderer.domElement.clientHeight
-    for (const [id, div] of labelDivMap) {
-      const entry = marbleMeshMap.get(id)
-      if (!entry) continue
-      _tmpVec.copy(entry.mesh.position)
-      _tmpVec.y += MBL_RADIUS + 0.5
-      _tmpVec.project(camera)
-      const sx = ( _tmpVec.x * 0.5 + 0.5) * W
-      const sy = (-_tmpVec.y * 0.5 + 0.5) * H
-      const behind = _tmpVec.z > 1
-      div.style.display = (behind || deadMarbles.has(id)) ? 'none' : 'block'
-      div.style.left = sx + 'px'
-      div.style.top  = sy + 'px'
-    }
-  }
+  if (marbleMesh) marbleMesh.instanceMatrix.needsUpdate = true
 
   if (cameraMode === 'follow' && !userOverride) {
-    // Admins follow the race leader; non-admins are locked to their own marble
-    const followPos = isAdmin.value ? getLeaderPosition() : getMyMarblePosition()
+    const followPos = getFollowPosition()
     if (followPos) {
-      const tgt = new THREE.Vector3(followPos.x, 0, followPos.z)
-      camTarget.lerp(tgt, 0.04)
-      camDist = THREE.MathUtils.lerp(camDist, 55, 0.02)
+      // Exponential easing by elapsed time, so the camera moves the same at any frame rate.
+      camTarget.lerp(followPos, 1 - Math.exp(-2.5 * dt))
+      camDist += (55 - camDist) * (1 - Math.exp(-1.2 * dt))
       applyCameraOrbit()
     }
   }
-
+  aimSun()
+  camera.updateMatrixWorld()
+  drawLabels()
+  if (moving) watchFrameRate(now) // before drawing: changing the resolution blanks the canvas
   renderer.render(scene, camera)
+}
+
+// ─── Automatic quality ─────────────────────────────────────────────────────
+// Sharpness first, then shadows: whenever a second of racing averages under ~50 fps, drop a level.
+const QUALITY = [
+  { maxPixelRatio: 2, shadows: true },
+  { maxPixelRatio: 1.5, shadows: true },
+  { maxPixelRatio: 1, shadows: true },
+  { maxPixelRatio: 1, shadows: false },
+]
+let quality = 0
+let windowStart = 0, windowFrames = 0, lastWatched = 0
+
+function watchFrameRate(now) {
+  const gap = now - lastWatched
+  lastWatched = now
+  if (gap > 250) { // first frame, or back from a background tab
+    windowStart = now
+    windowFrames = 0
+    return
+  }
+  windowFrames++
+  if (now - windowStart < 1000) return
+  const fps = windowFrames * 1000 / (now - windowStart)
+  windowStart = now
+  windowFrames = 0
+  if (fps < 48 && quality < QUALITY.length - 1) {
+    quality++
+    applyQuality()
+  }
+}
+
+function applyQuality() {
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, QUALITY[quality].maxPixelRatio))
+  sun.castShadow = QUALITY[quality].shadows
 }
 
 // ─── Mouse / touch controls (admin only) ──────────────────────────────────
@@ -783,36 +688,39 @@ function setUserOverride() {
 // ─── Resize handler ────────────────────────────────────────────────────────
 function onResize() {
   const canvas = threeCanvas.value
-  if (!canvas || !renderer) return
-  const W = canvas.clientWidth
-  const H = canvas.clientHeight
-  renderer.setSize(W, H, false)
-  camera.aspect = W / H
+  if (!canvas || !renderer || !canvas.clientWidth || !canvas.clientHeight) return
+  viewW = canvas.clientWidth
+  viewH = canvas.clientHeight
+  applyQuality()
+  renderer.setSize(viewW, viewH, false)
+  camera.aspect = viewW / viewH
   camera.updateProjectionMatrix()
+  needsRender = true
 }
-
-// ─── Watch for marble list changes during waiting phase ────────────────────
-watch(() => raceState.value.marbles, (marbles) => {
-  if (raceState.value.phase === 'waiting') {
-    syncMarbleMeshes(marbles)
-  }
-}, { deep: true })
 
 // ─── Lifecycle ────────────────────────────────────────────────────────────
 onMounted(async () => {
   await fetchSelf()
-  connectSocket()
   await nextTick()
+  if (unmounted) return
   initThree()
-  window.addEventListener('resize', onResize)
+  connectSocket()
 })
 
 onUnmounted(() => {
+  unmounted = true
   socket?.disconnect()
   if (animId) cancelAnimationFrame(animId)
-  window.removeEventListener('resize', onResize)
+  resizeObserver?.disconnect()
   if (userOverrideTimer) clearTimeout(userOverrideTimer)
   labelContainer?.remove()
+  scene?.traverse((obj) => {
+    obj.geometry?.dispose()
+    obj.material?.map?.dispose()
+    obj.material?.dispose()
+    if (obj.isInstancedMesh) obj.dispose()
+  })
+  sun?.dispose()
   renderer?.dispose()
 })
 </script>
