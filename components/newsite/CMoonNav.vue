@@ -411,35 +411,78 @@ function computeOrbitLayout(list, stage, center) {
   // left over rather than spawning a 7th ring that could run past the edge of the screen; a few
   // extra items sharing the outermost ring's room is a smaller problem than that.
   const capacities = ringRadii.map(r => Math.max(1, Math.floor((2 * Math.PI * r) / (baseIcon * spacingFactor))))
-  const counts = new Array(ringRadii.length).fill(0)
-  let remaining = n
-  for (let i = 0; i < ringRadii.length && remaining > 0; i++) {
-    const isLast = i === ringRadii.length - 1
-    counts[i] = isLast ? remaining : Math.min(remaining, capacities[i])
-    remaining -= counts[i]
+
+  // Fills as many of the given rings as needed (greedy, last ring absorbs overflow — same rule as
+  // above) with poolList, in order, and returns each ring's count.
+  function fillPool(poolList, poolRingRadii, poolCapacities) {
+    const counts = new Array(poolRingRadii.length).fill(0)
+    let remaining = poolList.length
+    for (let i = 0; i < poolRingRadii.length && remaining > 0; i++) {
+      const isLast = i === poolRingRadii.length - 1
+      counts[i] = isLast ? remaining : Math.min(remaining, poolCapacities[i])
+      remaining -= counts[i]
+    }
+    return counts
+  }
+
+  // Places poolList onto poolRingRadii per `counts`, appending to `items`. ringIndexOffset is the
+  // pool's first ring's position among ALL rings on screen (prestige's rings sit after regular's),
+  // so the alternating spin/stagger/speed-per-ring pattern below continues seamlessly across both
+  // pools instead of restarting at ring 0 for each.
+  function placePool(poolList, poolRingRadii, counts, ringIndexOffset, items) {
+    let idx = 0
+    for (let r = 0; r < poolRingRadii.length; r++) {
+      const count = counts[r]
+      if (!count) continue
+      const globalRingIndex = ringIndexOffset + r
+      const angleStep = 360 / count
+      const ringAngleOffset = globalRingIndex * 17 // staggers rings so they don't all line up radially
+      const direction = globalRingIndex % 2 === 0 ? 1 : -1 // alternating spin direction per ring, like orbiting bodies
+      const durationSec = 70 + globalRingIndex * 22 // slow and non-distracting; outer rings drift a touch slower
+      for (let i = 0; i < count; i++) {
+        const cmoon = poolList[idx++]
+        items.push({
+          cmoon,
+          radius: poolRingRadii[r],
+          startAngle: ringAngleOffset + i * angleStep,
+          direction,
+          durationSec,
+          iconSize: cmoon.isPrestigeCMoon ? Math.min(baseIcon * 1.3, 96) : baseIcon,
+        })
+      }
+    }
   }
 
   const items = []
-  let idx = 0
-  for (let r = 0; r < ringRadii.length; r++) {
-    const count = counts[r]
-    if (!count) continue
-    const angleStep = 360 / count
-    const ringAngleOffset = r * 17 // staggers rings so they don't all line up radially
-    const direction = r % 2 === 0 ? 1 : -1 // alternating spin direction per ring, like orbiting bodies
-    const durationSec = 70 + r * 22 // slow and non-distracting; outer rings drift a touch slower
-    for (let i = 0; i < count; i++) {
-      const cmoon = list[idx++]
-      items.push({
-        cmoon,
-        radius: ringRadii[r],
-        startAngle: ringAngleOffset + i * angleStep,
-        direction,
-        durationSec,
-        iconSize: cmoon.isPrestigeCMoon ? Math.min(baseIcon * 1.3, 96) : baseIcon,
-      })
-    }
+  const regular = list.filter(c => !c.isPrestigeCMoon)
+  const prestige = list.filter(c => c.isPrestigeCMoon)
+
+  // Prestige cMoons get a dedicated ring around the OUTSIDE of every regular cMoon — circling the
+  // originals rather than being mixed in wherever they happen to fall in list order. Only kicks in
+  // when there's a genuine split of both kinds AND at least 2 rings of room to give one away;
+  // otherwise (no prestige, no regular, or too few rings to spare one) this falls back to the
+  // original single-pool layout, completely unchanged.
+  const reserveOuterRing = prestige.length > 0 && regular.length > 0 && ringRadii.length >= 2
+  if (!reserveOuterRing) {
+    placePool(list, ringRadii, fillPool(list, ringRadii, capacities), 0, items)
+    return items
   }
+
+  // Reserved from the outside in — spills onto the next ring inward only if there are more
+  // prestige cMoons than the single outermost ring has room for — but never reserves every ring
+  // away from regular cMoons, which always keep at least the innermost one.
+  let ringsForPrestige = 0
+  let reservedCapacity = 0
+  while (ringsForPrestige < ringRadii.length - 1 && reservedCapacity < prestige.length) {
+    reservedCapacity += capacities[ringRadii.length - 1 - ringsForPrestige]
+    ringsForPrestige++
+  }
+  const splitAt = ringRadii.length - ringsForPrestige
+  const regularRingRadii = ringRadii.slice(0, splitAt)
+  const prestigeRingRadii = ringRadii.slice(splitAt)
+
+  placePool(regular, regularRingRadii, fillPool(regular, regularRingRadii, capacities.slice(0, splitAt)), 0, items)
+  placePool(prestige, prestigeRingRadii, fillPool(prestige, prestigeRingRadii, capacities.slice(splitAt)), splitAt, items)
   return items
 }
 
