@@ -1,5 +1,5 @@
 <template>
-  <div class="classic-wrap">
+  <div ref="wrap" class="classic-wrap">
     <div class="classic-bar">
       <NuxtLink to="/games" class="classic-back">← Games</NuxtLink>
       <h1 class="classic-title">{{ info.label }}</h1>
@@ -48,6 +48,7 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { classicGameBySlug } from '@/utils/classicGames'
+import { blockZoom } from '@/utils/blockZoom'
 import ClassicGame from '@/components/newsite/ClassicGame.vue'
 
 definePageMeta({
@@ -72,9 +73,15 @@ const NOTES = {
 }
 const info = computed(() => ({ label: game.label, note: NOTES[game.slug] || '' }))
 
-useHead({ title: game.label })
+// These games are played by tapping fast, which must not zoom the page. Browsers that ignore this
+// (iPhones) are handled by blockZoom and touch-action below. It goes back to normal on other pages.
+useHead({
+  title: game.label,
+  meta: [{ name: 'viewport', content: 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no' }]
+})
 
 const api = `/api/game/classic/${game.slug}`
+const wrap = ref(null)
 const gameFailed = ref(false)
 const attempt = ref(0)
 const status = ref(null)
@@ -179,9 +186,14 @@ function onProgress(data) {
   }
 }
 
-onMounted(refresh)
+let allowZoom = null
+onMounted(() => {
+  allowZoom = blockZoom(wrap.value)
+  refresh()
+})
 
 onBeforeUnmount(() => {
+  allowZoom?.()
   clearTimeout(toastTimer)
   for (const timer of retryTimers) clearTimeout(timer)
 })
@@ -199,6 +211,8 @@ onBeforeUnmount(() => {
   padding: 6px;
   box-sizing: border-box;
   color: #fff;
+  /* Scrolling only: no double-tap or pinch zoom. */
+  touch-action: pan-x pan-y;
 }
 
 .classic-bar {
