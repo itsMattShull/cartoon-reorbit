@@ -8,12 +8,11 @@
       <NuxtLink to="/admin/cMoon" class="cmp-admin-preview-exit">Exit preview</NuxtLink>
     </div>
   </Teleport>
-  <div class="cmp-wrap" :style="paletteStyle">
+  <div class="cmp-wrap" :style="[paletteStyle, prestigeAppearanceStyle]">
     <div v-if="loading" class="cmp-status">Loading…</div>
     <div v-else-if="error" class="cmp-status cmp-status--error">{{ error }}</div>
     <template v-else-if="cmoon">
-      <div class="cmp-masthead-wrap" :style="prestigeAppearanceStyle">
-        <span v-if="cmoon.isPrestigeCMoon" class="cmp-prestige-badge">✦ Prestige cMoon</span>
+      <div class="cmp-masthead-wrap">
         <img
           v-if="cmoon.pageBannerImagePath"
           :src="cmoon.pageBannerImagePath"
@@ -23,13 +22,14 @@
           loading="eager"
           fetchpriority="high"
         />
-        <div v-else class="cmp-banner" :class="{ 'cmp-banner--prestige': cmoon.isPrestigeCMoon }">
+        <div v-else class="cmp-banner">
           <h1 class="cmp-title">{{ cmoon.name }}</h1>
           <p class="cmp-member-count">{{ cmoon.memberCount.toLocaleString() }} member{{ cmoon.memberCount === 1 ? '' : 's' }}</p>
         </div>
       </div>
 
       <div class="cmp-body">
+        <span v-if="cmoon.isPrestigeCMoon" class="cmp-prestige-badge">✦ Prestige cMoon</span>
         <div class="cmp-stats">
           <div class="cmp-stat">
             <span class="cmp-stat-label">Team Rank</span>
@@ -1053,13 +1053,13 @@ onBeforeUnmount(() => {
 
 /* "This is a prestige destination" — purely informational, same holographic/prismatic treatment
    as a prestiged PLAYER's own badge (see CMoonRaidFighter.vue's rf-prestige-badge), just applied
-   to the team instead of a member. Works over either masthead variant (banner image or plain
-   text banner) since it's positioned relative to the shared wrapper, not either child. */
+   to the team instead of a member. Sits in normal flow at the top of .cmp-body (below the
+   masthead) rather than overlaid on it, so it never covers part of an admin-uploaded banner
+   image. --cmoon-prestige-* custom properties are set on .cmp-wrap (an ancestor of both the
+   masthead and .cmp-body), so they still reach this badge from its new spot. */
 .cmp-prestige-badge {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  z-index: 2;
+  display: inline-flex;
+  margin: 12px 16px 0;
   padding: 4px 12px;
   border-radius: 999px;
   font-size: 0.72rem;
@@ -1100,12 +1100,6 @@ onBeforeUnmount(() => {
   background: var(--cm-banner, var(--OrbitDarkBlue));
   color: var(--cm-banner-text, #ffffff);
   padding: 18px 16px;
-}
-
-/* Reserves room for .cmp-prestige-badge (top-right, ~110px wide incl. its glow) so a long team
-   name wrapping in the plain-text banner variant doesn't run under the badge. */
-.cmp-banner--prestige {
-  padding-right: 120px;
 }
 
 .cmp-title {

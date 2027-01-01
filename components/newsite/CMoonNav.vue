@@ -8,14 +8,6 @@
         Join a cMoon
       </button>
       <p v-else-if="cooldownText" class="cmn-cooldown">{{ cooldownText }}</p>
-      <button type="button" class="cmn-raid-btn" @click="openRaidLobby">
-        <span aria-hidden="true">⚔️</span> Raid boss lobby
-        <span v-if="openRaidCount" class="cmn-raid-count">{{ openRaidCount }} open</span>
-      </button>
-      <button type="button" class="cmn-raid-btn" @click="openPvpLobby">
-        <span aria-hidden="true">🛡️</span> cMoon PvP
-        <span v-if="openPvpCount" class="cmn-raid-count">{{ openPvpCount }} open</span>
-      </button>
     </div>
 
     <!-- Client-only: the lobby lives on a Socket.IO connection, which must never be opened during SSR. -->
@@ -33,6 +25,20 @@
           <rect x="0" y="0" :width="SPIRAL_W" :height="SPIRAL_H" fill="#04211f" />
           <path :d="spiralPath" fill="none" stroke="#5b79c9" :stroke-width="spiralStrokeWidth" stroke-linecap="round" />
         </svg>
+
+        <!-- Overlaid on the screen itself rather than living in the header above it — keeps the
+             console as one cohesive "unit" instead of leaving an awkward gap of empty space
+             between the header and the bezel on every device. -->
+        <div class="cmn-screen-actions">
+          <button type="button" class="cmn-raid-btn" @click="openRaidLobby">
+            <span aria-hidden="true">⚔️</span> Raid Boss Lobby
+            <span v-if="openRaidCount" class="cmn-raid-count">{{ openRaidCount }} open</span>
+          </button>
+          <button type="button" class="cmn-raid-btn" @click="openPvpLobby">
+            <span aria-hidden="true">🛡️</span> cMoon PvP
+            <span v-if="openPvpCount" class="cmn-raid-count">{{ openPvpCount }} open</span>
+          </button>
+        </div>
 
         <div v-if="loading" class="cmn-status">Loading…</div>
         <div v-else-if="error" class="cmn-status">{{ error }}</div>
@@ -405,35 +411,78 @@ function computeOrbitLayout(list, stage, center) {
   // left over rather than spawning a 7th ring that could run past the edge of the screen; a few
   // extra items sharing the outermost ring's room is a smaller problem than that.
   const capacities = ringRadii.map(r => Math.max(1, Math.floor((2 * Math.PI * r) / (baseIcon * spacingFactor))))
-  const counts = new Array(ringRadii.length).fill(0)
-  let remaining = n
-  for (let i = 0; i < ringRadii.length && remaining > 0; i++) {
-    const isLast = i === ringRadii.length - 1
-    counts[i] = isLast ? remaining : Math.min(remaining, capacities[i])
-    remaining -= counts[i]
+
+  // Fills as many of the given rings as needed (greedy, last ring absorbs overflow — same rule as
+  // above) with poolList, in order, and returns each ring's count.
+  function fillPool(poolList, poolRingRadii, poolCapacities) {
+    const counts = new Array(poolRingRadii.length).fill(0)
+    let remaining = poolList.length
+    for (let i = 0; i < poolRingRadii.length && remaining > 0; i++) {
+      const isLast = i === poolRingRadii.length - 1
+      counts[i] = isLast ? remaining : Math.min(remaining, poolCapacities[i])
+      remaining -= counts[i]
+    }
+    return counts
+  }
+
+  // Places poolList onto poolRingRadii per `counts`, appending to `items`. ringIndexOffset is the
+  // pool's first ring's position among ALL rings on screen (prestige's rings sit after regular's),
+  // so the alternating spin/stagger/speed-per-ring pattern below continues seamlessly across both
+  // pools instead of restarting at ring 0 for each.
+  function placePool(poolList, poolRingRadii, counts, ringIndexOffset, items) {
+    let idx = 0
+    for (let r = 0; r < poolRingRadii.length; r++) {
+      const count = counts[r]
+      if (!count) continue
+      const globalRingIndex = ringIndexOffset + r
+      const angleStep = 360 / count
+      const ringAngleOffset = globalRingIndex * 17 // staggers rings so they don't all line up radially
+      const direction = globalRingIndex % 2 === 0 ? 1 : -1 // alternating spin direction per ring, like orbiting bodies
+      const durationSec = 70 + globalRingIndex * 22 // slow and non-distracting; outer rings drift a touch slower
+      for (let i = 0; i < count; i++) {
+        const cmoon = poolList[idx++]
+        items.push({
+          cmoon,
+          radius: poolRingRadii[r],
+          startAngle: ringAngleOffset + i * angleStep,
+          direction,
+          durationSec,
+          iconSize: cmoon.isPrestigeCMoon ? Math.min(baseIcon * 1.3, 96) : baseIcon,
+        })
+      }
+    }
   }
 
   const items = []
-  let idx = 0
-  for (let r = 0; r < ringRadii.length; r++) {
-    const count = counts[r]
-    if (!count) continue
-    const angleStep = 360 / count
-    const ringAngleOffset = r * 17 // staggers rings so they don't all line up radially
-    const direction = r % 2 === 0 ? 1 : -1 // alternating spin direction per ring, like orbiting bodies
-    const durationSec = 70 + r * 22 // slow and non-distracting; outer rings drift a touch slower
-    for (let i = 0; i < count; i++) {
-      const cmoon = list[idx++]
-      items.push({
-        cmoon,
-        radius: ringRadii[r],
-        startAngle: ringAngleOffset + i * angleStep,
-        direction,
-        durationSec,
-        iconSize: cmoon.isPrestigeCMoon ? Math.min(baseIcon * 1.3, 96) : baseIcon,
-      })
-    }
+  const regular = list.filter(c => !c.isPrestigeCMoon)
+  const prestige = list.filter(c => c.isPrestigeCMoon)
+
+  // Prestige cMoons get a dedicated ring around the OUTSIDE of every regular cMoon — circling the
+  // originals rather than being mixed in wherever they happen to fall in list order. Only kicks in
+  // when there's a genuine split of both kinds AND at least 2 rings of room to give one away;
+  // otherwise (no prestige, no regular, or too few rings to spare one) this falls back to the
+  // original single-pool layout, completely unchanged.
+  const reserveOuterRing = prestige.length > 0 && regular.length > 0 && ringRadii.length >= 2
+  if (!reserveOuterRing) {
+    placePool(list, ringRadii, fillPool(list, ringRadii, capacities), 0, items)
+    return items
   }
+
+  // Reserved from the outside in — spills onto the next ring inward only if there are more
+  // prestige cMoons than the single outermost ring has room for — but never reserves every ring
+  // away from regular cMoons, which always keep at least the innermost one.
+  let ringsForPrestige = 0
+  let reservedCapacity = 0
+  while (ringsForPrestige < ringRadii.length - 1 && reservedCapacity < prestige.length) {
+    reservedCapacity += capacities[ringRadii.length - 1 - ringsForPrestige]
+    ringsForPrestige++
+  }
+  const splitAt = ringRadii.length - ringsForPrestige
+  const regularRingRadii = ringRadii.slice(0, splitAt)
+  const prestigeRingRadii = ringRadii.slice(splitAt)
+
+  placePool(regular, regularRingRadii, fillPool(regular, regularRingRadii, capacities.slice(0, splitAt)), 0, items)
+  placePool(prestige, prestigeRingRadii, fillPool(prestige, prestigeRingRadii, capacities.slice(splitAt)), splitAt, items)
   return items
 }
 
@@ -537,33 +586,56 @@ const spiralStrokeWidth = (spiral.pitch * 0.52).toFixed(2)
   outline-offset: 2px;
 }
 
+/* Overlaid on .cmn-screen's top edge, above the swirl background and the orbit (see their own
+   z-indexes) but below nothing — always clickable even while an orbiting tile passes underneath.
+   Centered and free to wrap so two pills + their "N open" badges never get clipped on a narrow
+   phone; absolute positioning (not a flex item of .cmn-screen) keeps it from affecting the
+   screen's own min-height or the orbit's centered layout. */
+.cmn-screen-actions {
+  position: absolute;
+  z-index: 2;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
 .cmn-raid-btn {
-  margin-top: 10px;
-  min-height: 44px;
+  min-height: 40px;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 18px;
+  gap: 6px;
+  padding: 0 14px;
   border-radius: 999px;
   border: 3px solid #bcdcf5;
   background: linear-gradient(180deg, #7f1d1d 0%, #b91c1c 55%, #7f1d1d 100%);
   color: #fff;
   font-family: inherit;
-  font-size: 0.95rem;
+  font-size: 0.85rem;
   font-weight: 900;
+  white-space: nowrap;
   cursor: pointer;
-  box-shadow: 0 4px 0 #04211f;
+  box-shadow: 0 4px 0 #04211f, 0 2px 6px rgba(0, 0, 0, 0.5);
 }
 .cmn-raid-btn:hover { filter: brightness(1.12); }
 .cmn-raid-btn:active { transform: translateY(2px); box-shadow: 0 2px 0 #04211f; }
 .cmn-raid-btn:focus-visible { outline: 3px solid #ffd75e; outline-offset: 2px; }
 .cmn-raid-count {
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   font-weight: 800;
   color: #04211f;
   background: #ffd75e;
   border-radius: 999px;
   padding: 1px 8px;
+}
+/* Narrow phones: the unscaled-down pills above (padding 0 14px, 0.85rem text) can still crowd two
+   abreast next to their badges — shrink further rather than let them wrap to an uneven stack. */
+@media (max-width: 420px) {
+  .cmn-raid-btn { padding: 0 10px; font-size: 0.72rem; gap: 4px; }
+  .cmn-raid-count { font-size: 0.65rem; padding: 1px 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .cmn-raid-btn:active { transform: none; }
