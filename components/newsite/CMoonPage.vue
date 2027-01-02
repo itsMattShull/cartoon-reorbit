@@ -424,6 +424,17 @@
           <span>✦ Prestige Rank Rewards</span>
           <span class="cmp-offers-badge">{{ pendingPrestigeRankClaims.length }}</span>
         </button>
+
+        <!-- Read-only view of the FULL prestige ladder (every tier, not just what's currently
+             claimable above) — lets a member see what every rank is worth before reaching it. -->
+        <button
+          v-if="prestigeRankProgress?.isPrestigeCMoon && prestigeRankProgress?.isMember"
+          type="button"
+          class="cmp-offers-trigger"
+          @click="showPrestigeLadder = true"
+        >
+          <span>✦ View Prestige Ladder</span>
+        </button>
       </div>
     </template>
 
@@ -445,6 +456,13 @@
       @close="showPrestigeRankClaimModal = false"
       @claimed="onPrestigeRankClaimed"
     />
+
+    <CMoonPrestigeRankLadderModal
+      v-if="showPrestigeLadder && prestigeRankProgress"
+      :cmoon-name="cmoon?.name"
+      :tiers="prestigeRankProgress.tiers"
+      @close="showPrestigeLadder = false"
+    />
   </div>
 </template>
 
@@ -459,6 +477,7 @@ import { useCMoonRewardModal } from '@/composables/useCMoonRewardModal'
 import { useFullscreenEffect } from '@/composables/useFullscreenEffect'
 import CMoonAffinityLadderModal from '@/components/newsite/CMoonAffinityLadderModal.vue'
 import CMoonRankLadderModal from '@/components/newsite/CMoonRankLadderModal.vue'
+import CMoonPrestigeRankLadderModal from '@/components/newsite/CMoonPrestigeRankLadderModal.vue'
 import CMoonOffersModal from '@/components/newsite/CMoonOffersModal.vue'
 import ShortCard from '@/components/newsite/ShortCard.vue'
 
@@ -539,6 +558,21 @@ async function loadPrestigeRankClaims(id) {
 }
 function onPrestigeRankClaimed({ tierId }) {
   prestigeRankClaims.value = prestigeRankClaims.value.filter(c => c.tierId !== tierId)
+}
+
+// Full prestige ladder (every tier, not just pending claims — see
+// server/api/cmoon/[id]/prestige-rank-progress.get.js) for the read-only CMoonPrestigeRankLadderModal,
+// same "fetch once, view-only modal" split CMoonRankLadderModal/rankProgress already use for the
+// universal ladder.
+const prestigeRankProgress = ref(null)
+const showPrestigeLadder = ref(false)
+async function loadPrestigeRankProgress(id) {
+  if (!id) { prestigeRankProgress.value = null; return }
+  try {
+    prestigeRankProgress.value = await $fetch(`/api/cmoon/${encodeURIComponent(id)}/prestige-rank-progress`)
+  } catch {
+    prestigeRankProgress.value = null
+  }
 }
 
 const leaderboardView = ref('points')
@@ -916,7 +950,7 @@ async function load(id) {
   contributeOpen.value = false
   try {
     cmoon.value = await $fetch(`/api/cmoon/${encodeURIComponent(id)}`)
-    await Promise.all([loadOffers(id), loadButtonPills(id), loadAffinity(id), loadRankProgress(id), loadPrestigeRankClaims(id)])
+    await Promise.all([loadOffers(id), loadButtonPills(id), loadAffinity(id), loadRankProgress(id), loadPrestigeRankClaims(id), loadPrestigeRankProgress(id)])
   } catch (err) {
     cmoon.value = null
     error.value = err?.data?.statusMessage || 'Failed to load this cMoon.'
@@ -994,6 +1028,7 @@ onMounted(() => {
     if (cmoon.value?.id && !loading.value) {
       loadRankProgress(cmoon.value.id)
       loadPrestigeRankClaims(cmoon.value.id)
+      loadPrestigeRankProgress(cmoon.value.id)
     }
   }, 30000)
 })
