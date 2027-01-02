@@ -32,6 +32,7 @@ before(async () => {
   const tiersDeleteHandler = (await import('../server/api/admin/cmoon-prestige-rank-tiers/[id].delete.js')).default
   const claimsGetHandler = (await import('../server/api/cmoon/[id]/prestige-rank-claims.get.js')).default
   const claimPostHandler = (await import('../server/api/cmoon/prestige-rank-claim.post.js')).default
+  const progressGetHandler = (await import('../server/api/cmoon/[id]/prestige-rank-progress.get.js')).default
 
   api = await startApi([
     { method: 'get', path: '/api/admin/cmoon-prestige-rank-tiers', handler: tiersGetHandler },
@@ -40,6 +41,7 @@ before(async () => {
     { method: 'delete', path: '/api/admin/cmoon-prestige-rank-tiers/:id', handler: tiersDeleteHandler },
     { method: 'get', path: '/api/cmoon/:id/prestige-rank-claims', handler: claimsGetHandler },
     { method: 'post', path: '/api/cmoon/prestige-rank-claim', handler: claimPostHandler },
+    { method: 'get', path: '/api/cmoon/:id/prestige-rank-progress', handler: progressGetHandler },
   ])
 })
 after(async () => {
@@ -343,6 +345,65 @@ run('GET prestige-rank-claims returns only the pending claims for the given cMoo
   await prisma.user.update({ where: { id: notPrestige.id }, data: { cMoonId: normalCMoon.id } })
   const normalRes = await api.call('get', `/api/cmoon/${normalCMoon.id}/prestige-rank-claims`, { userId: notPrestige.id })
   assert.deepEqual(normalRes.body.claims, [])
+})
+
+run('GET prestige-rank-progress returns the FULL ladder (locked, reached, and claimed tiers alike) for a member of this prestige cMoon, and an empty ladder for a non-prestige cMoon', async () => {
+  const prestigeCMoon = await mkCMoon({ isPrestigeCMoon: true })
+  const normalCMoon = await mkCMoon()
+  const locked = await mkPrestigeTier({ pointThreshold: 1000 })
+  const reached = await mkPrestigeTier({ pointThreshold: 10 })
+  const claimedTier = await mkPrestigeTier({ pointThreshold: 5 })
+  await prisma.cMoonPrestigeRankOption.create({ data: { tierId: locked.id, label: 'Locked Opt', points: 1 } })
+  await prisma.cMoonPrestigeRankOption.create({ data: { tierId: reached.id, label: 'Reached Opt', points: 2 } })
+  const claimedOption = await prisma.cMoonPrestigeRankOption.create({ data: { tierId: claimedTier.id, label: 'Claimed Opt', points: 3 } })
+  await provisionTierAcrossPrestigeCMoons(locked.id)
+  await provisionTierAcrossPrestigeCMoons(reached.id)
+  await provisionTierAcrossPrestigeCMoons(claimedTier.id)
+
+  const user = await mkUser(prisma)
+  await prisma.user.update({ where: { id: user.id }, data: { cMoonId: prestigeCMoon.id, cMoonPoints: 20 } })
+  await maybeRecordCMoonPrestigeRankReach(user.id)
+  await claimCMoonPrestigeRankReward(user.id, claimedTier.id, claimedOption.id)
+
+  const res = await api.call('get', `/api/cmoon/${prestigeCMoon.id}/prestige-rank-progress`, { userId: user.id })
+  assert.equal(res.status, 200)
+  assert.equal(res.body.isMember, true)
+  assert.equal(res.body.isPrestigeCMoon, true)
+  assert.equal(res.body.cMoonPoints, 20)
+  assert.equal(res.body.tiers.length, 3, 'every tier mirrored onto this cMoon must be listed, not just the claimable one')
+
+  const byId = Object.fromEntries(res.body.tiers.map(t => [t.id, t]))
+  assert.equal(byId[locked.id].reached, false)
+  assert.equal(byId[locked.id].claimed, false)
+  assert.equal(byId[locked.id].options[0].label, 'Locked Opt')
+  assert.equal(byId[reached.id].reached, true)
+  assert.equal(byId[reached.id].claimed, false, 'reached but not yet claimed must be distinguishable from claimed')
+  assert.equal(byId[claimedTier.id].reached, true)
+  assert.equal(byId[claimedTier.id].claimed, true)
+  assert.equal(byId[claimedTier.id].claimedOptionId, claimedOption.id)
+
+  const normalRes = await api.call('get', `/api/cmoon/${normalCMoon.id}/prestige-rank-progress`, { userId: user.id })
+  assert.equal(normalRes.status, 200)
+  assert.equal(normalRes.body.isPrestigeCMoon, false)
+  assert.deepEqual(normalRes.body.tiers, [])
+})
+
+run('GET prestige-rank-progress reports isMember false and cMoonPoints 0 for a non-member, but still lists the full ladder', async () => {
+  const prestigeCMoon = await mkCMoon({ isPrestigeCMoon: true })
+  const otherCMoon = await mkCMoon()
+  const tier = await mkPrestigeTier({ pointThreshold: 10 })
+  await prisma.cMoonPrestigeRankOption.create({ data: { tierId: tier.id, label: 'Opt', points: 1 } })
+  await provisionTierAcrossPrestigeCMoons(tier.id)
+
+  const outsider = await mkUser(prisma)
+  await prisma.user.update({ where: { id: outsider.id }, data: { cMoonId: otherCMoon.id, cMoonPoints: 99999 } })
+
+  const res = await api.call('get', `/api/cmoon/${prestigeCMoon.id}/prestige-rank-progress`, { userId: outsider.id })
+  assert.equal(res.status, 200)
+  assert.equal(res.body.isMember, false)
+  assert.equal(res.body.cMoonPoints, 0)
+  assert.equal(res.body.tiers.length, 1)
+  assert.equal(res.body.tiers[0].reached, false, 'a non-member has no claim row for this ladder regardless of their own cMoonPoints elsewhere')
 })
 
 run('POST prestige-rank-claim claims the reward over HTTP and returns 403/409/400 for NOT_REACHED/ALREADY_CLAIMED/INVALID_OPTION', async () => {
